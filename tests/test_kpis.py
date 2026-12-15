@@ -168,3 +168,23 @@ def test_plot_if_plotly(q):
         fig = res.plot()
         assert fig is not None
         q.ppm(by="family").plot(kind="table")
+
+
+# ------------------------------------------------------------------ galerie / figures sans plotly
+def test_plotly_dict_for_all(q):
+    for name in q.available:
+        d = q.compute(name).to_plotly_dict()
+        assert d["data"] and "layout" in d
+        json.dumps(d)
+
+
+def test_gallery(tmp_path):
+    from qualikpi import build_gallery
+    from qualikpi.gallery import DEFAULT_ENTRIES
+    out = tmp_path / "g.html"
+    page = build_gallery(str(out))
+    assert out.exists() and "Plotly.newPlot" in page
+    assert page.count("<section") == len(DEFAULT_ENTRIES)
+    import re
+    sections = re.findall(r"<section.*?</section>", page, flags=re.S)
+    assert not [x for x in sections if "class='err'" in x]

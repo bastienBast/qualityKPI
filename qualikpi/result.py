@@ -123,6 +123,18 @@ class KPIResult:
             raise ValueError(f"kind '{spec['kind']}' inconnu. Choix : {PLOT_KINDS}")
         return spec
 
+    def to_plotly_dict(self, kind: str | None = None, max_rows: int | None = None, **overrides) -> dict:
+        """Figure Plotly sous forme de dict, SANS dépendre du paquet plotly.
+
+        Utilisable avec ``plotly.graph_objects.Figure(d)``, plotly.js, Dash, une webapp Streamlit
+        (``st.plotly_chart(go.Figure(d))``) ou envoyée telle quelle à un front.
+        """
+        from .viz import figure_dict
+
+        spec = self.plot_spec(kind, **overrides)
+        tbl = self.table if max_rows is None else self.table.head(max_rows)
+        return figure_dict(tbl, spec)
+
     def plot(self, kind: str | None = None, x: str | None = None, y: str | list | None = None,
              color: str | None = None, title: str | None = None, **px_kwargs):
         """Graphe Plotly. Tout argument Plotly Express supplémentaire est transmis tel quel.

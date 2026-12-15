@@ -10,6 +10,8 @@ Usage rapide ::
     res.to_frame()                    # tableau pandas
     res.plot()                        # graphe plotly (kind="bar"/"line"/"table"...)
     res.to_dict()                     # JSON pour un agent
+
+Sans données : ``q = qualikpi.demo()`` ou ``python -m qualikpi.gallery`` (page HTML de tous les KPI).
 """
 from . import kpis  # noqa: F401  (enregistre les KPI)
 from .core import QualityKPI
@@ -18,6 +20,13 @@ from .registry import REGISTRY, get_kpi, kpi, list_kpis
 from .result import KPIResult
 from .schema import CANONICAL, ColumnMapping
 
-__version__ = "0.1.0"
-__all__ = ["QualityKPI", "KPIResult", "ColumnMapping", "CANONICAL", "REGISTRY", "kpi", "get_kpi", "list_kpis",
+__version__ = "0.2.0"
+
+
+def __getattr__(name):  # import paresseux : évite un double import avec ``python -m qualikpi.gallery``
+    if name in ("demo", "build_gallery"):
+        from . import gallery
+        return getattr(gallery, name)
+    raise AttributeError(f"module 'qualikpi' has no attribute {name!r}")
+__all__ = ["QualityKPI", "demo", "build_gallery", "KPIResult", "ColumnMapping", "CANONICAL", "REGISTRY", "kpi", "get_kpi", "list_kpis",
            *kpis.__all__]

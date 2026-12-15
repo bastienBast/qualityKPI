@@ -18,6 +18,23 @@ pip install -e ".[dev]" && pytest
 
 Dataiku : ajoute la ligne ci-dessus dans les *Requested packages* d'un code env. Autre option : *Libraries → Import from Git* dans le projet.
 
+## Voir les KPI sans données réelles
+
+```bash
+python -m qualikpi                 # -> qualikpi_gallery.html : chaque KPI en graphe + tableau + code
+python -m qualikpi --offline       # embarque plotly.js (réseau d'entreprise sans accès CDN)
+```
+
+```python
+import qualikpi
+q = qualikpi.demo()                # QualityKPI sur données synthétiques
+q.ppm(by="family", period="Q").plot()
+qualikpi.build_gallery("mes_kpi.html", engine=QualityKPI(**mes_tables))   # même page sur tes données
+from qualikpi.gallery import show; show()                                  # dans un notebook Jupyter / Dataiku
+```
+
+`res.to_plotly_dict()` renvoie la figure en JSON sans dépendre de plotly. C'est pratique pour Streamlit (`st.plotly_chart(go.Figure(d))`) ou pour un front.
+
 ## Démarrage rapide
 
 ```python
