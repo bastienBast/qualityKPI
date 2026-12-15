@@ -75,6 +75,15 @@ DEFAULT_ENTRIES: list[Entry] = [
           {"kind": "bar", "x": "rank", "y": "score", "color": "trend_rel_per_period"},
           title="Top 10 des priorités (gravité × volume récent × tendance)"),
     Entry("concentration", {"by": "root_cause"}, title="Pareto des causes racines"),
+    Entry("iqle", {"by": "family"}, title="IQLE par famille (ppM 12 mois glissants, 4 dernières années)",
+          note="Retours 12 mois / moyenne des ventes des 3 dernières années glissantes."),
+    Entry("law_l", {"by": "family"}, title="Loi L : écart des familles à la droite des moyennes",
+          note="FctL = distance à la droite / σL ; rang 1 = famille la plus atypique."),
+    Entry("tev", {}, title="TEV : ppM cumulé par âge et année de fabrication",
+          note="Colonne complete = retours complets (trait plein) ; au-delà, année incomplète."),
+    Entry("constant_exposure", {"exposure": "production"},
+          title="ppM à exposition constante (1, 3, 5, 7, 12 trimestres)",
+          note="Chaque courbe ne garde que les cohortes ayant assez de recul : comparaison à âge égal."),
 ]
 
 
