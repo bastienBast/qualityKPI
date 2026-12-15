@@ -20,7 +20,7 @@ from .registry import REGISTRY, get_kpi, kpi, list_kpis
 from .result import KPIResult
 from .schema import CANONICAL, ColumnMapping
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 
 def __getattr__(name):  # import paresseux : évite un double import avec ``python -m qualikpi.gallery``

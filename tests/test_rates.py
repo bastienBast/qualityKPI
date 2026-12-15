@@ -1,0 +1,266 @@
+"""Tests des KPI de taux de retour : iqle, law_l, tev, constant_exposure."""
+import json
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from qualikpi import QualityKPI, law_l_scores, parse_quarter, tev_limits
+from qualikpi.datasets import make_synthetic
+from qualikpi.kpis.rates import default_ref_quarter
+
+
+# ------------------------------------------------------------------ jeux de données à la main
+@pytest.fixture
+def small():
+    """Ventes mensuelles constantes de 1 000 par famille de 2020 à 2025, retours connus."""
+    months = pd.date_range("2020-01-01", "2025-12-01", freq="MS")
+    sales = pd.DataFrame([{"period": m, "family": f, "quantity": 1000} for m in months for f in ("A", "B")])
+    returns = pd.DataFrame({
+        "return_date": pd.to_datetime(["2025-03-15", "2025-11-02", "2025-12-20", "2024-06-01", "2025-07-01"]),
+        "prod_date": pd.to_datetime(["2024-12-01", "2025-01-10", "2025-02-01", "2023-05-01", "2024-02-01"]),
+        "family": ["A", "A", "B", "A", "B"],
+        "quantity": [2, 1, 3, 4, 5],
+    })
+    return returns, sales
+
+
+@pytest.fixture(scope="module")
+def synth():
+    return QualityKPI(**make_synthetic(seed=0))
+
+
+# ------------------------------------------------------------------ trimestre de référence
+@pytest.mark.parametrize("raw", ["2025Q4", "2025-Q4", " 2025q4 ", (2025, 4), pd.Period("2025Q4")])
+def test_parse_quarter(raw):
+    assert parse_quarter(raw) == pd.Period("2025Q4", freq="Q-DEC")
+
+
+def test_parse_quarter_invalid():
+    with pytest.raises(ValueError):
+        parse_quarter("2025-12")
+
+
+def test_default_ref_quarter_is_last_complete():
+    assert default_ref_quarter(pd.Timestamp("2026-11-30")) == pd.Period("2026Q3")
+    assert default_ref_quarter(pd.Timestamp("2026-12-31")) == pd.Period("2026Q4")
+
+
+# ------------------------------------------------------------------ IQLE
+def test_iqle_matches_manual(small):
+    returns, sales = small
+    res = QualityKPI(returns=returns, sales=sales).iqle(ref_quarter="2025Q4")
+    t = res.table.set_index("window")
+    # fenêtre 0 = 2025 : retours 2 + 1 + 3 + 5 = 11 ; ventes 12 000 × 2 familles chaque année
+    assert t.loc[0, "returns"] == 11 and t.loc[0, "sales"] == 24_000
+    assert res.value == pytest.approx(11 * 1e6 / 24_000)
+    assert t.loc[1, "ppm"] == pytest.approx(4 * 1e6 / 24_000)       # 2024 : un retour de 4
+    assert t.loc[0, "label"] == "2025-Q1 → 2025-Q4"
+    assert t.loc[3, "sales_avg3"] == pytest.approx(24_000)            # moyenne 2022, 2021, 2020
+    assert t.loc[3, "ppm"] == 0
+
+
+def test_iqle_rolling_window_not_calendar(small):
+    returns, sales = small
+    t = QualityKPI(returns=returns, sales=sales).iqle(ref_quarter="2025Q2").table.set_index("window")
+    # 12 mois finissant en juin 2025 : retour de mars 2025 (2) + retour du 1er juillet exclu
+    assert t.loc[0, "returns"] == 2
+
+
+def test_iqle_by_total_rank(small):
+    returns, sales = small
+    res = QualityKPI(returns=returns, sales=sales).iqle(by="family", ref_quarter="2025Q4")
+    w0 = res.table[res.table["window"] == 0].set_index("family")
+    assert w0.loc["TOTAL", "returns"] == w0.loc["A", "returns"] + w0.loc["B", "returns"]
+    assert pd.isna(w0.loc["TOTAL", "rank"])
+    assert w0.loc["B", "rank"] == 1 and w0.loc["A", "rank"] == 2          # B : 8 retours, A : 3
+    assert w0.loc["A", "ppm"] == pytest.approx(3 * 1e6 / 12_000)
+
+
+def test_iqle_inner_vs_outer(small):
+    returns, sales = small
+    sales_a = sales[sales["family"] == "A"]
+    q = QualityKPI(returns=returns, sales=sales_a)
+    outer = q.iqle(by="family", ref_quarter="2025Q4", how="outer").table
+    inner = q.iqle(by="family", ref_quarter="2025Q4", how="inner").table
+    assert set(outer["family"]) == {"TOTAL", "A", "B"}
+    assert set(inner["family"]) == {"TOTAL", "A"}
+    tot = inner[(inner["family"] == "TOTAL") & (inner["window"] == 0)].iloc[0]
+    assert tot["returns"] == 3                         # TOTAL limité au périmètre affiché
+
+
+def test_iqle_broadcasts_total_sales_when_group_missing(small):
+    returns, sales = small
+    returns = returns.assign(market=["EU", "EU", "NA", "EU", "NA"])
+    res = QualityKPI(returns=returns, sales=sales).iqle(by="market", ref_quarter="2025Q4")
+    assert res.warnings and "absentes du dénominateur" in res.warnings[0]
+    w0 = res.table[res.table["window"] == 0].set_index("market")
+    assert w0.loc["EU", "sales"] == w0.loc["NA", "sales"] == 24_000
+
+
+def test_iqlp_uses_production(small):
+    returns, _ = small
+    prod = pd.DataFrame({"prod_date": pd.date_range("2022-01-01", "2025-12-01", freq="MS"), "quantity": 500})
+    res = QualityKPI(returns=returns, production=prod).iqle(exposure="production", ref_quarter="2025Q4")
+    assert res.meta["indicator"] == "IQLP"
+    assert res.value == pytest.approx(11 * 1e6 / 6000)
+
+
+def test_iqle_requires_denominator(small):
+    returns, _ = small
+    with pytest.raises(ValueError, match="sales"):
+        QualityKPI(returns=returns).iqle()
+
+
+# ------------------------------------------------------------------ loi L
+def _law_table():
+    return pd.DataFrame({"ref": list("ABCDE"), "sales": [10_000, 20_000, 5_000, 40_000, 500],
+                         "returns": [5, 1, 10, 2, 3], "ppm": [500, 50, 2000, 50, 6000]})
+
+
+def test_law_l_scores_matches_formula():
+    t, p = law_l_scores(_law_table(), sales_threshold=1000, ddof=1)
+    scope = t[t["in_scope"]]
+    assert list(scope["ref"]) == list("ABCD")          # E sous le seuil
+    mu_ret = (5 + 1 + 10 + 2) / 4
+    mu_ppm = 1e6 * 18 / 75_000
+    a, b = 1 / mu_ret, 1 / mu_ppm
+    dist = 10 * (b * scope["ppm"] + a * scope["returns"] - 1) / np.sqrt(a ** 2 + b ** 2)
+    assert p["mu_ret"] == pytest.approx(mu_ret) and p["mu_ppm"] == pytest.approx(mu_ppm)
+    assert np.allclose(scope["distance"], dist)
+    assert p["sigma_l"] == pytest.approx(dist.std(ddof=1))
+    assert np.allclose(scope["fct_l"], dist / dist.std(ddof=1))
+    assert t.loc[t["ref"] == "C", "rank"].iloc[0] == 1          # C : très au-dessus de la droite
+    assert pd.isna(t.loc[t["ref"] == "E", "fct_l"].iloc[0])
+
+
+def test_law_l_ddof_and_signed_rank():
+    _, p1 = law_l_scores(_law_table(), ddof=1)
+    _, p0 = law_l_scores(_law_table(), ddof=0)
+    assert p0["sigma_l"] < p1["sigma_l"]
+    t_abs, _ = law_l_scores(_law_table(), rank_by_abs=True)
+    t_sig, _ = law_l_scores(_law_table(), rank_by_abs=False)
+    sig = t_sig.dropna(subset=["fct_l"])
+    abs_ = t_abs.dropna(subset=["fct_l"])
+    assert list(sig.sort_values("rank")["ref"]) == list(sig.sort_values("fct_l", ascending=False)["ref"])
+    assert list(abs_.sort_values("rank")["ref"]) == list(abs_.assign(a=abs_["fct_l"].abs())
+                                                          .sort_values("a", ascending=False)["ref"])
+    assert (sig["fct_l"] < 0).any()                    # des éléments sous la droite : les deux classements diffèrent
+    assert list(sig.sort_values("rank")["ref"]) != list(abs_.sort_values("rank")["ref"])
+
+
+def test_law_l_empty_and_zero():
+    t, p = law_l_scores(_law_table(), sales_threshold=1e9)
+    assert p["n_elements"] == 0 and t["fct_l"].isna().all()
+    with pytest.raises(ValueError):
+        law_l_scores(_law_table().assign(returns=0))
+
+
+def test_law_l_kpi(synth):
+    res = synth.law_l(by="family", ref_quarter="2026Q3")
+    iq = synth.iqle(by="family", ref_quarter="2026Q3").table
+    iq = iq[(iq["window"] == 0) & (iq["family"] != "TOTAL")].set_index("family")
+    t = res.table.set_index("family")
+    assert (t["returns"] == iq["returns"].round(0).astype("Int64").reindex(t.index)).all()
+    assert res.meta["n_elements"] == 4 and res.value == pytest.approx(res.meta["mu_ppm"])
+    assert list(res.table["rank"].dropna()) == sorted(res.table["rank"].dropna())
+    with pytest.raises(ValueError):
+        synth.law_l(by=None)
+
+
+# ------------------------------------------------------------------ TEV
+def test_tev_limits():
+    ref = pd.Period("2026Q1")
+    assert tev_limits(2024, ref, extra_age=0) == (4, 8)
+    assert tev_limits(2024, ref, extra_age=1) == (5, 9)
+    assert tev_limits(2026, ref, extra_age=0) == (0, 0)
+
+
+def test_tev_small(small):
+    returns, sales = small
+    res = QualityKPI(returns=returns, sales=sales).tev(ref_quarter="2025Q4", extra_age=0)
+    t = res.table
+    assert set(t["cohort_year"]) == {2023, 2024, 2025}         # 2020-2022 : aucun retour
+    c24 = t[t["cohort_year"] == 2024].set_index("age")
+    # 2024-12 -> 2025-03 : âge 1 (2 retours) ; 2024-02 -> 2025-07 : âge 6 (5 retours)
+    assert c24.loc[1, "returns"] == 2 and c24.loc[6, "returns"] == 5
+    assert c24["cum_returns"].iloc[-1] == 7
+    assert c24.loc[6, "cum_ppm"] == pytest.approx(7 * 1e6 / 24_000)
+    assert c24.index.max() == tev_limits(2024, pd.Period("2025Q4"), 0)[1]
+    assert c24.loc[3, "complete"] and not c24.loc[4, "complete"]
+
+
+def test_tev_cutoff_and_extra_age(small):
+    returns, sales = small
+    q = QualityKPI(returns=returns, sales=sales)
+    t0 = q.tev(ref_quarter="2025Q3", extra_age=0).table
+    t1 = q.tev(ref_quarter="2025Q3", extra_age=1).table
+    # retours de 2025Q4 (cohorte 2025, âge 3, 1 + 3 unités) : hors horizon à 2025Q3,
+    # comptés avec un trimestre de plus
+    assert 2025 not in set(t0["cohort_year"])
+    assert t1.loc[(t1["cohort_year"] == 2025) & (t1["age"] == 3), "returns"].iloc[0] == 4
+    assert len(t1) > len(t0)
+
+
+def test_tev_curves_monotonic(synth):
+    res = synth.tev()
+    for _, g in res.table.groupby("cohort_year"):
+        assert g["cum_ppm"].is_monotonic_increasing
+        assert g["complete"].is_monotonic_decreasing
+    assert res.meta["returns_until"] == "2026Q4"
+    json.dumps(res.to_dict())
+
+
+# ------------------------------------------------------------------ exposition constante
+def test_constant_exposure_manual(small):
+    returns, _ = small
+    prod = pd.DataFrame({"prod_date": pd.date_range("2023-01-01", "2025-12-01", freq="MS"), "quantity": 1000})
+    q = QualityKPI(returns=returns, production=prod)
+    t = q.constant_exposure(exposure="production", ref_quarter="2025Q4", exposures=[1, 6]).table
+    p = t.set_index(["period", "exposure_limit"])
+    # cohorte 2024Q1 (production 3 000) : retour d'âge 6 (5 unités) compté seulement pour e = 6
+    assert p.loc[(pd.Timestamp("2024-01-01"), 1), "returns"] == 0
+    assert p.loc[(pd.Timestamp("2024-01-01"), 6), "ppm"] == pytest.approx(5 * 1e6 / 3000)
+    # maturité : dernière cohorte = ref − e
+    assert t.loc[t["exposure_limit"] == 6, "period"].max() == pd.Timestamp("2024-04-01")
+    assert t.loc[t["exposure_limit"] == 1, "period"].max() == pd.Timestamp("2025-07-01")
+
+
+def test_constant_exposure_increases_with_threshold(synth):
+    t = synth.constant_exposure(exposure="production").table
+    wide = t.pivot(index="period", columns="exposure_limit", values="ppm").dropna()
+    assert (wide.diff(axis=1).iloc[:, 1:] >= -1e-9).all().all()
+
+
+def test_constant_exposure_month_granularity(synth):
+    q_ = synth.constant_exposure(granularity="quarter").table
+    m_ = synth.constant_exposure(granularity="month").table
+    assert len(m_) > len(q_)
+    for e in (1, 3):
+        assert m_.loc[m_["exposure_limit"] == e, "returns"].sum() == q_.loc[q_["exposure_limit"] == e, "returns"].sum()
+    with pytest.raises(ValueError):
+        synth.constant_exposure(granularity="week")
+
+
+# ------------------------------------------------------------------ intégration
+@pytest.mark.parametrize("name", ["iqle", "law_l", "tev", "constant_exposure"])
+def test_registered_and_serializable(synth, name):
+    assert name in synth.available
+    res = synth.compute(name)
+    json.dumps(res.to_dict())
+    json.dumps(res.to_plotly_dict())
+    assert res.plot_spec()["kind"] in ("bar", "line", "scatter")
+
+
+def test_column_mapping_atb_names():
+    """Noms Oracle de l'appli ATB branchés via ColumnMapping."""
+    d = make_synthetic(seed=2)
+    ret = d["returns"].rename(columns={"return_date": "DATE_RETURN", "prod_date": "DATE_MANUF",
+                                       "reference": "CAI", "quantity": "QT_RETURN"})
+    sal = d["sales"].rename(columns={"period": "MONTH_SALES", "quantity": "QT_SALES"})
+    m = {"returns": {"return_date": "DATE_RETURN", "prod_date": "DATE_MANUF", "reference": "CAI",
+                     "quantity": "QT_RETURN"},
+         "sales": {"period": "MONTH_SALES", "quantity": "QT_SALES"}}
+    a = QualityKPI(returns=ret, sales=sal, mapping=m).tev(ref_quarter="2026Q2")
+    b = QualityKPI(**d).tev(ref_quarter="2026Q2")
+    pd.testing.assert_frame_equal(a.table, b.table)

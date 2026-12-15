@@ -97,8 +97,23 @@ Les dates sont converties automatiquement. Les booléens acceptent `1/0`, `OUI/N
 | `silence_index` | Marchés anormalement silencieux (observé vs attendu) | `q.silence_index(by="market", reference_level="family")` |
 | `risk_priority` | Score gravité × volume récent × tendance, pour savoir où regarder en premier | `q.risk_priority(by=["site","machine"], top=10)` |
 | `concentration` | Pareto et indice de Gini des causes | `q.concentration(by="step")` |
+| `iqle` | **IQLE / IQLP** : retours des 12 derniers mois × 1e6 / moyenne des ventes (ou de la production) des 3 dernières années glissantes, sur 4 ans, avec ligne TOTAL et rang | `q.iqle(by="reference", ref_quarter="2025Q4")` |
+| `law_l` | **Loi L** : distance de chaque groupe à la droite (retour moyen, ppM moyen), FctL = distance / σL et rang | `q.law_l(by="reference", sales_threshold=1000)` |
+| `tev` | **TEV** : ppM cumulé par âge (trimestres) et année de fabrication, retours complets / incomplets | `q.tev(ref_quarter="2025Q4")` |
+| `constant_exposure` | ppM des retours d'âge ≤ e trimestres, par cohorte suffisamment mûre (comparaison à âge égal) | `q.constant_exposure(exposure="production", exposures=[1, 4, 8])` |
 
 `maturity_projection(...).meta["weibull"]` peut être réutilisé : `latent_exposure(weibull=...)`.
+
+### Taux de retour ATB (IQLE, loi L, TEV, exposition constante)
+
+Ces quatre KPI reprennent les règles de calcul de la webapp ATB. Ils partagent trois paramètres :
+
+- `ref_quarter` : trimestre de référence (`"2025Q4"`, `(2025, 4)`…). Par défaut, le dernier trimestre complet ;
+- `exposure` : `"sales"` (table `sales`, colonne `period`) ou `"production"` (table `production`, colonne `prod_date`) ;
+- l'âge d'un retour est compté en trimestres entre `prod_date` et `return_date` (requis pour `tev` et `constant_exposure`).
+
+`law_l_scores(table)` applique la loi L à n'importe quel tableau `sales` / `returns` / `ppm` déjà calculé.
+Exemple complet : `examples/taux_retour_atb.py`.
 
 ## Ajouter un KPI
 

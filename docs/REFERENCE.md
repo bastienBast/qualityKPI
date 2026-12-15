@@ -175,6 +175,10 @@ Exemple :
 | [`recurrence_rate`](#recurrence_rate) | returns, actions | — | Taux de récidive (%) |
 | [`deployment_delay`](#deployment_delay) | deployments | actions | Délai de propagation (médiane) (jours) |
 | [`alert_precision`](#alert_precision) | alerts | — | Précision des alertes (%) |
+| [`iqle`](#iqle) | returns | sales, production | IQLE 2026Q3 (ppM 12 mois glissants) (ppM) |
+| [`law_l`](#law_l) | returns | sales, production | Loi L 2026Q3 — ppM moyen de la population (ppM) |
+| [`tev`](#tev) | returns | sales, production | TEV 2026Q3 — ppM cumulé de l'année 2025 (retours complets) (ppM) |
+| [`constant_exposure`](#constant_exposure) | returns | sales, production | ppM à exposition constante (12 trimestres, dernière cohorte) — réf. 2026Q3 (ppM) |
 | [`silence_index`](#silence_index) | returns, sales | — | Indice de silence (groupes silencieux) |
 | [`risk_priority`](#risk_priority) | returns | — | Score de priorité (max) (score) |
 | [`concentration`](#concentration) | returns | — | Concentration des causes (Gini) (Gini) |
@@ -1259,6 +1263,492 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
       "n_confirmed": 8,
       "precision_pct": 25.0,
       "n_pending": 1
+    }
+  ]
+}
+```
+
+### iqle
+
+**IQLE / IQLP (ppM glissant 12 mois)** : Retours des 12 derniers mois × 1e6 / moyenne des ventes (IQLE) ou de la production (IQLP) des 3 dernières fenêtres de 12 mois, pour les 4 dernières années glissantes à fin de trimestre de référence. Une ligne TOTAL est ajoutée et les groupes sont classés.
+
+- Tables requises : `returns` ; optionnelles : `sales, production`
+
+**Paramètres**
+
+| Paramètre | Type | Défaut | Description |
+|---|---|---|---|
+| `by` | string / array / null | — | Colonne(s) de regroupement, ex. 'family' ou ['site','family']. |
+| `ref_quarter` | string / null | — | Trimestre de référence, ex. '2025Q4'. Défaut : dernier trimestre complet à as_of. |
+| `exposure` | string | sales | Dénominateur : ventes (IQLE) ou production (IQLP). |
+| `n_windows` | integer | 4 | Nombre d'années glissantes affichées. |
+| `how` | string | outer | inner = groupes présents dans les retours ET le dénominateur. |
+| `multiplier` | number | 1000000 | 1e6 = ppM. |
+| `include_total` | boolean | True |  |
+| `as_of` | string / null | — | Date de référence ISO (défaut : dernière date des données). |
+
+**Appel**
+
+```python
+res = q.iqle(by='family')
+```
+
+**Sortie** : `res.table`
+
+| Colonne | Type |
+|---|---|
+| `family` | texte |
+| `window` | nombre |
+| `period_end` | texte |
+| `label` | texte |
+| `sales` | nombre |
+| `sales_avg3` | nombre |
+| `returns` | nombre |
+| `ppm` | nombre |
+| `rank` | nombre |
+
+Valeur clé sur les données d'exemple : `492.9` ppM
+
+Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
+
+```json
+{
+  "kpi": "iqle",
+  "label": "IQLE 2026Q3 (ppM 12 mois glissants)",
+  "value": 492.8824,
+  "unit": "ppM",
+  "description": "",
+  "params": {
+    "by": [
+      "family"
+    ],
+    "ref_quarter": "2026Q3",
+    "exposure": "sales",
+    "n_windows": 4,
+    "how": "outer"
+  },
+  "meta": {
+    "ref_quarter": "2026Q3",
+    "indicator": "IQLE"
+  },
+  "warnings": [],
+  "n_rows": 20,
+  "truncated": true,
+  "columns": [
+    "family",
+    "window",
+    "period_end",
+    "label",
+    "sales",
+    "sales_avg3",
+    "returns",
+    "ppm",
+    "rank"
+  ],
+  "rows": [
+    {
+      "family": "TOTAL",
+      "window": 0,
+      "period_end": "2026Q3",
+      "label": "2025-Q4 → 2026-Q3",
+      "sales": 3484338.0,
+      "sales_avg3": 3284759.3333,
+      "returns": 1619.0,
+      "ppm": 492.8824,
+      "rank": null
+    },
+    {
+      "family": "TOTAL",
+      "window": 1,
+      "period_end": "2025Q3",
+      "label": "2024-Q4 → 2025-Q3",
+      "sales": 3630700.0,
+      "sales_avg3": 2123313.3333,
+      "returns": 1154.0,
+      "ppm": 543.4902,
+      "rank": null
+    }
+  ]
+}
+```
+
+### law_l
+
+**Loi L (écart à la droite des moyennes)** : Classe les groupes selon leur distance à la droite qui joint le retour moyen et le ppM moyen (retours et ppM IQLE de la dernière année glissante). FctL = distance / σL : plus elle est grande, plus le groupe s'écarte de la population.
+
+- Tables requises : `returns` ; optionnelles : `sales, production`
+
+**Paramètres**
+
+| Paramètre | Type | Défaut | Description |
+|---|---|---|---|
+| `by` | string / array / null | — | Groupes à positionner (obligatoire), ex. 'reference'. |
+| `ref_quarter` | string / null | — | Trimestre de référence, ex. '2025Q4'. Défaut : dernier trimestre complet à as_of. |
+| `exposure` | string | sales | Dénominateur : ventes (IQLE) ou production (IQLP). |
+| `sales_threshold` | number | 1000 | Volume minimum pour entrer dans le calcul. |
+| `ddof` | integer | 1 | ddof de l'écart-type σL. |
+| `rank_by_abs` | boolean | True | Classer sur |FctL| (True) ou sur FctL (False). |
+| `how` | string | outer |  |
+| `as_of` | string / null | — | Date de référence ISO (défaut : dernière date des données). |
+
+**Appel**
+
+```python
+res = q.law_l(by='family')
+```
+
+**Sortie** : `res.table`
+
+| Colonne | Type |
+|---|---|
+| `family` | texte |
+| `sales` | nombre |
+| `returns` | nombre |
+| `ppm` | nombre |
+| `in_scope` | booléen |
+| `distance` | nombre |
+| `fct_l` | nombre |
+| `rank` | nombre |
+
+Valeur clé sur les données d'exemple : `492.9` ppM
+
+Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
+
+```json
+{
+  "kpi": "law_l",
+  "label": "Loi L 2026Q3 — ppM moyen de la population",
+  "value": 492.8823,
+  "unit": "ppM",
+  "description": "",
+  "params": {
+    "by": [
+      "family"
+    ],
+    "ref_quarter": "2026Q3",
+    "exposure": "sales",
+    "sales_threshold": 1000,
+    "ddof": 1,
+    "rank_by_abs": true
+  },
+  "meta": {
+    "ref_quarter": "2026Q3",
+    "n_elements": 4,
+    "sales_threshold": 1000,
+    "mu_ret": 404.75,
+    "mu_ppm": 492.8822805927983,
+    "A": 0.0024706609017912293,
+    "B": 0.002028882025941939,
+    "D": 0.0031969559844999616,
+    "sigma_l": 2527.6155743280187,
+    "sigma_ppm": 398.28218859160575,
+    "sigma_ret": 327.0653504495407,
+    "ddof": 1,
+    "rank_by_abs": true
+  },
+  "warnings": [],
+  "n_rows": 4,
+  "truncated": true,
+  "columns": [
+    "family",
+    "sales",
+    "returns",
+    "ppm",
+    "in_scope",
+    "distance",
+    "fct_l",
+    "rank"
+  ],
+  "rows": [
+    {
+      "family": "D",
+      "sales": 345910,
+      "returns": 364,
+      "ppm": 1052.0,
+      "in_scope": true,
+      "distance": 6361.3777,
+      "fct_l": 2.5168,
+      "rank": 1
+    },
+    {
+      "family": "C",
+      "sales": 686779,
+      "returns": 525,
+      "ppm": 764.0,
+      "in_scope": true,
+      "distance": 5777.8801,
+      "fct_l": 2.2859,
+      "rank": 2
+    }
+  ]
+}
+```
+
+### tev
+
+**TEV (ppM cumulé par âge et année de fabrication)** : Courbes de retours cumulés par âge (trimestres) pour chaque année de fabrication, rapportés aux ventes (ou à la production) de l'année. Retours complets jusqu'à ref_quarter − 1 an, incomplets jusqu'à ref_quarter (+ extra_age).
+
+- Tables requises : `returns` ; optionnelles : `sales, production`
+
+**Paramètres**
+
+| Paramètre | Type | Défaut | Description |
+|---|---|---|---|
+| `ref_quarter` | string / null | — | Trimestre de référence, ex. '2025Q4'. Défaut : dernier trimestre complet à as_of. |
+| `exposure` | string | sales | Dénominateur : ventes (IQLE) ou production (IQLP). |
+| `extra_age` | integer | 1 | Trimestres d'âge ajoutés en fin de courbe (0 = règle d'origine). |
+| `multiplier` | number | 1000000 |  |
+| `as_of` | string / null | — | Date de référence ISO (défaut : dernière date des données). |
+
+**Appel**
+
+```python
+res = q.tev()
+```
+
+**Sortie** : `res.table`
+
+| Colonne | Type |
+|---|---|
+| `cohort_year` | nombre |
+| `age` | nombre |
+| `complete` | booléen |
+| `returns` | nombre |
+| `cum_returns` | nombre |
+| `exposure` | nombre |
+| `cum_ppm` | nombre |
+
+Valeur clé sur les données d'exemple : `224.4` ppM
+
+Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
+
+```json
+{
+  "kpi": "tev",
+  "label": "TEV 2026Q3 — ppM cumulé de l'année 2025 (retours complets)",
+  "value": 224.4103,
+  "unit": "ppM",
+  "description": "",
+  "params": {
+    "ref_quarter": "2026Q3",
+    "exposure": "sales",
+    "extra_age": 1
+  },
+  "meta": {
+    "ref_quarter": "2026Q3",
+    "complete_until": "2025Q4",
+    "returns_until": "2026Q4",
+    "limits": {
+      "2023": {
+        "solid": 11,
+        "dash": 15
+      },
+      "2024": {
+        "solid": 7,
+        "dash": 11
+      },
+      "2025": {
+        "solid": 3,
+        "dash": 7
+      },
+      "2026": {
+        "solid": 0,
+        "dash": 3
+      }
+    },
+    "quarters": [
+      {
+        "quarter": "2023Q4",
+        "exposure": 281847.0,
+        "returns_by_manuf_quarter": 137.0
+      },
+      {
+        "quarter": "2024Q1",
+        "exposure": 706751.0,
+        "returns_by_manuf_quarter": 332.0
+      },
+      {
+        "quarter": "2024Q2",
+        "exposure": 916839.0,
+        "returns_by_manuf_quarter": 460.0
+      },
+      {
+        "quarter": "2024Q3",
+        "exposure": 833803.0,
+        "returns_by_manuf_quarter": 382.0
+      },
+      {
+        "quarter": "2024Q4",
+        "exposure": 804511.0,
+        "returns_by_manuf_quarter": 327.0
+      },
+      {
+        "quarter": "2025Q1",
+        "exposure": 965827.0,
+        "returns_by_manuf_quarter": 385.0
+      },
+      {
+        "quarter": "2025Q2",
+        "exposure": 917362.0,
+        "returns_by_manuf_quarter": 375.0
+      },
+      {
+        "quarter": "2025Q3",
+        "exposure": 943000.0,
+        "returns_by_manuf_quarter": 282.0
+      },
+      {
+        "quarter": "2025Q4",
+        "exposure": 850113.0,
+        "returns_by_manuf_quarter": 241.0
+      },
+      {
+        "quarter": "2026Q1",
+        "exposure": 884414.0,
+        "returns_by_manuf_quarter": 243.0
+      },
+      {
+        "quarter": "2026Q2",
+        "exposure": 890202.0,
+        "returns_by_manuf_quarter": 160.0
+      },
+      {
+        "quarter": "2026Q3",
+        "exposure": 859609.0,
+        "returns_by_manuf_quarter": 49.0
+      },
+      {
+        "quarter": "2026Q4",
+        "exposure": 688935.0,
+        "returns_by_manuf_quarter": 7.0
+      }
+    ]
+  },
+  "warnings": [],
+  "n_rows": 40,
+  "truncated": true,
+  "columns": [
+    "cohort_year",
+    "age",
+    "complete",
+    "returns",
+    "cum_returns",
+    "exposure",
+    "cum_ppm"
+  ],
+  "rows": [
+    {
+      "cohort_year": 2023,
+      "age": 0,
+      "complete": true,
+      "returns": 0.0,
+      "cum_returns": 0.0,
+      "exposure": 281847.0,
+      "cum_ppm": 0.0
+    },
+    {
+      "cohort_year": 2023,
+      "age": 1,
+      "complete": true,
+      "returns": 16.0,
+      "cum_returns": 16.0,
+      "exposure": 281847.0,
+      "cum_ppm": 56.7684
+    }
+  ]
+}
+```
+
+### constant_exposure
+
+**ppM à exposition constante** : Pour chaque seuil d'âge e (trimestres), ppM des retours d'âge ≤ e rapportés à l'exposition de la cohorte. Seules les cohortes ayant au moins e trimestres de recul à ref_quarter sont gardées : les courbes sont comparables d'une cohorte à l'autre.
+
+- Tables requises : `returns` ; optionnelles : `sales, production`
+
+**Paramètres**
+
+| Paramètre | Type | Défaut | Description |
+|---|---|---|---|
+| `ref_quarter` | string / null | — | Trimestre de référence, ex. '2025Q4'. Défaut : dernier trimestre complet à as_of. |
+| `exposure` | string | sales | sales : cohorte = période de retour, dénominateur = ventes de la période (règle ATB). production : cohorte = période de fabrication. |
+| `exposures` | array | [1, 3, 5, 7, 12] | Seuils d'âge en trimestres. |
+| `granularity` | string | quarter |  |
+| `multiplier` | number | 1000000 |  |
+| `as_of` | string / null | — | Date de référence ISO (défaut : dernière date des données). |
+
+**Appel**
+
+```python
+res = q.constant_exposure(exposure='production')
+```
+
+**Sortie** : `res.table`
+
+| Colonne | Type |
+|---|---|
+| `period` | date |
+| `exposure_limit` | nombre |
+| `returns` | nombre |
+| `exposure` | nombre |
+| `ppm` | nombre |
+
+Valeur clé sur les données d'exemple : `None` ppM
+
+Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
+
+```json
+{
+  "kpi": "constant_exposure",
+  "label": "ppM à exposition constante (12 trimestres, dernière cohorte) — réf. 2026Q3",
+  "value": null,
+  "unit": "ppM",
+  "description": "",
+  "params": {
+    "ref_quarter": "2026Q3",
+    "exposure": "production",
+    "exposures": [
+      1,
+      3,
+      5,
+      7,
+      12
+    ],
+    "granularity": "quarter"
+  },
+  "meta": {
+    "ref_quarter": "2026Q3",
+    "last_cohort_by_exposure": {
+      "1": "2026Q2",
+      "3": "2025Q4",
+      "5": "2025Q2",
+      "7": "2024Q4",
+      "12": "2023Q3"
+    }
+  },
+  "warnings": [],
+  "n_rows": 32,
+  "truncated": true,
+  "columns": [
+    "period",
+    "exposure_limit",
+    "returns",
+    "exposure",
+    "ppm"
+  ],
+  "rows": [
+    {
+      "period": "2023-10-01T00:00:00.000",
+      "exposure_limit": 1,
+      "returns": 16.0,
+      "exposure": 284384.0,
+      "ppm": 56.262
+    },
+    {
+      "period": "2023-10-01T00:00:00.000",
+      "exposure_limit": 3,
+      "returns": 69.0,
+      "exposure": 284384.0,
+      "ppm": 242.6297
     }
   ]
 }
