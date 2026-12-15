@@ -47,7 +47,7 @@ def silence_index(returns: pd.DataFrame, sales: pd.DataFrame, by="market", refer
     x = out_k[0] if by else None
     return KPIResult("silence_index", t, float(t["silent"].sum()), "groupes silencieux", "Indice de silence", "",
                      dict(by=by, reference_level=reference_level, alpha=alpha),
-                     meta={"silent_groups": t.loc[t["silent"], out_k].astype(str).agg(" | ".join, axis=1).tolist()
+                     meta={"silent_groups": t.loc[t["silent"], out_k].astype(str).agg(" / ".join, axis=1).tolist()
                            if by else []},
                      plot_defaults={"kind": "bar", "x": x, "y": "ratio", "color": "silent"} if x else {"kind": "table"})
 
@@ -126,7 +126,7 @@ def concentration(returns: pd.DataFrame, by="root_cause", threshold: float = 80)
     n80 = int((t["cum_share_pct"] < threshold).sum() + 1) if n else 0
     x = by[0] if len(by) == 1 else None
     if x is None and by:
-        t["group"] = t[by].astype(str).agg(" | ".join, axis=1)
+        t["group"] = t[by].astype(str).agg(" / ".join, axis=1)
         x = "group"
     return KPIResult("concentration", t, gini, "Gini", "Concentration des causes (Gini)", "",
                      dict(by=by, threshold=threshold),

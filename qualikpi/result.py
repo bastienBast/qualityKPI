@@ -103,7 +103,7 @@ class KPIResult:
                 return "" if np.isnan(v) else f"{v:,.{decimals}f}"
             if isinstance(v, pd.Timestamp):
                 return v.strftime("%Y-%m-%d")
-            return "" if v is None or v is pd.NA else str(v)
+            return "" if v is None or v is pd.NA else str(v).replace("|", "\\|")
 
         lines = ["| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
         lines += ["| " + " | ".join(fmt(v) for v in row) + " |" for row in tbl.itertuples(index=False)]

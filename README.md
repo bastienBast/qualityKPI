@@ -18,6 +18,14 @@ pip install -e ".[dev]" && pytest
 
 Dataiku : ajoute la ligne ci-dessus dans les *Requested packages* d'un code env. Autre option : *Libraries → Import from Git* dans le projet.
 
+## Documentation et exemples
+
+- **`docs/REFERENCE.md`** : pour chaque table, les colonnes attendues (obligatoires, types, exemples) ; pour chaque KPI, ses paramètres, un exemple d'appel, les colonnes de sortie et un extrait de la sortie JSON. Ce fichier est généré par `python tools/gen_reference.py` : relance ce script après l'ajout d'un KPI.
+- **`examples/data/*.csv`** : un jeu de données d'exemple pour chacune des 6 tables.
+- **`examples/exemple_appel.py`** : chargement des CSV, mapping des colonnes, appels, puis les différentes sorties écrites dans `examples/sorties/` (CSV, JSON, markdown, figure).
+- **`examples/demo.py`** : tour rapide de tous les KPI.
+- **`examples/dataiku_agent_tool.py`** : recette Dataiku, outil d'agent et outils LangChain.
+
 ## Voir les KPI sans données réelles
 
 ```bash

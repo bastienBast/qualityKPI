@@ -6,3 +6,4 @@ dist/
 .pytest_cache/
 .venv/
 .ipynb_checkpoints/
+examples/sorties/

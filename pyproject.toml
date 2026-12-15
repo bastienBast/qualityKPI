@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "qualikpi"
-version = "0.2.0"
+version = "0.3.0"
 description = "KPI de suivi des retours clients pour un service qualité industriel (pandas, Plotly, agents Dataiku)."
 readme = "README.md"
 requires-python = ">=3.9"

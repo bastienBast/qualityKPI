@@ -203,7 +203,7 @@ def latent_exposure(returns: pd.DataFrame, production: pd.DataFrame, level="lot_
     if len(level) == 1:
         plot = {"kind": "bar", "x": level[0], "y": "expected_future_returns"}
     else:
-        out = out.assign(group=out[level].astype(str).agg(" | ".join, axis=1)) if len(out) else out
+        out = out.assign(group=out[level].astype(str).agg(" / ".join, axis=1)) if len(out) else out
         plot = {"kind": "bar", "x": "group", "y": "expected_future_returns"}
     return KPIResult("latent_exposure", out, float(sus["in_field"].sum()), "unités", "Exposition latente",
                      latent_exposure.__doc__ or "",
