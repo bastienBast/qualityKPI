@@ -1,0 +1,9 @@
+image: python:3.11
+
+stages: [test]
+
+test:
+  stage: test
+  script:
+    - pip install -e ".[dev]"
+    - pytest -q

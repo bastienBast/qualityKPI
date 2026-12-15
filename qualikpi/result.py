@@ -1,0 +1,184 @@
+"""Objet résultat commun à tous les KPI : tableau, valeur clé, graphe, JSON."""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+PLOT_KINDS = ("bar", "line", "scatter", "area", "table", "heatmap", "pareto")
+
+
+def _json_safe(v: Any) -> Any:
+    if isinstance(v, dict):
+        return {str(k): _json_safe(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_json_safe(x) for x in v]
+    if isinstance(v, (pd.Timestamp, np.datetime64)):
+        return None if pd.isna(v) else pd.Timestamp(v).isoformat()
+    if isinstance(v, pd.Period):
+        return str(v)
+    if isinstance(v, np.generic):
+        v = v.item()
+    if isinstance(v, float) and (np.isnan(v) or np.isinf(v)):
+        return None
+    if v is pd.NA or v is pd.NaT:
+        return None
+    return v
+
+
+@dataclass
+class KPIResult:
+    """Résultat d'un KPI.
+
+    Attributs
+    ---------
+    name : identifiant du KPI (ex. ``"ppm"``)
+    table : DataFrame détaillé (une ligne par groupe / période / cohorte...)
+    value : valeur clé (headline), ex. PPM global
+    unit : unité de la valeur clé
+    meta : informations complémentaires (paramètres estimés, seuils...)
+    plot_defaults : graphe proposé par défaut (kind, x, y, color, title)
+    warnings : avertissements sur la qualité des données
+    """
+
+    name: str
+    table: pd.DataFrame
+    value: float | None = None
+    unit: str = ""
+    label: str = ""
+    description: str = ""
+    params: dict = field(default_factory=dict)
+    meta: dict = field(default_factory=dict)
+    plot_defaults: dict = field(default_factory=dict)
+    warnings: list[str] = field(default_factory=list)
+
+    # ------------------------------------------------------------------ données
+    def to_frame(self) -> pd.DataFrame:
+        return self.table.copy()
+
+    def to_dict(self, max_rows: int | None = 50, decimals: int = 4) -> dict:
+        """Sortie JSON-compatible, pensée pour les agents (taille bornée)."""
+        tbl = self.table
+        truncated = max_rows is not None and len(tbl) > max_rows
+        if truncated:
+            tbl = tbl.head(max_rows)
+        if len(tbl):
+            num = tbl.select_dtypes("float").columns
+            tbl = tbl.assign(**{c: tbl[c].round(decimals) for c in num})
+        records = json.loads(tbl.to_json(orient="records", date_format="iso", force_ascii=False))
+        value = None if self.value is None else round(float(self.value), decimals)
+        return _json_safe({
+            "kpi": self.name,
+            "label": self.label,
+            "value": value,
+            "unit": self.unit,
+            "description": self.description,
+            "params": self.params,
+            "meta": self.meta,
+            "warnings": self.warnings,
+            "n_rows": int(len(self.table)),
+            "truncated": truncated,
+            "columns": list(map(str, self.table.columns)),
+            "rows": records,
+        })
+
+    def to_json(self, max_rows: int | None = 50, decimals: int = 4, **kwargs) -> str:
+        return json.dumps(self.to_dict(max_rows, decimals), ensure_ascii=False, **kwargs)
+
+    def to_markdown(self, max_rows: int = 20, decimals: int = 2) -> str:
+        """Tableau markdown lisible par un LLM (sans dépendance externe)."""
+        head = f"**{self.label or self.name}**"
+        if self.value is not None:
+            head += f" : {self.value:,.{decimals}f} {self.unit}".rstrip()
+        tbl = self.table.head(max_rows)
+        if tbl.empty:
+            return head + "\n\n_(aucune ligne)_"
+        cols = list(map(str, tbl.columns))
+
+        def fmt(v):
+            if isinstance(v, float):
+                return "" if np.isnan(v) else f"{v:,.{decimals}f}"
+            if isinstance(v, pd.Timestamp):
+                return v.strftime("%Y-%m-%d")
+            return "" if v is None or v is pd.NA else str(v)
+
+        lines = ["| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
+        lines += ["| " + " | ".join(fmt(v) for v in row) + " |" for row in tbl.itertuples(index=False)]
+        more = f"\n\n_{len(self.table) - max_rows} lignes supplémentaires_" if len(self.table) > max_rows else ""
+        warn = ("\n\n> " + "\n> ".join(self.warnings)) if self.warnings else ""
+        return head + "\n\n" + "\n".join(lines) + more + warn
+
+    # ------------------------------------------------------------------ graphes
+    def plot_spec(self, kind: str | None = None, **overrides) -> dict:
+        """Spécification de graphe (dict) — utile pour tester ou piloter un autre moteur."""
+        spec = {**self.plot_defaults, **{k: v for k, v in overrides.items() if v is not None}}
+        if kind:
+            spec["kind"] = kind
+        spec.setdefault("kind", "table")
+        spec.setdefault("title", self.label or self.name)
+        if spec["kind"] not in PLOT_KINDS:
+            raise ValueError(f"kind '{spec['kind']}' inconnu. Choix : {PLOT_KINDS}")
+        return spec
+
+    def plot(self, kind: str | None = None, x: str | None = None, y: str | list | None = None,
+             color: str | None = None, title: str | None = None, **px_kwargs):
+        """Graphe Plotly. Tout argument Plotly Express supplémentaire est transmis tel quel.
+
+        ``kind`` : bar, line, scatter, area, table, heatmap, pareto.
+        """
+        try:
+            import plotly.express as px
+            import plotly.graph_objects as go
+        except ImportError as e:  # pragma: no cover
+            raise ImportError("plotly est requis : pip install 'qualikpi[plot]'") from e
+
+        spec = self.plot_spec(kind, x=x, y=y, color=color, title=title)
+        k = spec.pop("kind")
+        extra = {**spec.pop("px_kwargs", {}), **px_kwargs}
+        df = self.table.copy()
+        for c in df.columns:  # Period -> str pour Plotly
+            if isinstance(df[c].dtype, pd.PeriodDtype):
+                df[c] = df[c].astype(str)
+
+        if k == "table":
+            fig = go.Figure(go.Table(
+                header=dict(values=list(df.columns), align="left"),
+                cells=dict(values=[df[c].round(3) if pd.api.types.is_float_dtype(df[c]) else df[c].astype(str)
+                                   for c in df.columns], align="left"),
+            ))
+            fig.update_layout(title=spec.get("title"))
+            return fig
+
+        if k == "pareto":
+            xs, ys = spec["x"], spec["y"]
+            fig = go.Figure()
+            fig.add_bar(x=df[xs], y=df[ys], name=ys)
+            fig.add_scatter(x=df[xs], y=df[spec.get("y2", "cum_share_pct")], name="cumul %",
+                            yaxis="y2", mode="lines+markers")
+            fig.update_layout(title=spec.get("title"),
+                              yaxis2=dict(overlaying="y", side="right", range=[0, 105], title="%"))
+            return fig
+
+        args = {key: spec[key] for key in ("x", "y", "color", "title") if spec.get(key) is not None}
+        if k == "heatmap":
+            pivot = df.pivot_table(index=spec["y"], columns=spec["x"], values=spec["z"], aggfunc="sum")
+            return px.imshow(pivot, title=spec.get("title"), aspect="auto", **extra)
+        if "barmode" in spec and k == "bar":
+            extra.setdefault("barmode", spec["barmode"])
+        func = {"bar": px.bar, "line": px.line, "scatter": px.scatter, "area": px.area}[k]
+        if k == "line":
+            extra.setdefault("markers", True)
+        return func(df, **args, **extra)
+
+    # ------------------------------------------------------------------ affichage
+    def __repr__(self) -> str:
+        v = "" if self.value is None else f" value={self.value:,.4g}{(' ' + self.unit) if self.unit else ''}"
+        return f"<KPIResult {self.name}{v} rows={len(self.table)}>"
+
+    def _repr_html_(self) -> str:
+        v = "" if self.value is None else f" — <b>{self.value:,.4g} {self.unit}</b>"
+        warn = "".join(f"<p style='color:#b45309'>⚠ {w}</p>" for w in self.warnings)
+        return f"<h4>{self.label or self.name}{v}</h4>{warn}" + self.table.head(50).to_html(index=False)

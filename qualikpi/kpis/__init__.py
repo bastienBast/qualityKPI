@@ -1,0 +1,13 @@
+"""Import des modules = enregistrement des KPI dans le registre."""
+from .base import closure_time, cost_of_poor_quality, eb_shrink, ppm
+from .field import (cohort_curves, detection_delay, fit_weibull, latent_exposure, maturity_projection,
+                    weibull_cdf)
+from .process import alert_precision, causal_resolution_rate, deployment_delay, nff_rate, recurrence_rate
+from .signals import concentration, risk_priority, silence_index
+
+__all__ = [
+    "ppm", "cost_of_poor_quality", "closure_time", "eb_shrink",
+    "detection_delay", "latent_exposure", "cohort_curves", "maturity_projection", "fit_weibull", "weibull_cdf",
+    "causal_resolution_rate", "nff_rate", "recurrence_rate", "deployment_delay", "alert_precision",
+    "silence_index", "risk_priority", "concentration",
+]

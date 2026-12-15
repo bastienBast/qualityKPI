@@ -1,0 +1,115 @@
+# qualikpi
+
+KPI de suivi des retours clients pour un service qualité industriel, avec beaucoup de références, des process multi-étapes et une production mondiale.
+
+- **15 KPI** : des KPI de base (PPM, coût de non-qualité…) et des KPI innovants (exposition latente, projection à maturité, indice de silence, taux de récidive…).
+- **Une entrée** : tes DataFrames, avec un *mapping* de colonnes. Tu n'as rien à renommer dans tes sources.
+- **Plusieurs sorties pour chaque KPI** : `DataFrame`, graphe Plotly personnalisable, Markdown, JSON borné pour les agents.
+- **Prêt pour Dataiku** : chargement des datasets, outil d'agent (`BaseAgentTool`) et outils LangChain.
+- **Extensible** : un décorateur `@kpi` permet d'ajouter tes propres KPI, qui deviennent aussitôt visibles par les agents.
+
+## Installation
+
+```bash
+pip install "qualikpi[plot] @ git+https://<ton-gitlab>/<groupe>/qualikpi.git@v0.1.0"
+# en local, pour le développement
+pip install -e ".[dev]" && pytest
+```
+
+Dataiku : ajoute la ligne ci-dessus dans les *Requested packages* d'un code env. Autre option : *Libraries → Import from Git* dans le projet.
+
+## Démarrage rapide
+
+```python
+from qualikpi import QualityKPI
+
+q = QualityKPI(
+    returns=df_retours, production=df_prod, sales=df_ventes, actions=df_8d,
+    mapping={"returns": {"return_date": "DATE_RETOUR", "lot_id": "NUM_LOT"},
+             "production": {"quantity": "QTE_PRODUITE"}},
+)
+q.catalog()            # liste des KPI, avec les tables requises
+q.summary()            # valeur clé de tous les KPI calculables
+
+res = q.ppm(by="family", period="M")
+res.value              # PPM global
+res.to_frame()         # tableau détaillé
+res.plot()             # graphe par défaut
+res.plot(kind="bar", color="family", barmode="group", height=500)   # tout est surchargeable
+res.to_dict()          # JSON pour un agent ou une API
+res.to_markdown()      # texte pour un LLM ou un mail
+```
+
+## Tables (noms canoniques)
+
+| Table | Obligatoire | Utile |
+|---|---|---|
+| `returns` | `return_date` | `prod_date`, `lot_id`, `site`, `reference`, `family`, `market`, `step`, `machine`, `root_cause`, `no_fault_found`, `cost`, `closed_date`, `detection_date`, `severity`, `quantity` |
+| `production` | `prod_date`, `quantity` | `lot_id`, `site`, `reference`, `family`, `step`, `machine` |
+| `sales` | `quantity` | `period`, `market`, `family`, `reference`, `revenue` |
+| `actions` | `action_id`, `root_cause`, `action_date` | périmètre : `site`, `reference`, `family`, `step`, `machine` (vide = toutes) |
+| `deployments` | `action_id`, `site` | `deployment_date`, `target` |
+| `alerts` | `alert_date` | `confirmed`, `source`, `site` |
+
+Les dates sont converties automatiquement. Les booléens acceptent `1/0`, `OUI/NON`, `Y/N` et `True/False`. Le mapping peut être stocké en JSON, par exemple dans une variable de projet Dataiku `qualikpi_mapping`.
+
+## Catalogue des KPI
+
+| KPI | Ce qu'il mesure | Exemple |
+|---|---|---|
+| `ppm` | Retours par million d'unités. `parent=` active un **lissage bayésien** : une référence à faible volume emprunte l'information de sa famille | `q.ppm(by="reference", parent="family")` |
+| `cost_of_poor_quality` | Coût des retours et part du CA | `q.cost_of_poor_quality(by="site")` |
+| `closure_time` | Délai de clôture des dossiers (médiane, P90) et âge des dossiers ouverts | `q.closure_time(period="M")` |
+| `detection_delay` | Temps entre la fabrication et la détection d'un lot | `q.detection_delay(by="site", min_returns=2)` |
+| `latent_exposure` | Unités encore sur le terrain issues de groupes **statistiquement** suspects (test de Poisson), retours futurs attendus et coût à risque | `q.latent_exposure(level=["site","machine"], weibull="auto", unit_cost=120)` |
+| `cohort_curves` | PPM cumulé selon l'âge, par cohorte de production | `q.cohort_curves(cohort_freq="Q", last_n_cohorts=8)` |
+| `maturity_projection` | PPM final projeté de chaque cohorte (loi de Weibull) | `q.maturity_projection(maturity=36)` |
+| `causal_resolution_rate` | Part des retours rattachés à chaque niveau de traçabilité | `q.causal_resolution_rate(levels=["step","machine","lot_id"])` |
+| `nff_rate` | Taux « sans défaut constaté » | `q.nff_rate(by="market")` |
+| `recurrence_rate` | Récidive d'une cause sur des pièces fabriquées **après** l'action corrective | `q.recurrence_rate(window_days=180)` |
+| `deployment_delay` | Délai de propagation d'une action aux autres sites, et couverture | `q.deployment_delay(by="site")` |
+| `alert_precision` | Part des alertes confirmées | `q.alert_precision(by="source")` |
+| `silence_index` | Marchés anormalement silencieux (observé vs attendu) | `q.silence_index(by="market", reference_level="family")` |
+| `risk_priority` | Score gravité × volume récent × tendance, pour savoir où regarder en premier | `q.risk_priority(by=["site","machine"], top=10)` |
+| `concentration` | Pareto et indice de Gini des causes | `q.concentration(by="step")` |
+
+`maturity_projection(...).meta["weibull"]` peut être réutilisé : `latent_exposure(weibull=...)`.
+
+## Ajouter un KPI
+
+```python
+from qualikpi import kpi, KPIResult
+
+@kpi("severe_share", label="Part des retours graves", description="Part des retours de sévérité >= 3",
+     requires=("returns",), params={"threshold": {"type": "integer", "default": 3}})
+def severe_share(returns, threshold=3):
+    v = float((returns["severity"] >= threshold).mean() * 100)
+    return KPIResult("severe_share", returns.groupby("site")["severity"].mean().reset_index(), v, "%",
+                     plot_defaults={"kind": "bar", "x": "site", "y": "severity"})
+
+q.severe_share(threshold=4)   # disponible tout de suite, y compris pour les agents
+```
+
+## Dataiku et agents
+
+```python
+from qualikpi.integrations.dataiku import kpi_from_datasets, QualityKPITool, tool_descriptor, handle_tool_call
+
+res = kpi_from_datasets("ppm", {"returns": "RETOURS", "production": "PROD"}, params={"by": "family"})
+```
+
+- `QualityKPITool` : outil d'agent Dataiku. Les datasets sont mis en cache, et l'outil propose trois actions : `list`, `compute` et `summary`. Les erreurs sont renvoyées à l'agent pour qu'il se corrige.
+- `tool_descriptor()` : description et `inputSchema` JSON générés depuis le registre.
+- `handle_tool_call()` : logique pure, testable hors DSS.
+- `examples/dataiku_agent_tool.py` : recette, outil d'agent et outils LangChain (un par KPI).
+
+> Les API d'outils d'agent dépendent de la version de DSS. Vérifie `dataiku.llm.agent_tools.BaseAgentTool` et la signature d'`invoke` dans ta version.
+
+## Données de démo
+
+```python
+from qualikpi.datasets import make_synthetic
+q = QualityKPI(**make_synthetic())
+```
+
+Trois signaux sont injectés : une machine `FR-CLF/M3` qui dérive, le marché `LATAM` qui sous-déclare ses retours, et une cause `SOUDURE` qui récidive. Les tests vérifient que les KPI les retrouvent.
