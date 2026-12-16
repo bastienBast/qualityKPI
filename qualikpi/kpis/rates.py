@@ -484,7 +484,7 @@ def drift_summary(result) -> pd.DataFrame:
 
 
 def _bubble_text(b: dict) -> str:
-    factor = f"≥ ×{b['ratio']:.1f} (année en cours)" if b["partial"] else f"×{b['ratio']:.1f}"
+    factor = f"≥ ×{_fr(b['ratio'])} (année en cours)" if b["partial"] else f"×{_fr(b['ratio'])}"
     since = "la fabrication" if b["first_age"] == 0 else _quarters(b["first_age"])
     return f"▲ {b['cohort_year']} : {factor}<br>dérive dès {since}"
 
@@ -567,7 +567,7 @@ def tev(returns: pd.DataFrame, sales: pd.DataFrame | None = None, production: pd
     if not parts:
         return KPIResult("tev", pd.DataFrame(columns=cols), None, "ppM", "TEV", "",
                          dict(ref_quarter=str(ref), exposure=exposure, extra_age=extra_age),
-                         plot_defaults={"kind": "line", "x": "age", "y": "cum_ppm", "color": "cohort_year"},
+                         plot_defaults={"kind": "tev", "x": "age", "y": "cum_ppm", "color": "cohort_year"},
                          warnings=warnings + ["Aucune donnée sur l'horizon."])
     curve = pd.concat(parts, ignore_index=True)
     ret = by_age.rename("returns").reset_index()
@@ -598,7 +598,7 @@ def tev(returns: pd.DataFrame, sales: pd.DataFrame | None = None, production: pd
     params = dict(ref_quarter=str(ref), exposure=exposure, extra_age=extra_age)
     meta = {"ref_quarter": str(ref), "complete_until": str(ref - 4 + extra_age),
             "returns_until": str(ref + extra_age), "limits": limits, "quarters": quarters}
-    plot = {"kind": "line", "x": "age", "y": "cum_ppm", "color": "cohort_year"}
+    plot = {"kind": "tev", "x": "age", "y": "cum_ppm", "color": "cohort_year"}
     if drift:
         curve, bubbles = tev_drift(curve, ratio_threshold=drift_ratio, alpha=drift_alpha,
                                    min_returns=drift_min_returns, persistence=drift_persistence)

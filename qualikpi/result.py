@@ -8,7 +8,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-PLOT_KINDS = ("bar", "line", "scatter", "area", "table", "heatmap", "pareto")
+PLOT_KINDS = ("bar", "line", "scatter", "area", "table", "heatmap", "pareto",
+              "tev", "tev_side_by_side", "tev_overlay", "tev_map")
 
 
 def _json_safe(v: Any) -> Any:
@@ -139,7 +140,8 @@ class KPIResult:
              color: str | None = None, title: str | None = None, **px_kwargs):
         """Graphe Plotly. Tout argument Plotly Express supplémentaire est transmis tel quel.
 
-        ``kind`` : bar, line, scatter, area, table, heatmap, pareto. Si la spec porte des ``highlights``
+        ``kind`` : bar, line, scatter, area, table, heatmap, pareto, et pour les TEV : tev,
+        tev_side_by_side, tev_overlay, tev_map. Si la spec porte des ``highlights``
         (ex. ``tev(drift=True)``), une bulle est posée sur chaque point signalé.
         """
         try:
@@ -155,6 +157,14 @@ class KPIResult:
         for c in df.columns:  # Period -> str pour Plotly
             if isinstance(df[c].dtype, pd.PeriodDtype):
                 df[c] = df[c].astype(str)
+
+        if k.startswith("tev"):  # graphes TEV : même construction que to_plotly_dict
+            from .viz import figure_dict
+
+            fig = go.Figure(figure_dict(self.table, {**spec, "kind": k}))
+            if extra:
+                fig.update_layout(**extra)
+            return fig
 
         if k == "table":
             fig = go.Figure(go.Table(

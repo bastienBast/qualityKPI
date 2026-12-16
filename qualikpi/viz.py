@@ -49,23 +49,178 @@ def highlight_items(highlights: list[dict], color_of) -> tuple[list[dict], dict 
     for i, h in enumerate(sorted(highlights, key=lambda h: -float(h["y"]))):
         c = color_of(h.get("group")) or "#111827"
         annotations.append({
-            "x": h["x"], "y": h["y"], "xref": "x", "yref": "y", "text": f"<b>{h['text']}</b>",
+            "x": h["x"], "y": h["y"], "xref": h.get("xref", "x"), "yref": h.get("yref", "y"),
+            "text": f"<b>{h['text']}</b>",
             "showarrow": True, "arrowhead": 0, "arrowwidth": 1.4, "arrowcolor": c,
             "ax": -90, "ay": -45 - 50 * i, "align": "left",
             "font": {"color": c, "size": 12}, "bgcolor": "white", "bordercolor": c, "borderwidth": 1.5,
             "borderpad": 5,
         })
         xs.append(h["x"]); ys.append(h["y"]); colors.append(c)
+    first = highlights[0]
     marker = {"type": "scatter", "mode": "markers", "x": xs, "y": ys, "showlegend": False, "hoverinfo": "skip",
+              "xaxis": first.get("xref", "x"), "yaxis": first.get("yref", "y"),
               "name": "dérive", "marker": {"symbol": "circle-open", "size": 16, "color": colors,
                                            "line": {"width": 3, "color": colors}}}
     return annotations, marker
+
+
+# --------------------------------------------------------------------------- TEV
+TEV_KINDS = ("tev", "tev_side_by_side", "tev_overlay", "tev_map")
+
+
+def _year_colors(*years) -> dict[int, str]:
+    allyears = sorted({int(y) for ys in years for y in ys})
+    return {y: PALETTE[i % len(PALETTE)] for i, y in enumerate(allyears)}
+
+
+def _tev_lines(df: pd.DataFrame, y: str, complete: str, colors: dict, xaxis: str = "x", yaxis: str = "y",
+               width: float = 2.5, opacity: float = 1.0, markers: bool = False, showlegend: bool = True,
+               suffix: str = "", group: str = "") -> list[dict]:
+    """Une courbe par année : trait plein sur les âges complets, pointillé ensuite (raccordé au dernier point plein)."""
+    traces = []
+    for year, g in df.sort_values(["cohort_year", "age"]).groupby("cohort_year", sort=True):
+        g = g[g[y].notna()]
+        if g.empty:
+            continue
+        c = colors[int(year)]
+        comp = g[g[complete].astype(bool)]
+        last = comp["age"].max() if len(comp) else None
+        dashed = g if last is None else g[g["age"] >= last]
+        parts = [(comp, "solid")] if len(comp) else []
+        if len(dashed) > 1 or not len(comp):
+            parts.append((dashed, "dash"))
+        for i, (part, dash) in enumerate(parts):
+            traces.append({
+                "type": "scatter", "mode": "lines+markers" if markers else "lines",
+                "x": _col(part, "age"), "y": _col(part, y), "name": f"{int(year)}{suffix}",
+                "legendgroup": f"{group}{int(year)}", "showlegend": showlegend and i == 0,
+                "line": {"color": c, "width": width, "dash": dash}, "marker": {"color": c, "size": 5},
+                "opacity": opacity, "xaxis": xaxis, "yaxis": yaxis,
+                "hovertemplate": f"{int(year)}{suffix}<br>âge %{{x}} trim.<br>%{{y:.0f}} ppM"
+                                 + (" (incomplet)" if dash == "dash" else "") + "<extra></extra>",
+            })
+    return traces
+
+
+def _tev_layout(layout: dict) -> dict:
+    layout["xaxis"]["title"] = {"text": "Âge (trimestres depuis la fabrication)"}
+    layout["yaxis"]["title"] = {"text": "ppM cumulé"}
+    layout["legend"] = {"title": {"text": "Année de fabrication"}, "orientation": "v", "x": 1.02, "y": 0.5}
+    layout["margin"]["r"] = 140
+    return layout
+
+
+def _tev_single(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
+    colors = _year_colors(df["cohort_year"])
+    traces = _tev_lines(df, spec.get("y", "cum_ppm"), "complete", colors, markers=True)
+    annotations, marker = highlight_items(spec.get("highlights") or [], lambda g: colors.get(int(g)))
+    if marker:
+        traces.append(marker)
+        layout["annotations"] = annotations
+    return {"data": traces, "layout": _tev_layout(layout)}
+
+
+def _gap_highlights(spec: dict, xref: str = "x", yref: str = "y") -> list[dict]:
+    return [{"x": g["age"], "y": g["y"], "text": g["text"], "group": g["cohort_year"], "xref": xref, "yref": yref}
+            for g in spec.get("gaps") or []]
+
+
+def _tev_side_by_side(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
+    la, lb = spec.get("labels", ["A", "B"])
+    colors = _year_colors(df["cohort_year"])
+    traces = (_tev_lines(df, "cum_ppm_a", "complete_a", colors, markers=True, group="y")
+              + _tev_lines(df, "cum_ppm_b", "complete_b", colors, "x2", "y2", markers=True, showlegend=False,
+                           suffix=f" – {lb}", group="y"))
+    for t in traces[: len(traces)]:
+        if t["xaxis"] == "x":
+            t["hovertemplate"] = t["hovertemplate"].replace("<br>âge", f" – {la}<br>âge", 1)
+    _tev_layout(layout)
+    layout["xaxis"].update({"domain": [0, 0.46], "anchor": "y"})
+    layout["xaxis2"] = {**layout["xaxis"], "domain": [0.54, 1], "anchor": "y2"}
+    layout["yaxis2"] = {**layout["yaxis"], "anchor": "x2", "matches": "y", "title": {"text": ""}}
+    layout["margin"]["t"] = 80
+    notes = [{"text": f"<b>{la}</b>", "x": 0, "y": 1.04, "xref": "paper", "yref": "paper", "showarrow": False,
+              "xanchor": "left", "font": {"size": 13}},
+             {"text": f"<b>{lb}</b> (référence)", "x": 0.54, "y": 1.04, "xref": "paper", "yref": "paper",
+              "showarrow": False, "xanchor": "left", "font": {"size": 13}}]
+    annotations, marker = highlight_items(_gap_highlights(spec), lambda g: colors.get(int(g)))
+    if marker:
+        traces.append(marker)
+    layout["annotations"] = notes + annotations
+    return {"data": traces, "layout": layout}
+
+
+def _tev_overlay(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
+    la, lb = spec.get("labels", ["A", "B"])
+    colors = _year_colors(df["cohort_year"])
+    traces = (_tev_lines(df, "cum_ppm_b", "complete_b", colors, width=1.6, opacity=0.45, showlegend=False,
+                         suffix=f" – {lb}", group="y")
+              + _tev_lines(df, "cum_ppm_a", "complete_a", colors, width=3, markers=True, suffix="", group="y"))
+    for t in traces:
+        if "–" not in t["name"]:
+            t["hovertemplate"] = t["hovertemplate"].replace("<br>âge", f" – {la}<br>âge", 1)
+    for name, style in ((la, {"width": 3}), (f"{lb} (référence)", {"width": 1.6})):
+        traces.append({"type": "scatter", "mode": "lines+markers" if style["width"] == 3 else "lines",
+                       "x": [None], "y": [None], "name": name, "legendgroup": "style", "legendrank": 2000,
+                       "line": {"color": "#374151", **style}, "marker": {"color": "#374151", "size": 5},
+                       "opacity": 1 if style["width"] == 3 else 0.45, "hoverinfo": "skip"})
+    annotations, marker = highlight_items(_gap_highlights(spec), lambda g: colors.get(int(g)))
+    if marker:
+        traces.append(marker)
+        layout["annotations"] = annotations
+    return {"data": traces, "layout": _tev_layout(layout)}
+
+
+def _tev_map(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
+    la, lb = spec.get("labels", ["A", "B"])
+    piv = df.pivot(index="cohort_year", columns="age", values="ratio").sort_index()
+    col = "signalled" if "signalled" in df.columns else "gap"
+    gap = df.pivot(index="cohort_year", columns="age", values=col).reindex_like(piv)
+    years, ages = [int(y) for y in piv.index], [int(a) for a in piv.columns]
+    vals = piv.to_numpy(dtype=float)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        z = np.clip(np.log2(vals), -1.6, 1.6)
+    zl = [[None if not np.isfinite(v) else round(float(v), 4) for v in row] for row in z]
+    text = [[("" if not np.isfinite(v) else f"×{v:.1f}") for v in row] for row in vals]
+    ticks = [1 / 3, 0.5, 1, 2, 3]
+    heat = {"type": "heatmap", "x": ages, "y": years, "z": zl, "text": text, "texttemplate": "%{text}",
+            "textfont": {"size": 11}, "colorscale": "RdBu", "reversescale": True, "zmin": -1.6, "zmax": 1.6,
+            "zmid": 0, "xgap": 2, "ygap": 2,
+            "colorbar": {"title": {"text": f"{la} / {lb}"}, "tickvals": [float(np.log2(t)) for t in ticks],
+                         "ticktext": ["×0,33", "×0,5", "×1", "×2", "×3"]},
+            "hovertemplate": "%{y} – âge %{x} trim.<br>" + la + " / " + lb + " : %{text}<extra></extra>"}
+    shapes = []
+    for i, y in enumerate(years):
+        for j, a in enumerate(ages):
+            v = gap.iloc[i, j]
+            if isinstance(v, (bool, np.bool_)) and v:
+                shapes.append({"type": "rect", "xref": "x", "yref": "y", "x0": a - 0.5, "x1": a + 0.5,
+                               "y0": y - 0.5, "y1": y + 0.5, "line": {"color": "#111827", "width": 2.5}})
+    layout["xaxis"].update({"title": {"text": "Âge (trimestres)"}, "dtick": 1, "gridcolor": "white"})
+    layout["yaxis"].update({"title": {"text": "Année de fabrication"}, "tickvals": years,
+                            "ticktext": [str(y) for y in years], "autorange": "reversed", "gridcolor": "white"})
+    layout["shapes"] = shapes
+    layout["annotations"] = [{"text": f"Rouge : {la} plus haut que {lb} · bleu : plus bas · "
+                                      f"cadre : écart significatif signalé",
+                              "x": 0, "y": -0.28, "xref": "paper", "yref": "paper", "showarrow": False,
+                              "xanchor": "left", "font": {"size": 11, "color": "#6b7280"}}]
+    layout["margin"]["b"] = 90
+    layout["height"] = max(260, 90 + 55 * len(years))
+    return {"data": [heat], "layout": layout}
+
+
+def _tev_figure(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
+    kind = spec["kind"]
+    return {"tev": _tev_single, "tev_side_by_side": _tev_side_by_side, "tev_overlay": _tev_overlay,
+            "tev_map": _tev_map}[kind](df, spec, layout)
 
 
 def figure_dict(df: pd.DataFrame, spec: dict) -> dict:
     """Transforme un tableau + une spec (kind, x, y, color, title...) en figure Plotly (dict)."""
     kind = spec.get("kind", "table")
     title = spec.get("title", "")
+    raw = df
     df = _clean(df)
     layout = {
         "title": {"text": title, "font": {"size": 15}},
@@ -87,6 +242,9 @@ def figure_dict(df: pd.DataFrame, spec: dict) -> dict:
                           "cells": {"values": [_col(df, c) for c in df.columns], "align": "left",
                                     "height": 24}}],
                 "layout": {**layout, "margin": {"l": 10, "r": 10, "t": 50, "b": 10}}}
+
+    if kind in TEV_KINDS:
+        return _tev_figure(raw, spec, layout)
 
     x = spec.get("x")
     ys = spec.get("y")

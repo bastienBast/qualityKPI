@@ -5,6 +5,7 @@ from .field import (cohort_curves, detection_delay, fit_weibull, latent_exposure
 from .process import alert_precision, causal_resolution_rate, deployment_delay, nff_rate, recurrence_rate
 from .rates import (constant_exposure, drift_summary, iqle, law_l, law_l_scores, parse_quarter, tev,
                     tev_drift, tev_limits)
+from .tev_compare import compare_tev, gap_summary, tev_compare_figures
 from .signals import concentration, risk_priority, silence_index
 
 __all__ = [
@@ -12,5 +13,6 @@ __all__ = [
     "detection_delay", "latent_exposure", "cohort_curves", "maturity_projection", "fit_weibull", "weibull_cdf",
     "causal_resolution_rate", "nff_rate", "recurrence_rate", "deployment_delay", "alert_precision",
     "silence_index", "risk_priority", "concentration",
-    "iqle", "law_l", "law_l_scores", "tev", "tev_drift", "tev_limits", "drift_summary", "constant_exposure", "parse_quarter",
+    "iqle", "law_l", "law_l_scores", "tev", "tev_drift", "tev_limits", "drift_summary",
+    "compare_tev", "gap_summary", "tev_compare_figures", "constant_exposure", "parse_quarter",
 ]
