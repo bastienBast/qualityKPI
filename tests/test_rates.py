@@ -264,3 +264,117 @@ def test_column_mapping_atb_names():
     a = QualityKPI(returns=ret, sales=sal, mapping=m).tev(ref_quarter="2026Q2")
     b = QualityKPI(**d).tev(ref_quarter="2026Q2")
     pd.testing.assert_frame_equal(a.table, b.table)
+
+
+# ------------------------------------------------------------------ TEV : détection de dérive
+def _drift_data(defects, seed=42):
+    """Ventes 2022-2025 et retours fictifs ; ``defects`` : {année: facteur ou fonction(âge) -> facteur}."""
+    rng = np.random.default_rng(seed)
+    months = pd.date_range("2022-01-01", "2025-12-01", freq="MS")
+    sales = pd.DataFrame({"period": months,
+                          "quantity": (np.linspace(80_000, 120_000, len(months))
+                                       * rng.normal(1, 0.05, len(months))).round().astype(int)})
+    hazard = np.array([2, 8, 15, 22, 26, 24, 19, 14, 10, 7, 5, 3]) * 1e-6
+    rows = []
+    for m, qm in zip(sales["period"], sales["quantity"]):
+        for age, h in enumerate(hazard):
+            d = defects.get(m.year, 1.0)
+            n = rng.poisson(qm * h * (d(age) if callable(d) else d))
+            if n:
+                prod = m + pd.to_timedelta(rng.integers(0, 28, n), unit="D")
+                ret = prod + pd.DateOffset(months=3 * age) + pd.to_timedelta(rng.integers(0, 60, n), unit="D")
+                rows.append(pd.DataFrame({"prod_date": prod, "return_date": ret, "quantity": 1}))
+    returns = pd.concat(rows, ignore_index=True)
+    return QualityKPI(returns=returns[returns["return_date"] <= "2026-03-31"], sales=sales)
+
+
+def _flagged(res):
+    return sorted(b["cohort_year"] for b in res.meta["drift"])
+
+
+def test_tev_drift_off_by_default():
+    res = _drift_data({2024: 1.8}).tev(ref_quarter="2025Q4")
+    assert "drift" not in res.meta and "ratio" not in res.table.columns
+    assert "highlights" not in res.plot_spec()
+
+
+def test_tev_drift_one_year():
+    res = _drift_data({2024: 1.8}).tev(ref_quarter="2025Q4", drift=True)
+    assert _flagged(res) == [2024]
+    b = res.meta["drift"][0]
+    assert b["ratio"] > 2 and not b["partial"] and b["first_age"] <= 2
+    point = res.table[(res.table["cohort_year"] == 2024) & (res.table["age"] == b["age"])].iloc[0]
+    assert point["complete"] and point["drift"] and point["cum_ppm"] == pytest.approx(b["cum_ppm"])
+    assert {"ref_ppm", "expected", "ratio", "p_value", "drift"} <= set(res.table.columns)
+    # les autres années restent proches de leur référence
+    others = res.table[res.table["cohort_year"].isin([2022, 2023]) & res.table["complete"]]
+    assert others["ratio"].dropna().between(0.5, 1.6).all()       # vide si aucune référence à cet âge
+    assert any("Dérive détectée" in w for w in res.warnings)
+
+
+def test_tev_drift_two_years():
+    res = _drift_data({2023: 1.7, 2024: 2.0}, seed=11).tev(ref_quarter="2025Q4", drift=True)
+    assert _flagged(res) == [2023, 2024]
+
+
+def test_tev_drift_late():
+    res = _drift_data({2022: lambda a: 3.0 if a >= 5 else 1.0}, seed=12).tev(ref_quarter="2025Q4", drift=True)
+    assert _flagged(res) == [2022]
+    assert res.meta["drift"][0]["first_age"] >= 5
+
+
+def test_tev_drift_current_year_is_partial():
+    res = _drift_data({2025: 2.5}, seed=13).tev(ref_quarter="2025Q4", drift=True)
+    assert _flagged(res) == [2025]
+    b = res.meta["drift"][0]
+    assert b["partial"] and "année en cours" in res.plot_spec()["highlights"][0]["text"]
+
+
+def test_tev_drift_threshold_parameter():
+    q = _drift_data({2024: 1.45}, seed=36)
+    assert _flagged(q.tev(ref_quarter="2025Q4", drift=True)) == []
+    assert _flagged(q.tev(ref_quarter="2025Q4", drift=True, drift_ratio=1.3)) == [2024]
+
+
+@pytest.mark.parametrize("defects", [{}, {y: 2.0 for y in range(2022, 2026)}])
+def test_tev_drift_none_when_curves_alike(defects):
+    res = _drift_data(defects, seed=15).tev(ref_quarter="2025Q4", drift=True)
+    assert res.meta["drift"] == []
+    assert "highlights" not in res.plot_spec()
+    fig = res.to_plotly_dict()
+    assert "annotations" not in fig["layout"]                  # pas de bulle, rien d'autre
+    assert all(tr.get("name") != "dérive" for tr in fig["data"])
+
+
+def test_tev_drift_no_false_alarm_on_noise():
+    false = sum(bool(_drift_data({}, seed=100 + s).tev(ref_quarter="2025Q4", drift=True).meta["drift"])
+                for s in range(15))
+    assert false <= 1
+
+
+def test_tev_drift_figure_has_bubbles():
+    res = _drift_data({2023: 1.7, 2024: 2.0}, seed=11).tev(ref_quarter="2025Q4", drift=True)
+    fig = res.to_plotly_dict()
+    notes = fig["layout"]["annotations"]
+    assert len(notes) == 2 and all("dérive dès" in a["text"] for a in notes)
+    line_colors = {tr["name"]: tr["line"]["color"] for tr in fig["data"] if tr.get("mode") == "lines+markers"}
+    assert {a["bordercolor"] for a in notes} == {line_colors["2023"], line_colors["2024"]}
+    json.dumps(res.to_dict())
+
+
+def test_tev_drift_invalid_params():
+    from qualikpi import tev_drift
+    curve = _drift_data({}).tev(ref_quarter="2025Q4").table
+    with pytest.raises(ValueError):
+        tev_drift(curve, ratio_threshold=1.0)
+
+
+def test_tev_drift_plotly_figure():
+    pytest.importorskip("plotly")
+    res = _drift_data({2024: 1.8}).tev(ref_quarter="2025Q4", drift=True)
+    fig = res.plot()
+    assert len(fig.layout.annotations) == 1 and "2024" in fig.layout.annotations[0].text
+    line_2024 = next(tr for tr in fig.data if tr.name == "2024")
+    assert fig.layout.annotations[0].bordercolor == line_2024.line.color
+    quiet = _drift_data({}, seed=15).tev(ref_quarter="2025Q4", drift=True).plot()
+    assert len(quiet.layout.annotations) == 0

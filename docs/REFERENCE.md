@@ -1498,12 +1498,17 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 | `exposure` | string | sales | Dénominateur : ventes (IQLE) ou production (IQLP). |
 | `extra_age` | integer | 1 | Trimestres d'âge ajoutés en fin de courbe (0 = règle d'origine). |
 | `multiplier` | number | 1000000 |  |
+| `drift` | boolean | False | Détecte les années qui dérivent vers le haut par rapport aux autres et affiche une bulle sur leur courbe. |
+| `drift_ratio` | number | 1.5 | Facteur minimum (retours observés / attendus) pour signaler une dérive. |
+| `drift_alpha` | number | 0.01 | Seuil de significativité du test statistique. |
+| `drift_persistence` | integer | 2 | Nombre d'âges consécutifs en dérive avant de signaler. |
+| `drift_min_returns` | number | 5 | Retours cumulés minimum pour qu'un point compte. |
 | `as_of` | string / null | — | Date de référence ISO (défaut : dernière date des données). |
 
 **Appel**
 
 ```python
-res = q.tev()
+res = q.tev(drift=True)
 ```
 
 **Sortie** : `res.table`
@@ -1517,6 +1522,11 @@ res = q.tev()
 | `cum_returns` | nombre |
 | `exposure` | nombre |
 | `cum_ppm` | nombre |
+| `ref_ppm` | nombre |
+| `expected` | nombre |
+| `ratio` | nombre |
+| `p_value` | nombre |
+| `drift` | booléen |
 
 Valeur clé sur les données d'exemple : `224.4` ppM
 
@@ -1532,7 +1542,12 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
   "params": {
     "ref_quarter": "2026Q3",
     "exposure": "sales",
-    "extra_age": 1
+    "extra_age": 1,
+    "drift": true,
+    "drift_ratio": 1.5,
+    "drift_alpha": 0.01,
+    "drift_persistence": 2,
+    "drift_min_returns": 5
   },
   "meta": {
     "ref_quarter": "2026Q3",
@@ -1622,7 +1637,8 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
         "exposure": 688935.0,
         "returns_by_manuf_quarter": 7.0
       }
-    ]
+    ],
+    "drift": []
   },
   "warnings": [],
   "n_rows": 40,
@@ -1634,7 +1650,12 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
     "returns",
     "cum_returns",
     "exposure",
-    "cum_ppm"
+    "cum_ppm",
+    "ref_ppm",
+    "expected",
+    "ratio",
+    "p_value",
+    "drift"
   ],
   "rows": [
     {
@@ -1644,7 +1665,12 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
       "returns": 0.0,
       "cum_returns": 0.0,
       "exposure": 281847.0,
-      "cum_ppm": 0.0
+      "cum_ppm": 0.0,
+      "ref_ppm": 16.4695,
+      "expected": 4.6419,
+      "ratio": 0.0,
+      "p_value": 1.0,
+      "drift": false
     },
     {
       "cohort_year": 2023,
@@ -1653,7 +1679,12 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
       "returns": 16.0,
       "cum_returns": 16.0,
       "exposure": 281847.0,
-      "cum_ppm": 56.7684
+      "cum_ppm": 56.7684,
+      "ref_ppm": 76.3886,
+      "expected": 21.5299,
+      "ratio": 0.7432,
+      "p_value": 0.9053,
+      "drift": false
     }
   ]
 }

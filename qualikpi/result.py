@@ -139,7 +139,8 @@ class KPIResult:
              color: str | None = None, title: str | None = None, **px_kwargs):
         """Graphe Plotly. Tout argument Plotly Express supplémentaire est transmis tel quel.
 
-        ``kind`` : bar, line, scatter, area, table, heatmap, pareto.
+        ``kind`` : bar, line, scatter, area, table, heatmap, pareto. Si la spec porte des ``highlights``
+        (ex. ``tev(drift=True)``), une bulle est posée sur chaque point signalé.
         """
         try:
             import plotly.express as px
@@ -183,7 +184,21 @@ class KPIResult:
         func = {"bar": px.bar, "line": px.line, "scatter": px.scatter, "area": px.area}[k]
         if k == "line":
             extra.setdefault("markers", True)
-        return func(df, **args, **extra)
+        fig = func(df, **args, **extra)
+        highlights = spec.get("highlights") or []
+        if highlights:
+            from .viz import highlight_items
+
+            colors = {}
+            for tr in fig.data:
+                c = getattr(getattr(tr, "line", None), "color", None) or getattr(getattr(tr, "marker", None),
+                                                                              "color", None)
+                colors.setdefault(str(tr.name), c if isinstance(c, str) else None)
+            annotations, marker = highlight_items(highlights, lambda g: colors.get(str(g)))
+            fig.add_trace(go.Scatter(**{k_: v for k_, v in marker.items() if k_ != "type"}))
+            for a in annotations:
+                fig.add_annotation(**a)
+        return fig
 
     # ------------------------------------------------------------------ affichage
     def __repr__(self) -> str:

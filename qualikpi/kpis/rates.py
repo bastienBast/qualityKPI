@@ -357,6 +357,94 @@ def tev_limits(cohort_year: int, ref: pd.Period, extra_age: int = 1) -> tuple[in
     return solid, dash
 
 
+# --------------------------------------------------------------------------- TEV : détection de dérive
+def _drift_pass(curve: pd.DataFrame, excluded: set, ratio_threshold: float, alpha: float, min_returns: float,
+                persistence: int) -> tuple[pd.DataFrame, list[dict]]:
+    from scipy.stats import binom
+
+    reference = curve[curve["complete"] & ~curve["cohort_year"].isin(excluded)]
+    parts = []
+    for y, g in curve.groupby("cohort_year", sort=True):
+        others = reference[reference["cohort_year"] != y]
+        ref = others.groupby("age").agg(_ref_returns=("cum_returns", "sum"),
+                                        _ref_exposure=("exposure", "sum"))
+        g = g.join(ref, on="age")
+        ok = g["_ref_exposure"].fillna(0) > 0
+        g["ref_ppm"] = (g["_ref_returns"] / g["_ref_exposure"] * 1e6).where(ok)
+        g["expected"] = g["ref_ppm"] * g["exposure"] / 1e6
+        with np.errstate(divide="ignore", invalid="ignore"):
+            g["ratio"] = np.where(g["expected"] > 0, g["cum_returns"] / g["expected"], np.nan)
+        # test exact de comparaison de deux taux de Poisson (binomial conditionnel)
+        o = g["cum_returns"].to_numpy(dtype=float)
+        n = o + g["_ref_returns"].fillna(0).to_numpy(dtype=float)
+        share = (g["exposure"] / (g["exposure"] + g["_ref_exposure"])).to_numpy(dtype=float)
+        valid = ok.to_numpy() & np.isfinite(share)
+        g["p_value"] = np.where(valid, binom.sf(o - 1, n, np.nan_to_num(share)), np.nan)
+        g["drift"] = ((g["ratio"] >= ratio_threshold) & (g["p_value"] < alpha)
+                      & (g["cum_returns"] >= min_returns)).fillna(False).astype(bool)
+        parts.append(g.drop(columns=["_ref_returns", "_ref_exposure"]))
+    t = pd.concat(parts).sort_values(["cohort_year", "age"]).reset_index(drop=True)
+
+    bubbles = []
+    for y, g in t.groupby("cohort_year", sort=True):
+        flag = g["drift"]
+        run = flag.astype(int).groupby((~flag).cumsum()).cumsum()     # longueur de la série en cours
+        hits = g.index[run.to_numpy() >= persistence]
+        if not len(hits):
+            continue
+        first = t.loc[hits[0] - (persistence - 1)]
+        flagged_complete = g[flag & g["complete"]]
+        partial = len(flagged_complete) < persistence
+        at = g[flag].iloc[-1] if partial else flagged_complete.iloc[-1]
+        bubbles.append({"cohort_year": int(y), "age": int(at["age"]), "cum_ppm": float(at["cum_ppm"]),
+                        "ratio": float(at["ratio"]), "p_value": float(at["p_value"]),
+                        "first_age": int(first["age"]), "partial": bool(partial)})
+    return t, bubbles
+
+
+def tev_drift(curve: pd.DataFrame, ratio_threshold: float = 1.5, alpha: float = 0.01, min_returns: float = 5,
+              persistence: int = 2, max_iter: int = 5) -> tuple[pd.DataFrame, list[dict]]:
+    """Repère les années de fabrication dont la courbe TEV dérive vers le haut par rapport aux autres.
+
+    Pour chaque année y et chaque âge a :
+
+    - référence(a) = ppM cumulé des autres années réunies à l'âge a, sur leurs points complets ;
+    - ``expected`` = référence(a) × exposition(y) / 1e6 : retours attendus si y suivait les autres ;
+    - ``ratio`` = retours cumulés observés / ``expected`` (facteur de dérive, 1 = normal) ;
+    - ``p_value`` = test exact de comparaison de deux taux de Poisson (y contre les autres) ;
+    - ``drift`` = ``ratio >= ratio_threshold`` et ``p_value < alpha`` et retours cumulés ``>= min_returns``.
+
+    Une année est signalée quand ``drift`` tient sur ``persistence`` âges consécutifs. Les années signalées
+    sont retirées de la référence des autres et le calcul est refait jusqu'à stabilité : une année
+    défaillante ne fausse pas la norme. Si toutes les années suivent le même profil, rien n'est signalé.
+
+    ``curve`` est le tableau de :func:`tev` (colonnes cohort_year, age, complete, cum_returns, exposure,
+    cum_ppm). Retourne le tableau enrichi et la liste des bulles : année, âge et ppM du point où poser la
+    bulle (dernier point complet en dérive, ou dernier point en dérive si l'année est en cours, auquel
+    cas ``partial`` vaut True et le facteur est un minimum), ``ratio``, ``p_value`` et ``first_age``
+    (âge où la dérive commence).
+    """
+    if ratio_threshold <= 1:
+        raise ValueError("tev_drift : ratio_threshold doit être > 1 (ex. 1.5 pour +50 %).")
+    if persistence < 1:
+        raise ValueError("tev_drift : persistence doit être >= 1.")
+    excluded: set = set()
+    t, bubbles = curve.copy(), []
+    for _ in range(max_iter):
+        t, bubbles = _drift_pass(curve, excluded, ratio_threshold, alpha, min_returns, persistence)
+        found = {b["cohort_year"] for b in bubbles}
+        if found == excluded:
+            break
+        excluded = found
+    return t, bubbles
+
+
+def _bubble_text(b: dict) -> str:
+    factor = f"≥ ×{b['ratio']:.1f} (année en cours)" if b["partial"] else f"×{b['ratio']:.1f}"
+    unit = "trimestre" if b["first_age"] <= 1 else "trimestres"
+    return f"▲ {b['cohort_year']} : {factor}<br>dérive dès {b['first_age']} {unit}"
+
+
 @kpi(
     "tev",
     label="TEV (ppM cumulé par âge et année de fabrication)",
@@ -372,12 +460,24 @@ def tev_limits(cohort_year: int, ref: pd.Period, extra_age: int = 1) -> tuple[in
         "extra_age": {"type": "integer", "default": 1,
                       "description": "Trimestres d'âge ajoutés en fin de courbe (0 = règle d'origine)."},
         "multiplier": {"type": "number", "default": 1_000_000},
+        "drift": {"type": "boolean", "default": False,
+                  "description": "Détecte les années qui dérivent vers le haut par rapport aux autres et "
+                                 "affiche une bulle sur leur courbe."},
+        "drift_ratio": {"type": "number", "default": 1.5,
+                        "description": "Facteur minimum (retours observés / attendus) pour signaler une dérive."},
+        "drift_alpha": {"type": "number", "default": 0.01,
+                        "description": "Seuil de significativité du test statistique."},
+        "drift_persistence": {"type": "integer", "default": 2,
+                              "description": "Nombre d'âges consécutifs en dérive avant de signaler."},
+        "drift_min_returns": {"type": "number", "default": 5,
+                              "description": "Retours cumulés minimum pour qu'un point compte."},
         "as_of": AS_OF,
     },
 )
 def tev(returns: pd.DataFrame, sales: pd.DataFrame | None = None, production: pd.DataFrame | None = None,
         ref_quarter=None, exposure: str = "sales", extra_age: int = 1, multiplier: float = 1e6,
-        as_of=None) -> KPIResult:
+        drift: bool = False, drift_ratio: float = 1.5, drift_alpha: float = 0.01, drift_persistence: int = 2,
+        drift_min_returns: float = 5, as_of=None) -> KPIResult:
     """TEV.
 
     - âge = trimestre de retour − trimestre de fabrication ;
@@ -386,6 +486,10 @@ def tev(returns: pd.DataFrame, sales: pd.DataFrame | None = None, production: pd
       ``(ref.year − 1 − y) × 4 + ref.quarter − 1 + extra_age``, pointillé jusqu'à un an de plus ;
     - les années sans aucun retour sur l'horizon sont retirées ;
     - ``cum_ppm`` = retours cumulés / exposition de l'année de fabrication × 1e6.
+
+    Avec ``drift=True`` (voir :func:`tev_drift`), le tableau reçoit les colonnes ``ref_ppm``, ``expected``,
+    ``ratio``, ``p_value`` et ``drift``, ``meta["drift"]`` liste les années signalées et le graphe
+    par défaut porte une bulle sur chacune. Aucune année signalée : aucune bulle.
     """
     if "prod_date" not in returns.columns:
         raise KeyError("tev : colonne 'prod_date' requise dans returns.")
@@ -446,13 +550,25 @@ def tev(returns: pd.DataFrame, sales: pd.DataFrame | None = None, production: pd
     value = float(sel["cum_ppm"].iloc[-1]) if len(sel) and pd.notna(sel["cum_ppm"].iloc[-1]) else None
     limits = {int(y): dict(zip(("solid", "dash"), tev_limits(y, ref, extra_age)))
               for y in curve["cohort_year"].unique()}
+    params = dict(ref_quarter=str(ref), exposure=exposure, extra_age=extra_age)
+    meta = {"ref_quarter": str(ref), "complete_until": str(ref - 4 + extra_age),
+            "returns_until": str(ref + extra_age), "limits": limits, "quarters": quarters}
+    plot = {"kind": "line", "x": "age", "y": "cum_ppm", "color": "cohort_year"}
+    if drift:
+        curve, bubbles = tev_drift(curve, ratio_threshold=drift_ratio, alpha=drift_alpha,
+                                   min_returns=drift_min_returns, persistence=drift_persistence)
+        params.update(drift=True, drift_ratio=drift_ratio, drift_alpha=drift_alpha,
+                      drift_persistence=drift_persistence, drift_min_returns=drift_min_returns)
+        meta["drift"] = bubbles
+        if bubbles:
+            plot["highlights"] = [{"x": b["age"], "y": b["cum_ppm"], "group": b["cohort_year"],
+                                   "text": _bubble_text(b)} for b in bubbles]
+            warnings.append("Dérive détectée : " + ", ".join(
+                f"{b['cohort_year']} (×{b['ratio']:.1f}{' minimum, année en cours' if b['partial'] else ''})"
+                for b in bubbles) + ".")
     return KPIResult("tev", curve, value, "ppM",
                      f"TEV {ref} — ppM cumulé de l'année {last} (retours complets)", "",
-                     dict(ref_quarter=str(ref), exposure=exposure, extra_age=extra_age),
-                     meta={"ref_quarter": str(ref), "complete_until": str(ref - 4 + extra_age),
-                           "returns_until": str(ref + extra_age), "limits": limits, "quarters": quarters},
-                     plot_defaults={"kind": "line", "x": "age", "y": "cum_ppm", "color": "cohort_year"},
-                     warnings=warnings)
+                     params, meta=meta, plot_defaults=plot, warnings=warnings)
 
 
 # --------------------------------------------------------------------------- exposition constante
