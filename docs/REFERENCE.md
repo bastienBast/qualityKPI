@@ -1638,7 +1638,8 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
         "returns_by_manuf_quarter": 7.0
       }
     ],
-    "drift": []
+    "drift": [],
+    "drift_headline": "Aucune dérive détectée : les années de fabrication suivent le même profil."
   },
   "warnings": [],
   "n_rows": 40,

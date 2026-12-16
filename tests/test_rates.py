@@ -249,7 +249,7 @@ def test_registered_and_serializable(synth, name):
     res = synth.compute(name)
     json.dumps(res.to_dict())
     json.dumps(res.to_plotly_dict())
-    assert res.plot_spec()["kind"] in ("bar", "line", "scatter")
+    assert res.plot_spec()["kind"] in ("bar", "line", "scatter", "tev")
 
 
 def test_column_mapping_atb_names():
@@ -267,12 +267,12 @@ def test_column_mapping_atb_names():
 
 
 # ------------------------------------------------------------------ TEV : détection de dérive
-def _drift_data(defects, seed=42):
+def _drift_data(defects, seed=42, volume=1.0):
     """Ventes 2022-2025 et retours fictifs ; ``defects`` : {année: facteur ou fonction(âge) -> facteur}."""
     rng = np.random.default_rng(seed)
     months = pd.date_range("2022-01-01", "2025-12-01", freq="MS")
     sales = pd.DataFrame({"period": months,
-                          "quantity": (np.linspace(80_000, 120_000, len(months))
+                          "quantity": (np.linspace(80_000, 120_000, len(months)) * volume
                                        * rng.normal(1, 0.05, len(months))).round().astype(int)})
     hazard = np.array([2, 8, 15, 22, 26, 24, 19, 14, 10, 7, 5, 3]) * 1e-6
     rows = []
@@ -378,3 +378,166 @@ def test_tev_drift_plotly_figure():
     assert fig.layout.annotations[0].bordercolor == line_2024.line.color
     quiet = _drift_data({}, seed=15).tev(ref_quarter="2025Q4", drift=True).plot()
     assert len(quiet.layout.annotations) == 0
+
+
+def test_tev_drift_summary_and_comments():
+    from qualikpi import drift_summary
+    res = _drift_data({2023: 1.7, 2024: 2.0}, seed=11).tev(ref_quarter="2025Q4", drift=True)
+    summary = drift_summary(res)
+    assert list(summary["cohort_year"]) == [2023, 2024]
+    assert all(c.startswith(str(y)) and "plus de retours" in c and "ppM attendus" in c
+               for y, c in zip(summary["cohort_year"], summary["comment"]))
+    assert res.meta["drift_headline"].startswith("Dérive détectée sur 2 années")
+    assert res.meta["drift_headline"] in res.warnings
+    b = res.meta["drift"][1]
+    assert b["cum_ppm"] / b["ref_ppm"] == pytest.approx(b["ratio"], rel=1e-6)
+
+
+def test_tev_drift_summary_partial_and_empty():
+    from qualikpi import drift_summary
+    cur = _drift_data({2025: 2.5}, seed=13).tev(ref_quarter="2025Q4", drift=True)
+    c = drift_summary(cur)["comment"].iloc[0]
+    assert "année en cours" in c and "au moins" in c and "incomplets" in c
+    quiet = _drift_data({}, seed=15).tev(ref_quarter="2025Q4", drift=True)
+    empty = drift_summary(quiet)
+    assert empty.empty and "comment" in empty.columns
+    assert quiet.meta["drift_headline"].startswith("Aucune dérive")
+    assert quiet.warnings == []
+    with pytest.raises(ValueError):
+        drift_summary(_drift_data({}, seed=15).tev(ref_quarter="2025Q4"))
+
+
+
+# ------------------------------------------------------------------ comparaison de deux TEV
+def _pair(defects_a, defects_b, seeds=(11, 61), ref="2025Q4"):
+    a = _drift_data(defects_a, seed=seeds[0], volume=0.25).tev(ref_quarter=ref)
+    b = _drift_data(defects_b, seed=seeds[1]).tev(ref_quarter=ref)
+    return a, b
+
+
+def test_compare_tev_flags_only_a_above_reference():
+    from qualikpi import compare_tev, gap_summary
+    a, b = _pair({2024: 2.0}, {2022: 1.6})
+    cmp = compare_tev(a, b, labels=("CAI 123456", "Famille"))
+    # 2024 : A au-dessus de B ; 2022 : B au-dessus de A, non signalé car B est la référence
+    assert [g["cohort_year"] for g in cmp.meta["gaps"]] == [2024]
+    g = cmp.meta["gaps"][0]
+    assert g["ratio"] > 1.5 and g["cum_ppm_a"] / g["cum_ppm_b"] == pytest.approx(g["ratio"])
+    summary = gap_summary(cmp)
+    assert list(summary["cohort_year"]) == [2024]
+    assert summary["comment"].iloc[0].startswith("2024 : CAI 123456 a ") and "Famille (référence)" in \
+        summary["comment"].iloc[0]
+    assert cmp.meta["gap_headline"].startswith("CAI 123456 dépasse Famille (référence) sur 1 année")
+    assert cmp.meta["gap_headline"] in cmp.warnings
+    t = cmp.table
+    assert {"ratio", "p_value", "gap", "signalled", "cum_ppm_a", "cum_ppm_b"} <= set(t.columns)
+    assert set(t.loc[t["signalled"], "cohort_year"]) == {2024}
+    assert cmp.value == pytest.approx(cmp.meta["global_ratio"])
+    json.dumps(cmp.to_dict())
+
+
+def test_compare_tev_reference_direction():
+    from qualikpi import compare_tev
+    a, b = _pair({2024: 2.0}, {2022: 1.6})
+    swapped = compare_tev(b, a, labels=("Famille", "CAI 123456"))
+    assert 2022 in [g["cohort_year"] for g in swapped.meta["gaps"]]
+    assert 2024 not in [g["cohort_year"] for g in swapped.meta["gaps"]]
+
+
+def test_compare_tev_no_gap():
+    from qualikpi import compare_tev, gap_summary, tev_compare_figures
+    a, b = _pair({}, {}, seeds=(21, 22))
+    cmp = compare_tev(a, b, labels=("CAI", "Famille"))
+    assert cmp.meta["gaps"] == [] and gap_summary(cmp).empty
+    assert cmp.meta["gap_headline"].startswith("Aucun écart")
+    assert cmp.warnings == []
+    figs = tev_compare_figures(cmp)
+    assert "annotations" not in figs["overlay"]["layout"]
+    assert all("▲" not in a_["text"] for a_ in figs["side_by_side"]["layout"]["annotations"])
+    assert figs["map"]["layout"]["shapes"] == []
+
+
+def test_compare_tev_false_alarms():
+    from qualikpi import compare_tev
+    flagged = 0
+    for s in range(8):
+        a, b = _pair({}, {}, seeds=(300 + s, 400 + s))
+        flagged += bool(compare_tev(a, b).meta["gaps"])
+    assert flagged <= 1
+
+
+def test_compare_tev_layouts_parameter():
+    from qualikpi import compare_tev, tev_compare_figures
+    a, b = _pair({2024: 2.0}, {})
+    every = compare_tev(a, b)
+    assert list(tev_compare_figures(every)) == ["side_by_side", "overlay", "map"]
+    assert every.plot_spec()["kind"] == "tev_side_by_side"
+    some = compare_tev(a, b, layouts=["overlay", "map"])
+    assert list(tev_compare_figures(some)) == ["overlay", "map"]
+    assert some.plot_spec()["kind"] == "tev_overlay"
+    one = compare_tev(a, b, layouts="map")
+    assert list(tev_compare_figures(one)) == ["map"]
+    with pytest.raises(ValueError):
+        compare_tev(a, b, layouts=["pie"])
+    with pytest.raises(ValueError):
+        compare_tev(a, b, layouts=[])
+
+
+def test_compare_tev_invalid_inputs():
+    from qualikpi import compare_tev
+    a, b = _pair({}, {})
+    other_ref = _drift_data({}, seed=61).tev(ref_quarter="2025Q3")
+    with pytest.raises(ValueError, match="ref_quarter"):
+        compare_tev(a, other_ref)
+    with pytest.raises(TypeError):
+        compare_tev(a, b.table)
+    with pytest.raises(ValueError):
+        compare_tev(a, b, labels=("X", "X"))
+    with pytest.raises(ValueError):
+        compare_tev(a, b, ratio_threshold=0.9)
+
+
+def test_compare_tev_figures_structure():
+    from qualikpi import compare_tev, tev_compare_figures
+    a, b = _pair({2024: 2.0}, {2022: 1.6})
+    cmp = compare_tev(a, b, labels=("CAI", "Famille"))
+    figs = tev_compare_figures(cmp)
+    side = figs["side_by_side"]
+    assert side["layout"]["yaxis2"]["matches"] == "y" and "xaxis2" in side["layout"]
+    assert {t.get("line", {}).get("dash") for t in side["data"] if t.get("line")} >= {"solid", "dash"}
+    assert any(t.get("xaxis") == "x2" for t in side["data"])
+    bubbles = [x for x in side["layout"]["annotations"] if "▲" in x["text"]]
+    assert len(bubbles) == 1 and "2024" in bubbles[0]["text"]
+    over = figs["overlay"]
+    names = {t["name"] for t in over["data"]}
+    assert {"CAI", "Famille (référence)"} <= names
+    heat = figs["map"]
+    assert heat["data"][0]["type"] == "heatmap"
+    assert len(heat["layout"]["shapes"]) == int(cmp.table["signalled"].sum()) > 0
+    for f in figs.values():
+        json.dumps(f)
+
+
+def test_tev_plot_solid_and_dashed():
+    res = _drift_data({}, seed=15).tev(ref_quarter="2025Q4")
+    fig = res.to_plotly_dict()
+    by_year = {}
+    for t in fig["data"]:
+        by_year.setdefault(t["name"], set()).add(t["line"]["dash"])
+    assert by_year["2022"] == {"solid", "dash"}
+    assert by_year["2025"] == {"solid", "dash"}            # âge 0 complet, puis pointillé
+    legend = [t["name"] for t in fig["data"] if t["showlegend"]]
+    assert legend == sorted(set(legend))                     # une entrée de légende par année
+
+
+def test_tev_compare_plotly_objects():
+    go = pytest.importorskip("plotly.graph_objects")
+    from qualikpi import compare_tev, tev_compare_figures
+    a, b = _pair({2024: 2.0}, {2022: 1.6})
+    cmp = compare_tev(a, b, labels=("CAI", "Famille"))
+    figs = tev_compare_figures(cmp, plotly=True)
+    assert all(isinstance(f, go.Figure) for f in figs.values())
+    for kind in ("tev_side_by_side", "tev_overlay", "tev_map"):
+        go.Figure(cmp.to_plotly_dict(kind=kind))            # valide chaque propriété avec plotly
+    single = _drift_data({2024: 1.8}).tev(ref_quarter="2025Q4", drift=True).plot()
+    assert {tr.line.dash for tr in single.data if tr.name == "2024"} >= {"solid", "dash"}

@@ -118,9 +118,14 @@ Ces quatre KPI reprennent les règles de calcul de la webapp ATB. Ils partagent 
 
 ```python
 res = q.tev(ref_quarter="2025Q4", drift=True)     # drift=False par défaut
-res.meta["drift"]   # [{"cohort_year": 2024, "ratio": 2.6, "first_age": 1, "partial": False, ...}]
-res.plot()          # une bulle sur chaque année en dérive, aucune si les courbes se ressemblent
+res.meta["drift_headline"]   # "Dérive détectée sur 1 année de fabrication : 2024 (×2,6)."
+drift_summary(res)           # une ligne par année : cohort_year, comment, ratio, first_age…
+res.plot()                   # une bulle sur chaque année en dérive, aucune si les courbes se ressemblent
 ```
+
+Exemple de `comment` : *« 2024 : 2,6 fois plus de retours que les autres années au même âge (141 ppM contre
+55 ppM attendus à 4 trimestres). Dérive visible dès 1 trimestre. »* Sans dérive, `drift_summary` renvoie un
+tableau vide et `drift_headline` vaut *« Aucune dérive détectée… »*.
 
 Chaque année est comparée aux autres années **au même âge** : facteur = retours cumulés observés /
 retours attendus si l'année suivait les autres. Une bulle s'affiche si, sur `drift_persistence` (2) âges
@@ -129,6 +134,34 @@ est significatif (`drift_alpha` = 1 %). Seules les hausses sont signalées. Les 
 de la référence des autres. Si toutes les années dérivent ensemble, rien ne sort du lot : pas de bulle.
 Sur l'année en cours (points en pointillé), le facteur affiché est un minimum. `tev_drift(table)` applique
 la même règle à un tableau TEV existant.
+
+Les graphes TEV (`res.plot()`, `res.to_plotly_dict()`) tracent les âges complets en trait plein et la suite en
+pointillé.
+
+#### Comparer deux TEV (A contre une référence B)
+
+```python
+tev_a = q_cai.tev(ref_quarter="2025Q4")        # ex. un CAI
+tev_b = q_famille.tev(ref_quarter="2025Q4")    # ex. le reste de sa famille = la référence
+cmp = compare_tev(tev_a, tev_b, labels=("CAI 123456", "Famille"),
+                  ratio_threshold=1.5, layouts=["side_by_side", "overlay", "map"])
+cmp.meta["gap_headline"]      # "CAI 123456 dépasse Famille (référence) sur 1 année de fabrication : 2024 (×1,9)…"
+gap_summary(cmp)              # une ligne par année où A dépasse B : cohort_year, comment, ratio, first_age…
+tev_compare_figures(cmp)      # {"side_by_side": …, "overlay": …, "map": …} selon layouts
+cmp.plot(kind="tev_map")      # ou le graphe par défaut (premier de layouts) avec cmp.plot()
+```
+
+Pour chaque année de fabrication et chaque âge, on compare le ppM cumulé de A à celui de B (même année,
+même âge, même trimestre de référence). Une année est signalée quand A dépasse B d'au moins `ratio_threshold`
+(×1,5), de façon significative (`alpha` = 1 %), sur `persistence` (3) âges consécutifs. Seul le sens
+« A plus haut que B » est signalé : B est la référence. Les deux TEV ayant la même date de référence, les
+points en pointillé sont comparables. Trois graphes, à choisir avec `layouts` :
+
+- `side_by_side` : les deux TEV côte à côte, même axe des ppM, bulle sur la courbe de A ;
+- `overlay` : un seul graphe, A en trait épais, B en trait fin et pâle, bulle sur la courbe de A ;
+- `map` : carte année × âge du rapport A / B (rouge : A plus haut, bleu : plus bas), écarts confirmés encadrés.
+
+Exemple complet : `examples/exemple_comparaison_tev.py`.
 Exemple complet : `examples/taux_retour_atb.py`.
 
 ## Ajouter un KPI
