@@ -82,6 +82,9 @@ DEFAULT_ENTRIES: list[Entry] = [
     Entry("tev", {"drift": True}, title="TEV : ppM cumulé par âge et année de fabrication",
           note="Colonne complete = retours complets (trait plein) ; au-delà, année incomplète. "
                "drift=True pose une bulle sur les années qui dérivent par rapport aux autres."),
+    Entry("tev_compare", {"by": "family", "layouts": ["overlay"]},
+          title="Comparaison de TEV : la famille la plus retournée contre les autres familles",
+          note="Bulle sur les années où A dépasse nettement la référence B au même âge."),
     Entry("constant_exposure", {"exposure": "production"},
           title="ppM à exposition constante (1, 3, 5, 7, 12 trimestres)",
           note="Chaque courbe ne garde que les cohortes ayant assez de recul : comparaison à âge égal."),

@@ -94,6 +94,8 @@ class KPIResult:
         head = f"**{self.label or self.name}**"
         if self.value is not None:
             head += f" : {self.value:,.{decimals}f} {self.unit}".rstrip()
+        if self.meta.get("headline"):  # phrase de synthèse (ex. dérive TEV, comparaison de TEV)
+            head += f"\n\n{self.meta['headline']}"
         tbl = self.table.head(max_rows)
         if tbl.empty:
             return head + "\n\n_(aucune ligne)_"

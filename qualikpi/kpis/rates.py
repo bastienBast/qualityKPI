@@ -605,7 +605,7 @@ def tev(returns: pd.DataFrame, sales: pd.DataFrame | None = None, production: pd
         params.update(drift=True, drift_ratio=drift_ratio, drift_alpha=drift_alpha,
                       drift_persistence=drift_persistence, drift_min_returns=drift_min_returns)
         meta["drift"] = bubbles
-        meta["drift_headline"] = drift_headline(bubbles)
+        meta["drift_headline"] = meta["headline"] = drift_headline(bubbles)
         if bubbles:
             plot["highlights"] = [{"x": b["age"], "y": b["cum_ppm"], "group": b["cohort_year"],
                                    "text": _bubble_text(b)} for b in bubbles]

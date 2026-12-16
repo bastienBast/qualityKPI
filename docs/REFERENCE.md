@@ -179,6 +179,7 @@ Exemple :
 | [`law_l`](#law_l) | returns | sales, production | Loi L 2026Q3 — ppM moyen de la population (ppM) |
 | [`tev`](#tev) | returns | sales, production | TEV 2026Q3 — ppM cumulé de l'année 2025 (retours complets) (ppM) |
 | [`constant_exposure`](#constant_exposure) | returns | sales, production | ppM à exposition constante (12 trimestres, dernière cohorte) — réf. 2026Q3 (ppM) |
+| [`tev_compare`](#tev_compare) | returns | sales, production | TEV family = C comparé à autres valeurs de family (référence) — réf. 2026Q3 (×) |
 | [`silence_index`](#silence_index) | returns, sales | — | Indice de silence (groupes silencieux) |
 | [`risk_priority`](#risk_priority) | returns | — | Score de priorité (max) (score) |
 | [`concentration`](#concentration) | returns | — | Concentration des causes (Gini) (Gini) |
@@ -1639,7 +1640,8 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
       }
     ],
     "drift": [],
-    "drift_headline": "Aucune dérive détectée : les années de fabrication suivent le même profil."
+    "drift_headline": "Aucune dérive détectée : les années de fabrication suivent le même profil.",
+    "headline": "Aucune dérive détectée : les années de fabrication suivent le même profil."
   },
   "warnings": [],
   "n_rows": 40,
@@ -1781,6 +1783,193 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
       "returns": 69.0,
       "exposure": 284384.0,
       "ppm": 242.6297
+    }
+  ]
+}
+```
+
+### tev_compare
+
+**Comparaison de deux TEV (A contre la référence B)** : Calcule le TEV d'un périmètre A (ex. un CAI) et celui d'un périmètre de référence B (par défaut tout le reste), puis signale les années de fabrication où A a nettement plus de retours que B au même âge (facteur ≥ ratio_threshold, significatif, sur plusieurs âges consécutifs).
+
+- Tables requises : `returns` ; optionnelles : `sales, production`
+
+**Paramètres**
+
+| Paramètre | Type | Défaut | Description |
+|---|---|---|---|
+| `by` | string | family | Colonne qui définit les périmètres A et B (présente dans returns et le dénominateur). |
+| `a` | string / number / array / null | None | Valeur(s) de 'by' pour A. Défaut : la valeur qui a le plus de retours. |
+| `b` | string / number / array / null | None | Valeur(s) de 'by' pour la référence B. Défaut : tout ce qui n'est pas A. |
+| `ref_quarter` | string / null | — | Trimestre de référence, ex. '2025Q4'. Défaut : dernier trimestre complet. |
+| `exposure` | string | sales |  |
+| `extra_age` | integer | 1 |  |
+| `ratio_threshold` | number | 1.5 | Facteur minimum ppM A / ppM B pour signaler une année. |
+| `alpha` | number | 0.01 |  |
+| `persistence` | integer | 3 | Nombre d'âges consécutifs en écart avant de signaler. |
+| `layouts` | array | ['side_by_side', 'overlay', 'map'] | Graphes proposés : side_by_side, overlay, map. |
+| `as_of` | string / null | — | Date de référence ISO (défaut : dernière date des données). |
+
+**Appel**
+
+```python
+res = q.tev_compare(by='family', layouts=['overlay'])
+```
+
+**Sortie** : `res.table`
+
+| Colonne | Type |
+|---|---|
+| `cohort_year` | nombre |
+| `age` | nombre |
+| `complete_a` | booléen |
+| `cum_returns_a` | nombre |
+| `exposure_a` | nombre |
+| `cum_ppm_a` | nombre |
+| `complete_b` | booléen |
+| `cum_returns_b` | nombre |
+| `exposure_b` | nombre |
+| `cum_ppm_b` | nombre |
+| `complete` | booléen |
+| `ratio` | nombre |
+| `p_value` | nombre |
+| `gap` | booléen |
+| `signalled` | booléen |
+
+Valeur clé sur les données d'exemple : `1.68` ×
+
+Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
+
+```json
+{
+  "kpi": "tev_compare",
+  "label": "TEV family = C comparé à autres valeurs de family (référence) — réf. 2026Q3",
+  "value": 1.6796,
+  "unit": "×",
+  "description": "",
+  "params": {
+    "labels": [
+      "family = C",
+      "autres valeurs de family"
+    ],
+    "ratio_threshold": 1.5,
+    "alpha": 0.01,
+    "min_returns": 5,
+    "persistence": 3,
+    "layouts": [
+      "overlay"
+    ],
+    "ref_quarter": "2026Q3",
+    "by": "family",
+    "a": [
+      "C"
+    ],
+    "b": null,
+    "exposure": "sales",
+    "extra_age": 1
+  },
+  "meta": {
+    "gaps": [
+      {
+        "cohort_year": 2024,
+        "age": 11,
+        "ratio": 1.5936245595877878,
+        "first_age": 1,
+        "cum_ppm_a": 655.6148730916924,
+        "cum_ppm_b": 411.39857512065197,
+        "p_value": 2.4074823827078915e-15,
+        "comment": "2024 : family = C a 1,6 fois plus de retours que autres valeurs de family (référence) au même âge (656 ppM contre 411 ppM à 11 trimestres). Écart visible dès 1 trimestre."
+      },
+      {
+        "cohort_year": 2025,
+        "age": 7,
+        "ratio": 1.6637835585443461,
+        "first_age": 1,
+        "cum_ppm_a": 512.7575720383478,
+        "cum_ppm_b": 308.1876662412522,
+        "p_value": 8.555129027165545e-16,
+        "comment": "2025 : family = C a 1,7 fois plus de retours que autres valeurs de family (référence) au même âge (513 ppM contre 308 ppM à 7 trimestres). Écart visible dès 1 trimestre."
+      },
+      {
+        "cohort_year": 2026,
+        "age": 3,
+        "ratio": 2.16699178163449,
+        "first_age": 0,
+        "cum_ppm_a": 237.15129046477634,
+        "cum_ppm_b": 109.43802024292913,
+        "p_value": 6.330876534259229e-15,
+        "comment": "2026 : family = C a 2,2 fois plus de retours que autres valeurs de family (référence) au même âge (237 ppM contre 109 ppM à 3 trimestres). Écart visible dès le trimestre de fabrication."
+      }
+    ],
+    "gap_headline": "family = C dépasse autres valeurs de family (référence) sur 3 années de fabrication : 2024 (×1,6), 2025 (×1,7), 2026 (×2,2). Toutes années confondues, family = C est à ×1,68 de autres valeurs de family à âge égal (écart significatif).",
+    "headline": "family = C dépasse autres valeurs de family (référence) sur 3 années de fabrication : 2024 (×1,6), 2025 (×1,7), 2026 (×2,2). Toutes années confondues, family = C est à ×1,68 de autres valeurs de family à âge égal (écart significatif).",
+    "labels": [
+      "family = C",
+      "autres valeurs de family"
+    ],
+    "layouts": [
+      "overlay"
+    ],
+    "ref_quarter": "2026Q3",
+    "global_ratio": 1.6795952952435158,
+    "global_p_value": 1.1299246248593296e-28
+  },
+  "warnings": [
+    "family = C dépasse autres valeurs de family (référence) sur 3 années de fabrication : 2024 (×1,6), 2025 (×1,7), 2026 (×2,2). Toutes années confondues, family = C est à ×1,68 de autres valeurs de family à âge égal (écart significatif)."
+  ],
+  "n_rows": 40,
+  "truncated": true,
+  "columns": [
+    "cohort_year",
+    "age",
+    "complete_a",
+    "cum_returns_a",
+    "exposure_a",
+    "cum_ppm_a",
+    "complete_b",
+    "cum_returns_b",
+    "exposure_b",
+    "cum_ppm_b",
+    "complete",
+    "ratio",
+    "p_value",
+    "gap",
+    "signalled"
+  ],
+  "rows": [
+    {
+      "cohort_year": 2023,
+      "age": 0,
+      "complete_a": true,
+      "cum_returns_a": 0.0,
+      "exposure_a": 37857.0,
+      "cum_ppm_a": 0.0,
+      "complete_b": true,
+      "cum_returns_b": 0.0,
+      "exposure_b": 243990.0,
+      "cum_ppm_b": 0.0,
+      "complete": true,
+      "ratio": null,
+      "p_value": 1.0,
+      "gap": false,
+      "signalled": false
+    },
+    {
+      "cohort_year": 2023,
+      "age": 1,
+      "complete_a": true,
+      "cum_returns_a": 0.0,
+      "exposure_a": 37857.0,
+      "cum_ppm_a": 0.0,
+      "complete_b": true,
+      "cum_returns_b": 16.0,
+      "exposure_b": 243990.0,
+      "cum_ppm_b": 65.5765,
+      "complete": true,
+      "ratio": null,
+      "p_value": 1.0,
+      "gap": false,
+      "signalled": false
     }
   ]
 }

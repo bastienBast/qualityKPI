@@ -99,7 +99,8 @@ Les dates sont converties automatiquement. Les booléens acceptent `1/0`, `OUI/N
 | `concentration` | Pareto et indice de Gini des causes | `q.concentration(by="step")` |
 | `iqle` | **IQLE / IQLP** : retours des 12 derniers mois × 1e6 / moyenne des ventes (ou de la production) des 3 dernières années glissantes, sur 4 ans, avec ligne TOTAL et rang | `q.iqle(by="reference", ref_quarter="2025Q4")` |
 | `law_l` | **Loi L** : distance de chaque groupe à la droite (retour moyen, ppM moyen), FctL = distance / σL et rang | `q.law_l(by="reference", sales_threshold=1000)` |
-| `tev` | **TEV** : ppM cumulé par âge (trimestres) et année de fabrication, retours complets / incomplets | `q.tev(ref_quarter="2025Q4")` |
+| `tev` | **TEV** : ppM cumulé par âge (trimestres) et année de fabrication, retours complets / incomplets ; option `drift=True` : bulle sur les années qui dérivent | `q.tev(ref_quarter="2025Q4", drift=True)` |
+| `tev_compare` | Compare le TEV d'un périmètre A à celui d'une référence B (par défaut le reste) et signale les années où A est nettement plus haut | `q.tev_compare(by="reference", a="123456")` |
 | `constant_exposure` | ppM des retours d'âge ≤ e trimestres, par cohorte suffisamment mûre (comparaison à âge égal) | `q.constant_exposure(exposure="production", exposures=[1, 4, 8])` |
 
 `maturity_projection(...).meta["weibull"]` peut être réutilisé : `latent_exposure(weibull=...)`.
@@ -161,8 +162,23 @@ points en pointillé sont comparables. Trois graphes, à choisir avec `layouts` 
 - `overlay` : un seul graphe, A en trait épais, B en trait fin et pâle, bulle sur la courbe de A ;
 - `map` : carte année × âge du rapport A / B (rouge : A plus haut, bleu : plus bas), écarts confirmés encadrés.
 
+Directement depuis les tables (aussi utilisable par un agent) : `q.tev_compare(by="reference", a="123456")`
+compare le CAI 123456 à toutes les autres références ; `b=[...]` choisit une référence précise.
+
 Exemple complet : `examples/exemple_comparaison_tev.py`.
 Exemple complet : `examples/taux_retour_atb.py`.
+
+## Fonctions outils
+
+| Fonction / objet | Rôle |
+|---|---|
+| `ColumnMapping` | correspondance entre tes noms de colonnes et les noms canoniques (argument `mapping=` de `QualityKPI`) |
+| `CANONICAL` | liste des colonnes canoniques de chaque table |
+| `REGISTRY`, `get_kpi(name)`, `list_kpis()` | registre des KPI : description, tables requises, paramètres (schéma JSON) |
+| `eb_shrink(...)` | lissage bayésien empirique de taux sur petits volumes |
+| `fit_weibull(...)`, `weibull_cdf(...)` | ajustement d'une loi de Weibull sur les délais de retour, fonction de répartition |
+| `parse_quarter("2025Q4")` | convertit un trimestre (`"2025Q4"`, `(2025, 4)`…) en `pd.Period` |
+| `tev_limits(année, ref, extra_age)` | âges limites du trait plein et du pointillé d'une année de fabrication dans le TEV |
 
 ## Ajouter un KPI
 
@@ -179,6 +195,21 @@ def severe_share(returns, threshold=3):
 q.severe_share(threshold=4)   # disponible tout de suite, y compris pour les agents
 ```
 
+### Check-list à chaque ajout
+
+1. **Code** : fonction dans `qualikpi/kpis/…`, décorée par `@kpi` si elle part des tables canoniques
+   (elle est alors visible des agents, de la galerie et de la doc de référence) ; export dans
+   `qualikpi/kpis/__init__.py` (`import` + `__all__`).
+2. **Tests** : cas nominal, cas limites, erreurs ; `pytest -q` doit passer.
+3. **README** : ligne dans le catalogue (KPI) ou mention dans une section (fonction outil).
+   `tests/test_docs.py` échoue si une fonction exportée ou un KPI n'y figure pas.
+4. **Exemple** : script dans `examples/` si la fonction a un usage propre.
+5. **Galerie** : une entrée dans `qualikpi/gallery.py` pour un nouveau KPI.
+6. **Doc de référence** : `python tools/gen_reference.py` (le test vérifie que tous les KPI y sont).
+7. **Dépendances** : toute nouvelle dépendance dans `pyproject.toml` ; les paquets lourds en option
+   (`[project.optional-dependencies]`), importés dans la fonction.
+8. **Version et historique** : version dans `pyproject.toml` et `qualikpi/__init__.py`, section dans `CHANGELOG.md`.
+
 ## Dataiku et agents
 
 ```python
@@ -190,6 +221,7 @@ res = kpi_from_datasets("ppm", {"returns": "RETOURS", "production": "PROD"}, par
 - `QualityKPITool` : outil d'agent Dataiku. Les datasets sont mis en cache, et l'outil propose trois actions : `list`, `compute` et `summary`. Les erreurs sont renvoyées à l'agent pour qu'il se corrige.
 - `tool_descriptor()` : description et `inputSchema` JSON générés depuis le registre.
 - `handle_tool_call()` : logique pure, testable hors DSS.
+- Quand un résultat porte une phrase de synthèse (`meta["headline"]`, ex. dérive TEV ou comparaison de TEV), `to_markdown()` l'affiche sous le titre : l'agent sait tout de suite s'il y a un problème, et où.
 - `examples/dataiku_agent_tool.py` : recette, outil d'agent et outils LangChain (un par KPI).
 
 > Les API d'outils d'agent dépendent de la version de DSS. Vérifie `dataiku.llm.agent_tools.BaseAgentTool` et la signature d'`invoke` dans ta version.
