@@ -151,7 +151,9 @@ def compare_tev(a: KPIResult, b: KPIResult, labels=("A", "B"), ratio_threshold: 
         gaps.append(gap)
 
     # écart global : chaque année à son dernier âge complet commun ; A rapporté à ce qu'il aurait avec les taux de B
-    last = m[m["complete"]].sort_values("age").groupby("cohort_year").tail(1)
+    # (seulement les années qui ont un volume des deux côtés : sinon leurs retours compteraient sans attendu en face)
+    usable = m["complete"] & (m["exposure_a"] > 0) & (m["exposure_b"] > 0) & m["cum_ppm_b"].notna()
+    last = m[usable].sort_values("age").groupby("cohort_year").tail(1)
     expected_a = float((last["cum_ppm_b"] * last["exposure_a"] / 1e6).sum())
     oa_t, ob_t = float(last["cum_returns_a"].sum()), float(last["cum_returns_b"].sum())
     global_ratio, global_p = float("nan"), float("nan")

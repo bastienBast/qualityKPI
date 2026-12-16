@@ -65,6 +65,20 @@ def highlight_items(highlights: list[dict], color_of) -> tuple[list[dict], dict 
     return annotations, marker
 
 
+# --------------------------------------------------------------------------- graphes spécifiques
+#: Graphes propres à un KPI (funnel, cascade, CUSUM, Sankey…) : ``kind`` -> fonction(df, spec, layout) -> figure.
+#: Les fonctions sont déclarées dans ``qualikpi/figures.py`` avec ``@register_figure("kind")``.
+CUSTOM_FIGURES: dict = {}
+
+
+def register_figure(kind: str):
+    """Décorateur : déclare un type de graphe spécifique, utilisable par ``to_plotly_dict()`` et ``plot()``."""
+    def deco(func):
+        CUSTOM_FIGURES[kind] = func
+        return func
+    return deco
+
+
 # --------------------------------------------------------------------------- TEV
 TEV_KINDS = ("tev", "tev_side_by_side", "tev_overlay", "tev_map")
 
@@ -245,6 +259,8 @@ def figure_dict(df: pd.DataFrame, spec: dict) -> dict:
 
     if kind in TEV_KINDS:
         return _tev_figure(raw, spec, layout)
+    if kind in CUSTOM_FIGURES:
+        return CUSTOM_FIGURES[kind](raw, spec, layout)
 
     x = spec.get("x")
     ys = spec.get("y")

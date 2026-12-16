@@ -122,8 +122,10 @@ class KPIResult:
             spec["kind"] = kind
         spec.setdefault("kind", "table")
         spec.setdefault("title", self.label or self.name)
-        if spec["kind"] not in PLOT_KINDS:
-            raise ValueError(f"kind '{spec['kind']}' inconnu. Choix : {PLOT_KINDS}")
+        from .viz import CUSTOM_FIGURES
+
+        if spec["kind"] not in PLOT_KINDS and spec["kind"] not in CUSTOM_FIGURES:
+            raise ValueError(f"kind '{spec['kind']}' inconnu. Choix : {PLOT_KINDS + tuple(CUSTOM_FIGURES)}")
         return spec
 
     def to_plotly_dict(self, kind: str | None = None, max_rows: int | None = None, **overrides) -> dict:
@@ -142,8 +144,9 @@ class KPIResult:
              color: str | None = None, title: str | None = None, **px_kwargs):
         """Graphe Plotly. Tout argument Plotly Express supplémentaire est transmis tel quel.
 
-        ``kind`` : bar, line, scatter, area, table, heatmap, pareto, et pour les TEV : tev,
-        tev_side_by_side, tev_overlay, tev_map. Si la spec porte des ``highlights``
+        ``kind`` : bar, line, scatter, area, table, heatmap, pareto, les graphes TEV (tev,
+        tev_side_by_side, tev_overlay, tev_map) et les graphes spécifiques de ``qualikpi/figures.py``
+        (funnel, waterfall, cusum, sankey…). Si la spec porte des ``highlights``
         (ex. ``tev(drift=True)``), une bulle est posée sur chaque point signalé.
         """
         try:
@@ -160,7 +163,9 @@ class KPIResult:
             if isinstance(df[c].dtype, pd.PeriodDtype):
                 df[c] = df[c].astype(str)
 
-        if k.startswith("tev"):  # graphes TEV : même construction que to_plotly_dict
+        from .viz import CUSTOM_FIGURES
+
+        if k.startswith("tev") or k in CUSTOM_FIGURES:  # graphes spécifiques : même construction que to_plotly_dict
             from .viz import figure_dict
 
             fig = go.Figure(figure_dict(self.table, {**spec, "kind": k}))

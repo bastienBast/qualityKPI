@@ -551,3 +551,18 @@ def test_headline_reaches_agents():
     drift = _drift_data({2024: 1.8}).tev(ref_quarter="2025Q4", drift=True)
     assert drift.to_markdown().count("Dérive détectée") >= 1
     assert "headline" not in _drift_data({}).tev(ref_quarter="2025Q4").meta
+
+
+def test_compare_tev_global_ignores_years_without_volume():
+    """Des retours d'années de fabrication sans volume (avant le début des ventes) ne faussent pas l'écart global."""
+    from qualikpi import compare_tev
+    a, b = _pair({}, {}, seeds=(21, 22))
+    base = compare_tev(a, b).meta["global_ratio"]
+    a2 = a.table.copy()
+    extra = a2[a2["cohort_year"] == a2["cohort_year"].min()].assign(cohort_year=2019, exposure=np.nan,
+                                                                    cum_ppm=np.nan, cum_returns=500.0)
+    a.table = pd.concat([extra, a2], ignore_index=True)
+    b2 = b.table.copy()
+    b.table = pd.concat([b2[b2["cohort_year"] == b2["cohort_year"].min()].assign(cohort_year=2019, exposure=np.nan,
+                                                                               cum_ppm=np.nan), b2])
+    assert compare_tev(a, b).meta["global_ratio"] == pytest.approx(base)
