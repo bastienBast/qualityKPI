@@ -139,7 +139,7 @@ def categorize(series: list[pd.Series], basis: pd.Series, bins: int = 5, max_lev
             out.append(pd.Series(np.where(s.isna(), MISSING, lab), index=s.index, dtype=object))
         return out
     allv = pd.concat([s.astype("object") for s in series])
-    keep = allv.fillna(MISSING).astype(str).value_counts().index[: max(max_levels - 1, 1)]
+    keep = allv.where(allv.notna(), MISSING).astype(str).value_counts().index[: max(max_levels - 1, 1)]
     res = []
     for s in series:
         v = s.astype("object").where(s.notna(), MISSING).astype(str)
