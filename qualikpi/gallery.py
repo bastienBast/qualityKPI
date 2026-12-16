@@ -79,8 +79,9 @@ DEFAULT_ENTRIES: list[Entry] = [
           note="Retours 12 mois / moyenne des ventes des 3 dernières années glissantes."),
     Entry("law_l", {"by": "family"}, title="Loi L : écart des familles à la droite des moyennes",
           note="FctL = distance à la droite / σL ; rang 1 = famille la plus atypique."),
-    Entry("tev", {}, title="TEV : ppM cumulé par âge et année de fabrication",
-          note="Colonne complete = retours complets (trait plein) ; au-delà, année incomplète."),
+    Entry("tev", {"drift": True}, title="TEV : ppM cumulé par âge et année de fabrication",
+          note="Colonne complete = retours complets (trait plein) ; au-delà, année incomplète. "
+               "drift=True pose une bulle sur les années qui dérivent par rapport aux autres."),
     Entry("constant_exposure", {"exposure": "production"},
           title="ppM à exposition constante (1, 3, 5, 7, 12 trimestres)",
           note="Chaque courbe ne garde que les cohortes ayant assez de recul : comparaison à âge égal."),

@@ -37,6 +37,31 @@ def _is_continuous(s: pd.Series) -> bool:
     return pd.api.types.is_numeric_dtype(s) and not pd.api.types.is_bool_dtype(s) and s.nunique() > 12
 
 
+def highlight_items(highlights: list[dict], color_of) -> tuple[list[dict], dict | None]:
+    """Bulles à poser sur une figure : annotations Plotly + trace de cercles.
+
+    ``highlights`` : liste de ``{"x", "y", "text", "group"}`` ; ``color_of(group)`` donne la couleur de la
+    courbe concernée. Liste vide : rien n'est ajouté.
+    """
+    if not highlights:
+        return [], None
+    annotations, xs, ys, colors = [], [], [], []
+    for i, h in enumerate(sorted(highlights, key=lambda h: -float(h["y"]))):
+        c = color_of(h.get("group")) or "#111827"
+        annotations.append({
+            "x": h["x"], "y": h["y"], "xref": "x", "yref": "y", "text": f"<b>{h['text']}</b>",
+            "showarrow": True, "arrowhead": 0, "arrowwidth": 1.4, "arrowcolor": c,
+            "ax": -90, "ay": -45 - 50 * i, "align": "left",
+            "font": {"color": c, "size": 12}, "bgcolor": "white", "bordercolor": c, "borderwidth": 1.5,
+            "borderpad": 5,
+        })
+        xs.append(h["x"]); ys.append(h["y"]); colors.append(c)
+    marker = {"type": "scatter", "mode": "markers", "x": xs, "y": ys, "showlegend": False, "hoverinfo": "skip",
+              "name": "dérive", "marker": {"symbol": "circle-open", "size": 16, "color": colors,
+                                           "line": {"width": 3, "color": colors}}}
+    return annotations, marker
+
+
 def figure_dict(df: pd.DataFrame, spec: dict) -> dict:
     """Transforme un tableau + une spec (kind, x, y, color, title...) en figure Plotly (dict)."""
     kind = spec.get("kind", "table")
@@ -91,6 +116,7 @@ def figure_dict(df: pd.DataFrame, spec: dict) -> dict:
             "area": {"type": "scatter", "mode": "lines", "fill": "tozeroy"}}[kind]
     color = spec.get("color")
     traces = []
+    group_colors: dict[str, str] = {}
     if color and color in df.columns and _is_continuous(df[color]):
         for y in ys:
             traces.append({**base, "x": _col(df, x), "y": _col(df, y), "name": y,
@@ -101,6 +127,7 @@ def figure_dict(df: pd.DataFrame, spec: dict) -> dict:
             for j, y in enumerate(ys):
                 name = str(val) if len(ys) == 1 else f"{val} – {y}"
                 c = PALETTE[(i * len(ys) + j) % len(PALETTE)]
+                group_colors.setdefault(str(val), c)
                 tr = {**base, "x": _col(g, x), "y": _col(g, y), "name": name}
                 tr["marker" if kind in ("bar", "scatter") else "line"] = {"color": c}
                 traces.append(tr)
@@ -114,6 +141,10 @@ def figure_dict(df: pd.DataFrame, spec: dict) -> dict:
         layout["barmode"] = spec.get("barmode", "group")
     if df[x].dtype == object and df[x].nunique() > 15:
         layout["xaxis"]["tickangle"] = -45
+    annotations, marker = highlight_items(spec.get("highlights") or [], lambda g: group_colors.get(str(g)))
+    if marker:
+        traces.append(marker)
+        layout["annotations"] = annotations
     return {"data": traces, "layout": layout}
 
 

@@ -113,6 +113,22 @@ Ces quatre KPI reprennent les règles de calcul de la webapp ATB. Ils partagent 
 - l'âge d'un retour est compté en trimestres entre `prod_date` et `return_date` (requis pour `tev` et `constant_exposure`).
 
 `law_l_scores(table)` applique la loi L à n'importe quel tableau `sales` / `returns` / `ppm` déjà calculé.
+
+#### Détection de dérive sur le TEV
+
+```python
+res = q.tev(ref_quarter="2025Q4", drift=True)     # drift=False par défaut
+res.meta["drift"]   # [{"cohort_year": 2024, "ratio": 2.6, "first_age": 1, "partial": False, ...}]
+res.plot()          # une bulle sur chaque année en dérive, aucune si les courbes se ressemblent
+```
+
+Chaque année est comparée aux autres années **au même âge** : facteur = retours cumulés observés /
+retours attendus si l'année suivait les autres. Une bulle s'affiche si, sur `drift_persistence` (2) âges
+consécutifs, le facteur dépasse `drift_ratio` (×1,5) **et** un test exact de comparaison de taux de Poisson
+est significatif (`drift_alpha` = 1 %). Seules les hausses sont signalées. Les années en dérive sont retirées
+de la référence des autres. Si toutes les années dérivent ensemble, rien ne sort du lot : pas de bulle.
+Sur l'année en cours (points en pointillé), le facteur affiché est un minimum. `tev_drift(table)` applique
+la même règle à un tableau TEV existant.
 Exemple complet : `examples/taux_retour_atb.py`.
 
 ## Ajouter un KPI
