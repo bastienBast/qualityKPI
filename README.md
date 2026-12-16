@@ -118,9 +118,14 @@ Ces quatre KPI reprennent les règles de calcul de la webapp ATB. Ils partagent 
 
 ```python
 res = q.tev(ref_quarter="2025Q4", drift=True)     # drift=False par défaut
-res.meta["drift"]   # [{"cohort_year": 2024, "ratio": 2.6, "first_age": 1, "partial": False, ...}]
-res.plot()          # une bulle sur chaque année en dérive, aucune si les courbes se ressemblent
+res.meta["drift_headline"]   # "Dérive détectée sur 1 année de fabrication : 2024 (×2,6)."
+drift_summary(res)           # une ligne par année : cohort_year, comment, ratio, first_age…
+res.plot()                   # une bulle sur chaque année en dérive, aucune si les courbes se ressemblent
 ```
+
+Exemple de `comment` : *« 2024 : 2,6 fois plus de retours que les autres années au même âge (141 ppM contre
+55 ppM attendus à 4 trimestres). Dérive visible dès 1 trimestre. »* Sans dérive, `drift_summary` renvoie un
+tableau vide et `drift_headline` vaut *« Aucune dérive détectée… »*.
 
 Chaque année est comparée aux autres années **au même âge** : facteur = retours cumulés observés /
 retours attendus si l'année suivait les autres. Une bulle s'affiche si, sur `drift_persistence` (2) âges

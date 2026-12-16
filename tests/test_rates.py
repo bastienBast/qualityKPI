@@ -378,3 +378,30 @@ def test_tev_drift_plotly_figure():
     assert fig.layout.annotations[0].bordercolor == line_2024.line.color
     quiet = _drift_data({}, seed=15).tev(ref_quarter="2025Q4", drift=True).plot()
     assert len(quiet.layout.annotations) == 0
+
+
+def test_tev_drift_summary_and_comments():
+    from qualikpi import drift_summary
+    res = _drift_data({2023: 1.7, 2024: 2.0}, seed=11).tev(ref_quarter="2025Q4", drift=True)
+    summary = drift_summary(res)
+    assert list(summary["cohort_year"]) == [2023, 2024]
+    assert all(c.startswith(str(y)) and "plus de retours" in c and "ppM attendus" in c
+               for y, c in zip(summary["cohort_year"], summary["comment"]))
+    assert res.meta["drift_headline"].startswith("Dérive détectée sur 2 années")
+    assert res.meta["drift_headline"] in res.warnings
+    b = res.meta["drift"][1]
+    assert b["cum_ppm"] / b["ref_ppm"] == pytest.approx(b["ratio"], rel=1e-6)
+
+
+def test_tev_drift_summary_partial_and_empty():
+    from qualikpi import drift_summary
+    cur = _drift_data({2025: 2.5}, seed=13).tev(ref_quarter="2025Q4", drift=True)
+    c = drift_summary(cur)["comment"].iloc[0]
+    assert "année en cours" in c and "au moins" in c and "incomplets" in c
+    quiet = _drift_data({}, seed=15).tev(ref_quarter="2025Q4", drift=True)
+    empty = drift_summary(quiet)
+    assert empty.empty and "comment" in empty.columns
+    assert quiet.meta["drift_headline"].startswith("Aucune dérive")
+    assert quiet.warnings == []
+    with pytest.raises(ValueError):
+        drift_summary(_drift_data({}, seed=15).tev(ref_quarter="2025Q4"))

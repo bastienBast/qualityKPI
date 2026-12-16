@@ -396,9 +396,11 @@ def _drift_pass(curve: pd.DataFrame, excluded: set, ratio_threshold: float, alph
         flagged_complete = g[flag & g["complete"]]
         partial = len(flagged_complete) < persistence
         at = g[flag].iloc[-1] if partial else flagged_complete.iloc[-1]
-        bubbles.append({"cohort_year": int(y), "age": int(at["age"]), "cum_ppm": float(at["cum_ppm"]),
-                        "ratio": float(at["ratio"]), "p_value": float(at["p_value"]),
-                        "first_age": int(first["age"]), "partial": bool(partial)})
+        b = {"cohort_year": int(y), "age": int(at["age"]), "cum_ppm": float(at["cum_ppm"]),
+             "ref_ppm": float(at["ref_ppm"]), "ratio": float(at["ratio"]), "p_value": float(at["p_value"]),
+             "first_age": int(first["age"]), "partial": bool(partial)}
+        b["comment"] = drift_comment(b)
+        bubbles.append(b)
     return t, bubbles
 
 
@@ -439,10 +441,52 @@ def tev_drift(curve: pd.DataFrame, ratio_threshold: float = 1.5, alpha: float = 
     return t, bubbles
 
 
+def _fr(x: float, nd: int = 1) -> str:
+    return f"{x:,.{nd}f}".replace(",", " ").replace(".", ",")
+
+
+def _quarters(n: int) -> str:
+    return f"{n} trimestre" if n <= 1 else f"{n} trimestres"
+
+
+def drift_comment(b: dict) -> str:
+    """Phrase lisible pour une année en dérive (élément de ``meta["drift"]``)."""
+    year = f"{b['cohort_year']} (année en cours)" if b["partial"] else str(b["cohort_year"])
+    factor = f"au moins {_fr(b['ratio'])} fois" if b["partial"] else f"{_fr(b['ratio'])} fois"
+    detail = (f"{_fr(b['cum_ppm'], 0)} ppM contre {_fr(b['ref_ppm'], 0)} ppM attendus à {_quarters(b['age'])}"
+              + (", retours encore incomplets" if b["partial"] else ""))
+    return (f"{year} : {factor} plus de retours que les autres années au même âge ({detail}). "
+            + ("Dérive visible dès le trimestre de fabrication." if b["first_age"] == 0
+               else f"Dérive visible dès {_quarters(b['first_age'])}."))
+
+
+def drift_headline(bubbles: list[dict]) -> str:
+    """Une phrase de synthèse : y a-t-il une dérive, et sur quelles années."""
+    if not bubbles:
+        return "Aucune dérive détectée : les années de fabrication suivent le même profil."
+    years = ", ".join(f"{b['cohort_year']} (×{_fr(b['ratio'])}{' minimum' if b['partial'] else ''})"
+                      for b in bubbles)
+    n = len(bubbles)
+    return f"Dérive détectée sur {n} année{'s' if n > 1 else ''} de fabrication : {years}."
+
+
+def drift_summary(result) -> pd.DataFrame:
+    """Tableau des dérives d'un résultat ``tev(drift=True)`` : une ligne par année en dérive.
+
+    Colonnes : cohort_year, comment, ratio, first_age, age, cum_ppm, ref_ppm, partial, p_value.
+    Tableau vide (mêmes colonnes) si aucune dérive. ``result.meta["drift_headline"]`` donne la phrase de synthèse.
+    """
+    cols = ["cohort_year", "comment", "ratio", "first_age", "age", "cum_ppm", "ref_ppm", "partial", "p_value"]
+    bubbles = result.meta.get("drift") if hasattr(result, "meta") else result
+    if bubbles is None:
+        raise ValueError("drift_summary : relancer tev avec drift=True.")
+    return pd.DataFrame(bubbles, columns=cols)
+
+
 def _bubble_text(b: dict) -> str:
     factor = f"≥ ×{b['ratio']:.1f} (année en cours)" if b["partial"] else f"×{b['ratio']:.1f}"
-    unit = "trimestre" if b["first_age"] <= 1 else "trimestres"
-    return f"▲ {b['cohort_year']} : {factor}<br>dérive dès {b['first_age']} {unit}"
+    since = "la fabrication" if b["first_age"] == 0 else _quarters(b["first_age"])
+    return f"▲ {b['cohort_year']} : {factor}<br>dérive dès {since}"
 
 
 @kpi(
@@ -488,8 +532,9 @@ def tev(returns: pd.DataFrame, sales: pd.DataFrame | None = None, production: pd
     - ``cum_ppm`` = retours cumulés / exposition de l'année de fabrication × 1e6.
 
     Avec ``drift=True`` (voir :func:`tev_drift`), le tableau reçoit les colonnes ``ref_ppm``, ``expected``,
-    ``ratio``, ``p_value`` et ``drift``, ``meta["drift"]`` liste les années signalées et le graphe
-    par défaut porte une bulle sur chacune. Aucune année signalée : aucune bulle.
+    ``ratio``, ``p_value`` et ``drift`` ; ``meta["drift"]`` liste les années signalées avec un commentaire
+    (``comment``), ``meta["drift_headline"]`` donne une phrase de synthèse et :func:`drift_summary` le
+    tableau année + commentaire. Le graphe par défaut porte une bulle par année signalée, aucune sinon.
     """
     if "prod_date" not in returns.columns:
         raise KeyError("tev : colonne 'prod_date' requise dans returns.")
@@ -560,12 +605,11 @@ def tev(returns: pd.DataFrame, sales: pd.DataFrame | None = None, production: pd
         params.update(drift=True, drift_ratio=drift_ratio, drift_alpha=drift_alpha,
                       drift_persistence=drift_persistence, drift_min_returns=drift_min_returns)
         meta["drift"] = bubbles
+        meta["drift_headline"] = drift_headline(bubbles)
         if bubbles:
             plot["highlights"] = [{"x": b["age"], "y": b["cum_ppm"], "group": b["cohort_year"],
                                    "text": _bubble_text(b)} for b in bubbles]
-            warnings.append("Dérive détectée : " + ", ".join(
-                f"{b['cohort_year']} (×{b['ratio']:.1f}{' minimum, année en cours' if b['partial'] else ''})"
-                for b in bubbles) + ".")
+            warnings.append(meta["drift_headline"])
     return KPIResult("tev", curve, value, "ppM",
                      f"TEV {ref} — ppM cumulé de l'année {last} (retours complets)", "",
                      params, meta=meta, plot_defaults=plot, warnings=warnings)

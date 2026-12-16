@@ -14,7 +14,7 @@ sur leur courbe (ici 2024). Si toutes les années se ressemblent, aucune bulle n
 import numpy as np
 import pandas as pd
 
-from qualikpi import QualityKPI, tev_limits
+from qualikpi import QualityKPI, drift_summary, tev_limits
 
 rng = np.random.default_rng(42)
 EXTRACTION = pd.Timestamp("2026-03-31")
@@ -73,11 +73,9 @@ manual = (age <= 5).sum() / sales.loc[sales["period"].dt.year == 2023, "quantity
 print(f"Contrôle cohorte 2023 âge 5 : manuel {manual:.1f} ppM / TEV {wide.loc[5, 2023]:.0f} ppM")
 
 # ------------------------------------------------------------------ 4) dérive
-print("\nAnnées en dérive :")
-for b in res.meta["drift"]:
-    statut = " (minimum, année en cours)" if b["partial"] else ""
-    unite = "trimestre" if b["first_age"] <= 1 else "trimestres"
-    print(f"  {b['cohort_year']} : ×{b['ratio']:.1f}{statut}, dérive dès {b['first_age']} {unite}")
+print("\n" + res.meta["drift_headline"])           # phrase de synthèse (oui / non, quelles années)
+for comment in drift_summary(res)["comment"]:       # une ligne par année en dérive
+    print("  -", comment)
 cols = ["cohort_year", "age", "cum_returns", "expected", "ratio", "p_value", "drift"]
 print(res.table.loc[res.table["age"].between(1, 4), cols].round(3).to_string(index=False))
 
