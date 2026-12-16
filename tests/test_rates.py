@@ -541,3 +541,13 @@ def test_tev_compare_plotly_objects():
         go.Figure(cmp.to_plotly_dict(kind=kind))            # valide chaque propriété avec plotly
     single = _drift_data({2024: 1.8}).tev(ref_quarter="2025Q4", drift=True).plot()
     assert {tr.line.dash for tr in single.data if tr.name == "2024"} >= {"solid", "dash"}
+
+
+def test_headline_reaches_agents():
+    from qualikpi import compare_tev
+    a, b = _pair({}, {}, seeds=(21, 22))
+    quiet = compare_tev(a, b, labels=("CAI", "Famille"))
+    assert "Aucun écart" in quiet.to_markdown()
+    drift = _drift_data({2024: 1.8}).tev(ref_quarter="2025Q4", drift=True)
+    assert drift.to_markdown().count("Dérive détectée") >= 1
+    assert "headline" not in _drift_data({}).tev(ref_quarter="2025Q4").meta

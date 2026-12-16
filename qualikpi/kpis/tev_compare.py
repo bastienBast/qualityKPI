@@ -175,7 +175,7 @@ def compare_tev(a: KPIResult, b: KPIResult, labels=("A", "B"), ratio_threshold: 
         f"TEV {la} comparé à {lb} (référence) — réf. {ref}", "",
         dict(labels=list(labels), ratio_threshold=ratio_threshold, alpha=alpha, min_returns=min_returns,
              persistence=persistence, layouts=layouts, ref_quarter=ref),
-        meta={"gaps": gaps, "gap_headline": headline, "labels": list(labels), "layouts": layouts,
+        meta={"gaps": gaps, "gap_headline": headline, "headline": headline, "labels": list(labels), "layouts": layouts,
               "ref_quarter": ref, "global_ratio": global_ratio if np.isfinite(global_ratio) else None,
               "global_p_value": global_p if np.isfinite(global_p) else None},
         plot_defaults=plot, warnings=warnings)
@@ -203,4 +203,89 @@ def tev_compare_figures(result: KPIResult, plotly: bool = False) -> dict:
     out = {}
     for lay in result.meta["layouts"]:
         out[lay] = result.plot(kind=f"tev_{lay}") if plotly else result.to_plotly_dict(kind=f"tev_{lay}")
+    return out
+
+
+# --------------------------------------------------------------------------- version « KPI » (tables canoniques)
+def _values(v) -> list:
+    return list(v) if isinstance(v, (list, tuple, set)) else [v]
+
+
+from ..registry import AS_OF, kpi  # noqa: E402
+
+
+@kpi(
+    "tev_compare",
+    label="Comparaison de deux TEV (A contre la référence B)",
+    description="Calcule le TEV d'un périmètre A (ex. un CAI) et celui d'un périmètre de référence B (par défaut "
+                "tout le reste), puis signale les années de fabrication où A a nettement plus de retours que B "
+                "au même âge (facteur ≥ ratio_threshold, significatif, sur plusieurs âges consécutifs).",
+    requires=("returns",),
+    optional=("sales", "production"),
+    category="Taux de retour",
+    params={
+        "by": {"type": "string", "default": "family",
+               "description": "Colonne qui définit les périmètres A et B (présente dans returns et le dénominateur)."},
+        "a": {"type": ["string", "number", "array", "null"], "default": None,
+              "description": "Valeur(s) de 'by' pour A. Défaut : la valeur qui a le plus de retours."},
+        "b": {"type": ["string", "number", "array", "null"], "default": None,
+              "description": "Valeur(s) de 'by' pour la référence B. Défaut : tout ce qui n'est pas A."},
+        "ref_quarter": {"type": ["string", "null"],
+                        "description": "Trimestre de référence, ex. '2025Q4'. Défaut : dernier trimestre complet."},
+        "exposure": {"type": "string", "enum": ["sales", "production"], "default": "sales"},
+        "extra_age": {"type": "integer", "default": 1},
+        "ratio_threshold": {"type": "number", "default": 1.5,
+                            "description": "Facteur minimum ppM A / ppM B pour signaler une année."},
+        "alpha": {"type": "number", "default": 0.01},
+        "persistence": {"type": "integer", "default": 3,
+                        "description": "Nombre d'âges consécutifs en écart avant de signaler."},
+        "layouts": {"type": "array", "items": {"type": "string", "enum": list(LAYOUTS)}, "default": list(LAYOUTS),
+                    "description": "Graphes proposés : side_by_side, overlay, map."},
+        "as_of": AS_OF,
+    },
+)
+def tev_compare(returns: pd.DataFrame, sales: pd.DataFrame | None = None, production: pd.DataFrame | None = None,
+                by: str = "family", a=None, b=None, ref_quarter=None, exposure: str = "sales", extra_age: int = 1,
+                ratio_threshold: float = 1.5, alpha: float = 0.01, min_returns: float = 5, persistence: int = 3,
+                layouts=LAYOUTS, as_of=None) -> KPIResult:
+    """Compare le TEV du périmètre ``by in a`` à celui du périmètre de référence ``by in b`` (défaut : le reste).
+
+    Même calcul et même résultat que :func:`compare_tev`, à partir des tables canoniques : pratique pour un agent
+    ou un appel ``q.tev_compare(by="reference", a="123456")``. La colonne ``by`` doit exister dans ``returns``
+    et dans la table d'exposition (``sales`` ou ``production``).
+    """
+    from .._utils import qty
+    from .rates import _resolve_ref, tev
+
+    exp = sales if exposure == "sales" else production
+    if exp is None:
+        raise ValueError(f"tev_compare : la table '{exposure}' est nécessaire avec exposure='{exposure}'.")
+    for name, df in (("returns", returns), (exposure, exp)):
+        if by not in df.columns:
+            raise KeyError(f"tev_compare : colonne '{by}' absente de {name} : impossible de séparer A et B.")
+    if a is None:
+        a = returns.assign(_q=qty(returns)).groupby(by)["_q"].sum().idxmax()
+    av = _values(a)
+    in_a_r, in_a_e = returns[by].isin(av), exp[by].isin(av)
+    if b is None:
+        bv, in_b_r, in_b_e = None, ~in_a_r & returns[by].notna(), ~in_a_e & exp[by].notna()
+    else:
+        bv = _values(b)
+        if set(av) & set(bv):
+            raise ValueError("tev_compare : A et B ne doivent pas se recouvrir.")
+        in_b_r, in_b_e = returns[by].isin(bv), exp[by].isin(bv)
+    if not in_a_r.any() or not in_b_r.any():
+        raise ValueError(f"tev_compare : aucun retour pour {'A' if not in_a_r.any() else 'B'} ({by}).")
+
+    ref = str(_resolve_ref(ref_quarter, returns["return_date"], as_of=as_of))
+    tables = {exposure: exp}
+    res_a = tev(returns[in_a_r], **{**tables, exposure: exp[in_a_e]}, ref_quarter=ref, exposure=exposure,
+                extra_age=extra_age)
+    res_b = tev(returns[in_b_r], **{**tables, exposure: exp[in_b_e]}, ref_quarter=ref, exposure=exposure,
+                extra_age=extra_age)
+    label_a = f"{by} = {', '.join(map(str, av))}"
+    label_b = f"{by} = {', '.join(map(str, bv))}" if bv is not None else f"autres valeurs de {by}"
+    out = compare_tev(res_a, res_b, labels=(label_a, label_b), ratio_threshold=ratio_threshold, alpha=alpha,
+                      min_returns=min_returns, persistence=persistence, layouts=layouts)
+    out.params.update(by=by, a=av, b=bv, exposure=exposure, extra_age=extra_age)
     return out
