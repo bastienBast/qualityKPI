@@ -183,6 +183,18 @@ Exemple :
 | [`silence_index`](#silence_index) | returns, sales | — | Indice de silence (groupes silencieux) |
 | [`risk_priority`](#risk_priority) | returns | — | Score de priorité (max) (score) |
 | [`concentration`](#concentration) | returns | — | Concentration des causes (Gini) (Gini) |
+| [`funnel`](#funnel) | returns | sales, production | Funnel plot par reference — 10/2025 → 09/2026 (groupes) |
+| [`mix_rate`](#mix_rate) | returns | sales, production | Effet mix / effet taux par family — 10/2025 → 09/2026 contre 10/2024 → 09/2025 (ppM) |
+| [`production_changepoint`](#production_changepoint) | returns | production, sales | Rupture de production — ppM à 6 mois d'âge par mois de fabrication (×) |
+| [`cusum`](#cusum) | returns | sales, production | CUSUM (détection d'une hausse ×1,5) (groupes en alerte) |
+| [`anomaly_matrix`](#anomaly_matrix) | returns | sales, production | Matrice d'anomalies reference × market — 10/2025 → 09/2026 (cases) |
+| [`chain_ladder`](#chain_ladder) | returns | production, sales | Projection chain-ladder à 12 trimestres — réf. 2026Q3 (cohortes) |
+| [`defect_emergence`](#defect_emergence) | returns | — | Émergence de codes défaut (root_cause) — 10/2025 → 09/2026 (codes) |
+| [`seasonality`](#seasonality) | returns | sales, production | Saisonnalité des retours (mois) |
+| [`criteria_screening`](#criteria_screening) | returns | — | Dive-in — critères qui distinguent reference D004 (critères) |
+| [`influential_strata`](#influential_strata) | returns | — | Dive-in — strates influentes de reference D004 (strates) |
+| [`criteria_correlation`](#criteria_correlation) | returns | — | Dive-in — corrélations entre critères (groupes) |
+| [`returns_flow`](#returns_flow) | returns | — | Dive-in — parcours des retours de reference D004 (%) |
 
 ### ppm
 
@@ -1445,7 +1457,8 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
     "sigma_ppm": 398.28218859160575,
     "sigma_ret": 327.0653504495407,
     "ddof": 1,
-    "rank_by_abs": true
+    "rank_by_abs": true,
+    "headline": "2 family à plus de 2 σL au-dessus de la droite des moyennes : D (FctL 2,5), C (FctL 2,3)."
   },
   "warnings": [],
   "n_rows": 4,
@@ -2235,6 +2248,1461 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
       "returns": 502,
       "share_pct": 14.8521,
       "cum_share_pct": 30.5917
+    }
+  ]
+}
+```
+
+### funnel
+
+**Funnel plot (taux anormal compte tenu du volume)** : Place chaque groupe (CAI, famille…) selon son volume et son ppM sur 12 mois, avec les limites de contrôle 95 % et 99,8 % autour du ppM moyen. Les limites s'écartent pour les petits volumes : un petit CAI au ppM élevé n'est signalé que si l'écart ne peut pas venir du hasard.
+
+- Tables requises : `returns` ; optionnelles : `sales, production`
+
+**Paramètres**
+
+| Paramètre | Type | Défaut | Description |
+|---|---|---|---|
+| `by` | string | reference | Colonne des groupes à comparer. |
+| `ref_quarter` | string / null | — | Trimestre de référence, ex. '2025Q4'. Défaut : dernier trimestre complet. |
+| `months` | integer | 12 | Longueur de la fenêtre, en mois. |
+| `exposure` | string | auto |  |
+| `min_volume` | number | 0 | Volume minimum pour être placé. |
+| `as_of` | string / null | — | Date de référence ISO (défaut : dernière date des données). |
+
+**Appel**
+
+```python
+res = q.funnel(by='reference')
+```
+
+**Sortie** : `res.table`
+
+| Colonne | Type |
+|---|---|
+| `reference` | texte |
+| `volume` | nombre |
+| `returns` | nombre |
+| `ppm` | nombre |
+| `expected` | nombre |
+| `sigma` | nombre |
+| `p_value` | nombre |
+| `lower_95` | nombre |
+| `upper_95` | nombre |
+| `lower_998` | nombre |
+| `upper_998` | nombre |
+| `status` | texte |
+
+Valeur clé sur les données d'exemple : `9` groupes
+
+Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
+
+```json
+{
+  "kpi": "funnel",
+  "label": "Funnel plot par reference — 10/2025 → 09/2026",
+  "value": 9.0,
+  "unit": "groupes",
+  "description": "",
+  "params": {
+    "by": "reference",
+    "ref_quarter": "2026Q3",
+    "months": 12,
+    "exposure": "production"
+  },
+  "meta": {
+    "mean_ppm": 462.02666315959044,
+    "outliers": [
+      "D007",
+      "D001",
+      "C015",
+      "B026",
+      "D004",
+      "D002",
+      "C019",
+      "B011",
+      "D009"
+    ],
+    "headline": "9 reference sur 98 au-dessus de la limite 99,8 % (ppM moyen 462) : D007 (1 796 ppM, 8,0σ), D001 (1 411 ppM, 6,8σ), C015 (1 722 ppM, 6,6σ)…."
+  },
+  "warnings": [],
+  "n_rows": 98,
+  "truncated": true,
+  "columns": [
+    "reference",
+    "volume",
+    "returns",
+    "ppm",
+    "expected",
+    "sigma",
+    "p_value",
+    "lower_95",
+    "upper_95",
+    "lower_998",
+    "upper_998",
+    "status"
+  ],
+  "rows": [
+    {
+      "reference": "D007",
+      "volume": 35643.0,
+      "returns": 64,
+      "ppm": 1795.584,
+      "expected": 16.468,
+      "sigma": 8.0,
+      "p_value": 0.0,
+      "lower_95": 252.504,
+      "upper_95": 701.4,
+      "lower_998": 168.336,
+      "upper_998": 841.68,
+      "status": "au-dessus 99,8 %"
+    },
+    {
+      "reference": "D001",
+      "volume": 37555.0,
+      "returns": 53,
+      "ppm": 1411.2635,
+      "expected": 17.3514,
+      "sigma": 6.8112,
+      "p_value": 0.0,
+      "lower_95": 266.2761,
+      "upper_95": 692.3179,
+      "lower_998": 159.7657,
+      "upper_998": 852.0836,
+      "status": "au-dessus 99,8 %"
+    }
+  ]
+}
+```
+
+### mix_rate
+
+**Effet mix / effet taux (pourquoi le ppM a bougé)** : Décompose l'évolution du ppM global entre deux fenêtres de 12 mois en effet mix (la répartition des ventes a changé vers des segments plus ou moins retournés), effets taux par segment (le ppM d'un segment a changé) et interaction.
+
+- Tables requises : `returns` ; optionnelles : `sales, production`
+
+**Paramètres**
+
+| Paramètre | Type | Défaut | Description |
+|---|---|---|---|
+| `by` | string | family | Colonne des segments (famille, dimension…). |
+| `ref_quarter` | string / null | — | Trimestre de référence, ex. '2025Q4'. Défaut : dernier trimestre complet. |
+| `months` | integer | 12 | Longueur de la fenêtre, en mois. |
+| `exposure` | string | auto |  |
+| `as_of` | string / null | — | Date de référence ISO (défaut : dernière date des données). |
+
+**Appel**
+
+```python
+res = q.mix_rate(by='family')
+```
+
+**Sortie** : `res.table`
+
+| Colonne | Type |
+|---|---|
+| `family` | texte |
+| `exposure_0` | nombre |
+| `returns_0` | nombre |
+| `exposure_1` | nombre |
+| `returns_1` | nombre |
+| `ppm_0` | nombre |
+| `ppm_1` | nombre |
+| `weight_0` | nombre |
+| `weight_1` | nombre |
+| `mix_effect` | nombre |
+| `rate_effect` | nombre |
+| `interaction` | nombre |
+| `sigma` | nombre |
+
+Valeur clé sur les données d'exemple : `146.8` ppM
+
+Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
+
+```json
+{
+  "kpi": "mix_rate",
+  "label": "Effet mix / effet taux par family — 10/2025 → 09/2026 contre 10/2024 → 09/2025",
+  "value": 146.8056,
+  "unit": "ppM",
+  "description": "",
+  "params": {
+    "by": "family",
+    "ref_quarter": "2026Q3",
+    "months": 12,
+    "exposure": "sales"
+  },
+  "meta": {
+    "ppm_0": 317.84504365549344,
+    "ppm_1": 464.65067395872614,
+    "mix_effect": 4.410037010085787,
+    "rate_effect": 147.7644756164061,
+    "interaction": -5.368882323259149,
+    "period_0": "10/2024 → 09/2025",
+    "period_1": "10/2025 → 09/2026",
+    "headline": "ppM global 317,8 → 464,7 (+146,8) : effet taux +147,8 (surtout D +59,3, 7,4σ), effet mix +4,4, interaction -5,4."
+  },
+  "warnings": [],
+  "n_rows": 4,
+  "truncated": true,
+  "columns": [
+    "family",
+    "exposure_0",
+    "returns_0",
+    "exposure_1",
+    "returns_1",
+    "ppm_0",
+    "ppm_1",
+    "weight_0",
+    "weight_1",
+    "mix_effect",
+    "rate_effect",
+    "interaction",
+    "sigma"
+  ],
+  "rows": [
+    {
+      "family": "D",
+      "exposure_0": 452478,
+      "returns_0": 265,
+      "exposure_1": 342898,
+      "returns_1": 364,
+      "ppm_0": 585.6638,
+      "ppm_1": 1061.5402,
+      "weight_0": 0.1246,
+      "weight_1": 0.0984,
+      "mix_effect": -15.3528,
+      "rate_effect": 59.3064,
+      "interaction": -12.4748,
+      "sigma": 7.3874
+    },
+    {
+      "family": "A",
+      "exposure_0": 1479269,
+      "returns_0": 235,
+      "exposure_1": 1315437,
+      "returns_1": 337,
+      "ppm_0": 158.8622,
+      "ppm_1": 256.1886,
+      "weight_0": 0.4074,
+      "weight_1": 0.3775,
+      "mix_effect": -4.7508,
+      "rate_effect": 39.654,
+      "interaction": -2.9105,
+      "sigma": 5.6349
+    }
+  ]
+}
+```
+
+### production_changepoint
+
+**Rupture de production (à partir de quand le taux a changé)** : Calcule, pour chaque mois de fabrication, le ppM des retours survenus dans les N premiers mois d'âge (même âge pour tous les mois, donc comparables), puis cherche le mois où le niveau change le plus nettement (rupture unique, test du rapport de vraisemblance).
+
+- Tables requises : `returns` ; optionnelles : `production, sales`
+
+**Paramètres**
+
+| Paramètre | Type | Défaut | Description |
+|---|---|---|---|
+| `ref_quarter` | string / null | — | Trimestre de référence, ex. '2025Q4'. Défaut : dernier trimestre complet. |
+| `exposure` | string | production |  |
+| `age_months` | integer | 6 | Âge (mois depuis la fabrication) auquel on compare les mois de fabrication. |
+| `min_segment` | integer | 3 | Nombre minimum de mois de chaque côté. |
+| `alpha` | number | 0.01 |  |
+| `as_of` | string / null | — | Date de référence ISO (défaut : dernière date des données). |
+
+**Appel**
+
+```python
+res = q.production_changepoint(age_months=6)
+```
+
+**Sortie** : `res.table`
+
+| Colonne | Type |
+|---|---|
+| `month` | date |
+| `exposure` | nombre |
+| `returns` | nombre |
+| `ppm` | nombre |
+| `segment` | texte |
+| `fitted_ppm` | nombre |
+
+Valeur clé sur les données d'exemple : `None` ×
+
+Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
+
+```json
+{
+  "kpi": "production_changepoint",
+  "label": "Rupture de production — ppM à 6 mois d'âge par mois de fabrication",
+  "value": null,
+  "unit": "×",
+  "description": "",
+  "params": {
+    "ref_quarter": "2026Q3",
+    "exposure": "production",
+    "age_months": 6,
+    "min_segment": 3,
+    "alpha": 0.01
+  },
+  "meta": {
+    "detected": false,
+    "change_month": null,
+    "ppm_before": 130.25955182975977,
+    "ppm_after": 103.14809293630033,
+    "ratio": 0.791865866935484,
+    "p_value": 0.8042160459600871,
+    "sigma": -0.8567774180090267,
+    "direction": null,
+    "headline": "Pas de rupture nette du taux de retour à 6 mois d'âge selon le mois de fabrication."
+  },
+  "warnings": [],
+  "n_rows": 30,
+  "truncated": true,
+  "columns": [
+    "month",
+    "exposure",
+    "returns",
+    "ppm",
+    "segment",
+    "fitted_ppm"
+  ],
+  "rows": [
+    {
+      "month": "2023-11-01T00:00:00.000",
+      "exposure": 9439,
+      "returns": 2.0,
+      "ppm": 211.8869,
+      "segment": "",
+      "fitted_ppm": 105.6549
+    },
+    {
+      "month": "2023-12-01T00:00:00.000",
+      "exposure": 274945,
+      "returns": 36.0,
+      "ppm": 130.9353,
+      "segment": "",
+      "fitted_ppm": 105.6549
+    }
+  ]
+}
+```
+
+### cusum
+
+**Détection précoce CUSUM** : Cumule mois après mois les retours en excès par rapport au taux de référence. Une dérive lente, invisible mois par mois, fait monter la statistique jusqu'au seuil : l'alerte tombe bien avant qu'un mois isolé ne dépasse un seuil fixe.
+
+- Tables requises : `returns` ; optionnelles : `sales, production`
+
+**Paramètres**
+
+| Paramètre | Type | Défaut | Description |
+|---|---|---|---|
+| `by` | string / null | None | Un CUSUM par groupe (optionnel). |
+| `ref_quarter` | string / null | — | Trimestre de référence, ex. '2025Q4'. Défaut : dernier trimestre complet. |
+| `exposure` | string | sales |  |
+| `reference_ppm` | number / null | None | Taux de référence (ex. ppM de la famille). Défaut : les premiers mois. |
+| `baseline_months` | integer | 12 | Mois servant de référence quand reference_ppm n'est pas donné. |
+| `shift` | number | 1.5 | Hausse que l'on veut détecter (×1,5 = +50 %). |
+| `threshold` | number / string | auto | Seuil d'alerte de la statistique CUSUM ; 'auto' : calibré par simulation pour un risque de fausse alerte de false_alarm sur toute la série. |
+| `false_alarm` | number | 0.05 | Risque de fausse alerte sur toute la série (seuil 'auto'). |
+| `seasonal` | boolean | True | Tenir compte de la saison (dès 24 mois d'historique) : le pic d'hiver habituel ne déclenche pas d'alerte. |
+| `as_of` | string / null | — | Date de référence ISO (défaut : dernière date des données). |
+
+**Appel**
+
+```python
+res = q.cusum()
+```
+
+**Sortie** : `res.table`
+
+| Colonne | Type |
+|---|---|
+| `month` | date |
+| `exposure` | nombre |
+| `returns` | nombre |
+| `ppm` | nombre |
+| `reference_ppm` | nombre |
+| `seasonal_index` | nombre |
+| `expected` | nombre |
+| `monitored` | booléen |
+| `cusum` | nombre |
+| `threshold` | nombre |
+| `alarm` | booléen |
+
+Valeur clé sur les données d'exemple : `1` groupes en alerte
+
+Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
+
+```json
+{
+  "kpi": "cusum",
+  "label": "CUSUM (détection d'une hausse ×1,5)",
+  "value": 1.0,
+  "unit": "groupes en alerte",
+  "description": "",
+  "params": {
+    "by": null,
+    "ref_quarter": "2026Q3",
+    "exposure": "sales",
+    "reference_ppm": null,
+    "shift": 1.5,
+    "threshold": "auto"
+  },
+  "meta": {
+    "alarms": [
+      {
+        "group": [],
+        "first_alarm": "2025-04",
+        "in_alarm": true,
+        "cusum_last": 1501.6697975509046,
+        "reference_ppm": 140.6261478650704,
+        "threshold": 114.00134497249182
+      }
+    ],
+    "threshold": "auto",
+    "headline": "Alerte CUSUM depuis 04/2025 : le taux dépasse durablement la référence (141 ppM)."
+  },
+  "warnings": [],
+  "n_rows": 33,
+  "truncated": true,
+  "columns": [
+    "month",
+    "exposure",
+    "returns",
+    "ppm",
+    "reference_ppm",
+    "seasonal_index",
+    "expected",
+    "monitored",
+    "cusum",
+    "threshold",
+    "alarm"
+  ],
+  "rows": [
+    {
+      "month": "2024-01-01T00:00:00.000",
+      "exposure": 206655,
+      "returns": 5.0,
+      "ppm": 24.1949,
+      "reference_ppm": 140.6261,
+      "seasonal_index": 0.9955,
+      "expected": 28.9309,
+      "monitored": false,
+      "cusum": 0.0,
+      "threshold": 114.0013,
+      "alarm": false
+    },
+    {
+      "month": "2024-02-01T00:00:00.000",
+      "exposure": 292163,
+      "returns": 8.0,
+      "ppm": 27.382,
+      "reference_ppm": 140.6261,
+      "seasonal_index": 0.8368,
+      "expected": 34.3793,
+      "monitored": false,
+      "cusum": 0.0,
+      "threshold": 114.0013,
+      "alarm": false
+    }
+  ]
+}
+```
+
+### anomaly_matrix
+
+**Matrice d'anomalies (problème local CAI × zone)** : Croise deux dimensions (par défaut CAI × marché) et compare les retours de chaque case à ce qu'on attendrait avec le niveau propre du CAI ET celui de la zone. Une zone qui retourne plus pour tous les CAI ne crée pas d'alerte ; un CAI qui ne dérive que dans une zone, si.
+
+- Tables requises : `returns` ; optionnelles : `sales, production`
+
+**Paramètres**
+
+| Paramètre | Type | Défaut | Description |
+|---|---|---|---|
+| `rows` | string | reference |  |
+| `cols` | string | market |  |
+| `ref_quarter` | string / null | — | Trimestre de référence, ex. '2025Q4'. Défaut : dernier trimestre complet. |
+| `months` | integer | 12 | Longueur de la fenêtre, en mois. |
+| `exposure` | string | auto | Table de volumes par case ; 'none' ou colonnes absentes : retours seuls. |
+| `top_rows` | integer | 25 | Lignes affichées (les plus retournées). |
+| `min_ratio` | number | 1.5 |  |
+| `alpha` | number | 0.01 |  |
+| `as_of` | string / null | — | Date de référence ISO (défaut : dernière date des données). |
+
+**Appel**
+
+```python
+res = q.anomaly_matrix(rows='reference', cols='market', top_rows=15)
+```
+
+**Sortie** : `res.table`
+
+| Colonne | Type |
+|---|---|
+| `reference` | texte |
+| `market` | texte |
+| `returns` | nombre |
+| `expected` | nombre |
+| `ratio` | nombre |
+| `sigma` | nombre |
+| `p_value` | nombre |
+| `flagged` | booléen |
+
+Valeur clé sur les données d'exemple : `0` cases
+
+Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
+
+```json
+{
+  "kpi": "anomaly_matrix",
+  "label": "Matrice d'anomalies reference × market — 10/2025 → 09/2026",
+  "value": 0.0,
+  "unit": "cases",
+  "description": "",
+  "params": {
+    "rows": "reference",
+    "cols": "market",
+    "ref_quarter": "2026Q3",
+    "months": 12,
+    "min_ratio": 1.5,
+    "alpha": 0.01
+  },
+  "meta": {
+    "flagged": [],
+    "model": "retours seuls",
+    "headline": "Aucune anomalie locale reference × market : les écarts s'expliquent par le niveau de chaque reference et de chaque market."
+  },
+  "warnings": [
+    "Pas de volume par reference × market : comparaison de la répartition des retours seuls."
+  ],
+  "n_rows": 75,
+  "truncated": true,
+  "columns": [
+    "reference",
+    "market",
+    "returns",
+    "expected",
+    "ratio",
+    "sigma",
+    "p_value",
+    "flagged"
+  ],
+  "rows": [
+    {
+      "reference": "D007",
+      "market": "AFRICA",
+      "returns": 0.0,
+      "expected": 4.8623,
+      "ratio": 0.0,
+      "sigma": -8.0,
+      "p_value": 1.0,
+      "flagged": false
+    },
+    {
+      "reference": "D007",
+      "market": "CHINA",
+      "returns": 11.0,
+      "expected": 13.8752,
+      "ratio": 0.7928,
+      "sigma": -0.8999,
+      "p_value": 0.8159,
+      "flagged": false
+    }
+  ]
+}
+```
+
+### chain_ladder
+
+**Projection chain-ladder (retours encore à venir)** : Projette le ppM final de chaque trimestre de fabrication à partir du profil de développement des trimestres anciens (sans hypothèse de loi), avec un intervalle 90 % par bootstrap. Révèle les cohortes récentes dont le ppM observé paraît faible mais qui finiront haut.
+
+- Tables requises : `returns` ; optionnelles : `production, sales`
+
+**Paramètres**
+
+| Paramètre | Type | Défaut | Description |
+|---|---|---|---|
+| `ref_quarter` | string / null | — | Trimestre de référence, ex. '2025Q4'. Défaut : dernier trimestre complet. |
+| `exposure` | string | production |  |
+| `horizon` | integer | 12 | Âge final projeté, en trimestres. |
+| `min_age` | integer | 2 | Trimestres de recul minimum pour projeter une cohorte. |
+| `n_boot` | integer | 200 | Tirages bootstrap pour l'intervalle. |
+| `seed` | integer | 0 |  |
+| `as_of` | string / null | — | Date de référence ISO (défaut : dernière date des données). |
+
+**Appel**
+
+```python
+res = q.chain_ladder()
+```
+
+**Sortie** : `res.table`
+
+| Colonne | Type |
+|---|---|
+| `cohort` | texte |
+| `exposure` | nombre |
+| `age_observed` | nombre |
+| `observed_returns` | nombre |
+| `observed_ppm` | nombre |
+| `projected_ppm` | nombre |
+| `lower_ppm` | nombre |
+| `upper_ppm` | nombre |
+| `maturity_pct` | nombre |
+| `status` | texte |
+| `sigma` | nombre |
+| `above_reference` | booléen |
+
+Valeur clé sur les données d'exemple : `1` cohortes
+
+Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
+
+```json
+{
+  "kpi": "chain_ladder",
+  "label": "Projection chain-ladder à 12 trimestres — réf. 2026Q3",
+  "value": 1.0,
+  "unit": "cohortes",
+  "description": "",
+  "params": {
+    "ref_quarter": "2026Q3",
+    "exposure": "production",
+    "horizon": 12,
+    "min_age": 2,
+    "n_boot": 200
+  },
+  "meta": {
+    "reference_ppm": 478.7644483570485,
+    "factors": [
+      4.79054054054054,
+      2.0365659777424483,
+      1.5009140767824498,
+      1.2860096485182633,
+      1.1954236239950526,
+      1.1162060301507537,
+      1.0735502121640736,
+      1.0500834724540902,
+      1.0260475651189127,
+      1.024229074889868,
+      1.0073529411764706
+    ],
+    "above": [
+      "2026Q1"
+    ],
+    "headline": "1 cohorte(s) finiraient nettement au-dessus du niveau habituel (479 ppM à 12 trimestres) : 2026Q1 (648 ppM)."
+  },
+  "warnings": [],
+  "n_rows": 12,
+  "truncated": true,
+  "columns": [
+    "cohort",
+    "exposure",
+    "age_observed",
+    "observed_returns",
+    "observed_ppm",
+    "projected_ppm",
+    "lower_ppm",
+    "upper_ppm",
+    "maturity_pct",
+    "status",
+    "sigma",
+    "above_reference"
+  ],
+  "rows": [
+    {
+      "cohort": "2023Q4",
+      "exposure": 284384.0,
+      "age_observed": 12,
+      "observed_returns": 137.0,
+      "observed_ppm": 481.743,
+      "projected_ppm": 481.743,
+      "lower_ppm": 411.2397,
+      "upper_ppm": 545.2135,
+      "maturity_pct": 100.0,
+      "status": "mûre",
+      "sigma": 0.0736,
+      "above_reference": false
+    },
+    {
+      "cohort": "2024Q1",
+      "exposure": 700684.0,
+      "age_observed": 11,
+      "observed_returns": 329.0,
+      "observed_ppm": 469.5412,
+      "projected_ppm": 472.9937,
+      "lower_ppm": 428.0817,
+      "upper_ppm": 518.2079,
+      "maturity_pct": 99.2701,
+      "status": "projetée",
+      "sigma": -0.2091,
+      "above_reference": false
+    }
+  ]
+}
+```
+
+### defect_emergence
+
+**Émergence de codes défaut** : Compare la part de chaque code défaut (CT, cause racine…) dans les retours des 12 derniers mois à sa part sur les 12 mois précédents. Repère un nouveau mode de défaillance qui prend de la place, même si le ppM global ne bouge pas.
+
+- Tables requises : `returns`
+
+**Paramètres**
+
+| Paramètre | Type | Défaut | Description |
+|---|---|---|---|
+| `code` | string | root_cause | Colonne du code défaut. |
+| `ref_quarter` | string / null | — | Trimestre de référence, ex. '2025Q4'. Défaut : dernier trimestre complet. |
+| `months` | integer | 12 | Longueur de la fenêtre, en mois. |
+| `min_ratio` | number | 1.5 |  |
+| `alpha` | number | 0.01 |  |
+| `min_returns` | integer | 10 |  |
+| `as_of` | string / null | — | Date de référence ISO (défaut : dernière date des données). |
+
+**Appel**
+
+```python
+res = q.defect_emergence(code='root_cause')
+```
+
+**Sortie** : `res.table`
+
+| Colonne | Type |
+|---|---|
+| `code` | texte |
+| `returns_previous` | nombre |
+| `returns_recent` | nombre |
+| `share_previous` | nombre |
+| `share_recent` | nombre |
+| `ratio` | nombre |
+| `sigma` | nombre |
+| `p_value` | nombre |
+| `emerging` | booléen |
+| `new` | booléen |
+
+Valeur clé sur les données d'exemple : `2` codes
+
+Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
+
+```json
+{
+  "kpi": "defect_emergence",
+  "label": "Émergence de codes défaut (root_cause) — 10/2025 → 09/2026",
+  "value": 2.0,
+  "unit": "codes",
+  "description": "",
+  "params": {
+    "code": "root_cause",
+    "ref_quarter": "2026Q3",
+    "months": 12,
+    "min_ratio": 1.5,
+    "alpha": 0.01
+  },
+  "meta": {
+    "emerging": [
+      "CONTAMINATION",
+      "SOUS-CUISSON"
+    ],
+    "period_previous": "10/2024 → 09/2025",
+    "period_recent": "10/2025 → 09/2026",
+    "headline": "2 code(s) défaut en émergence : CONTAMINATION (12,5 % contre 7,1 %, 4,4σ), SOUS-CUISSON (11,6 % contre 7,5 %, 3,3σ)."
+  },
+  "warnings": [],
+  "n_rows": 10,
+  "truncated": true,
+  "columns": [
+    "code",
+    "returns_previous",
+    "returns_recent",
+    "share_previous",
+    "share_recent",
+    "ratio",
+    "sigma",
+    "p_value",
+    "emerging",
+    "new"
+  ],
+  "rows": [
+    {
+      "code": "CONTAMINATION",
+      "returns_previous": 82,
+      "returns_recent": 203,
+      "share_previous": 0.0711,
+      "share_recent": 0.1254,
+      "ratio": 1.7646,
+      "sigma": 4.4265,
+      "p_value": 0.0,
+      "emerging": true,
+      "new": false
+    },
+    {
+      "code": "SOUS-CUISSON",
+      "returns_previous": 87,
+      "returns_recent": 188,
+      "share_previous": 0.0754,
+      "share_recent": 0.1161,
+      "ratio": 1.5403,
+      "sigma": 3.3417,
+      "p_value": 0.0004,
+      "emerging": true,
+      "new": false
+    }
+  ]
+}
+```
+
+### seasonality
+
+**Saisonnalité des retours** : Estime le profil saisonnier mensuel des retours (ou du ppM) sur l'historique, puis compare chaque mois à ce qu'on attendait compte tenu de la saison et du niveau récent. Le pic hivernal habituel ne déclenche plus d'alerte ; un écart hors saison, si.
+
+- Tables requises : `returns` ; optionnelles : `sales, production`
+
+**Paramètres**
+
+| Paramètre | Type | Défaut | Description |
+|---|---|---|---|
+| `ref_quarter` | string / null | — | Trimestre de référence, ex. '2025Q4'. Défaut : dernier trimestre complet. |
+| `exposure` | string | none | 'none' : nombre de retours ; sinon ppM. |
+| `sigma_alert` | number | 3.0 | Écart (en sigma) pour signaler un mois. |
+| `as_of` | string / null | — | Date de référence ISO (défaut : dernière date des données). |
+
+**Appel**
+
+```python
+res = q.seasonality()
+```
+
+**Sortie** : `res.table`
+
+| Colonne | Type |
+|---|---|
+| `month` | date |
+| `year` | nombre |
+| `month_num` | nombre |
+| `returns` | nombre |
+| `value` | nombre |
+| `seasonal_index` | nombre |
+| `expected` | nombre |
+| `ratio` | nombre |
+| `sigma` | nombre |
+| `anomaly` | booléen |
+
+Valeur clé sur les données d'exemple : `1` mois
+
+Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
+
+```json
+{
+  "kpi": "seasonality",
+  "label": "Saisonnalité des retours",
+  "value": 1.0,
+  "unit": "mois",
+  "description": "",
+  "params": {
+    "ref_quarter": "2026Q3",
+    "exposure": "none",
+    "sigma_alert": 3.0
+  },
+  "meta": {
+    "seasonal_index": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "peak_month": 1,
+    "trough_month": 1,
+    "amplitude": 1.0,
+    "anomalies": [
+      {
+        "month": "2025-01",
+        "ratio": 2.6431718061674006,
+        "sigma": 8.0
+      },
+      {
+        "month": "2025-03",
+        "ratio": 2.016474464579901,
+        "sigma": 6.308991648461135
+      },
+      {
+        "month": "2025-04",
+        "ratio": 1.7784172661870505,
+        "sigma": 5.297953673120784
+      },
+      {
+        "month": "2025-05",
+        "ratio": 2.0362694300518136,
+        "sigma": 7.248112858577125
+      },
+      {
+        "month": "2025-06",
+        "ratio": 1.6705336426914155,
+        "sigma": 5.147292805091556
+      },
+      {
+        "month": "2025-08",
+        "ratio": 1.3823237338629593,
+        "sigma": 3.276891633982214
+      },
+      {
+        "month": "2025-09",
+        "ratio": 1.3444444444444446,
+        "sigma": 3.071786875530316
+      },
+      {
+        "month": "2026-09",
+        "ratio": 1.3078393881453154,
+        "sigma": 3.333242867574254
+      }
+    ],
+    "headline": "Saisonnalité faible : pic en janvier (×1,00), creux en janvier (×1,00). 1 mois hors norme pour la saison sur les 12 derniers : 09/2026 (×1,3, 3,3σ)."
+  },
+  "warnings": [],
+  "n_rows": 33,
+  "truncated": true,
+  "columns": [
+    "month",
+    "year",
+    "month_num",
+    "returns",
+    "value",
+    "seasonal_index",
+    "expected",
+    "ratio",
+    "sigma",
+    "anomaly"
+  ],
+  "rows": [
+    {
+      "month": "2024-01-01T00:00:00.000",
+      "year": 2024,
+      "month_num": 1,
+      "returns": 5,
+      "value": 5,
+      "seasonal_index": 1.0,
+      "expected": null,
+      "ratio": null,
+      "sigma": null,
+      "anomaly": false
+    },
+    {
+      "month": "2024-02-01T00:00:00.000",
+      "year": 2024,
+      "month_num": 2,
+      "returns": 8,
+      "value": 8,
+      "seasonal_index": 1.0,
+      "expected": null,
+      "ratio": null,
+      "sigma": null,
+      "anomaly": false
+    }
+  ]
+}
+```
+
+### criteria_screening
+
+**Dive-in : classement des critères** : Teste chaque critère des retours (pays, véhicule, kilométrage…) : sa répartition diffère-t-elle entre les retours du périmètre étudié et ceux de la référence ? Classe les critères par force d'écart et donne pour chacun la modalité qui ressort.
+
+- Tables requises : `returns`
+
+**Paramètres**
+
+| Paramètre | Type | Défaut | Description |
+|---|---|---|---|
+| `by` | string | reference | Colonne qui définit la cible (ex. CAI). |
+| `target` | string / number / array / null | None | Valeur(s) de 'by' étudiée(s). Défaut : la plus retournée. |
+| `within` | string / null | family | Témoin = autres valeurs de 'by' de la même valeur de cette colonne (ex. famille). null : tous les autres retours. |
+| `criteria` | array / null | None | Critères à étudier. Défaut : toutes les colonnes utiles de la table des retours. |
+| `max_levels` | integer | 30 | Modalités gardées par critère. |
+| `bins` | integer | 5 | Classes pour les critères numériques. |
+| `alpha` | number | 0.01 | Seuil, corrigé par le nombre de critères testés. |
+
+**Appel**
+
+```python
+res = q.criteria_screening()
+```
+
+**Sortie** : `res.table`
+
+| Colonne | Type |
+|---|---|
+| `criterion` | texte |
+| `cramer_v` | nombre |
+| `p_value` | nombre |
+| `significant` | booléen |
+| `top_modality` | texte |
+| `share_target` | nombre |
+| `share_reference` | nombre |
+| `lift` | nombre |
+| `sigma` | nombre |
+| `n_levels` | nombre |
+
+Valeur clé sur les données d'exemple : `1` critères
+
+Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
+
+```json
+{
+  "kpi": "criteria_screening",
+  "label": "Dive-in — critères qui distinguent reference D004",
+  "value": 1.0,
+  "unit": "critères",
+  "description": "",
+  "params": {
+    "by": "reference",
+    "target": [
+      "D004"
+    ],
+    "within": "family",
+    "alpha": 0.01,
+    "bins": 5,
+    "max_levels": 30
+  },
+  "meta": {
+    "target": [
+      "D004"
+    ],
+    "target_label": "reference D004",
+    "reference_label": "autres reference de family D",
+    "within_values": [
+      "D"
+    ],
+    "n_target": 116.0,
+    "n_reference": 670.0,
+    "significant": [
+      "site"
+    ],
+    "headline": "1 critère(s) sur 8 distinguent les retours de reference D004 de ceux des autres reference de family D : site (US-GVL : 32 % contre 13 %)."
+  },
+  "warnings": [],
+  "n_rows": 8,
+  "truncated": true,
+  "columns": [
+    "criterion",
+    "cramer_v",
+    "p_value",
+    "significant",
+    "top_modality",
+    "share_target",
+    "share_reference",
+    "lift",
+    "sigma",
+    "n_levels"
+  ],
+  "rows": [
+    {
+      "criterion": "site",
+      "cramer_v": 0.2291,
+      "p_value": 0.0,
+      "significant": true,
+      "top_modality": "US-GVL",
+      "share_target": 0.319,
+      "share_reference": 0.1328,
+      "lift": 2.4012,
+      "sigma": 4.0972,
+      "n_levels": 5
+    },
+    {
+      "criterion": "machine",
+      "cramer_v": 0.0946,
+      "p_value": 0.1343,
+      "significant": false,
+      "top_modality": "M3",
+      "share_target": 0.3017,
+      "share_reference": 0.2388,
+      "lift": 1.2635,
+      "sigma": 1.1488,
+      "n_levels": 5
+    }
+  ]
+}
+```
+
+### influential_strata
+
+**Dive-in : strates influentes** : Cherche les combinaisons d'un ou deux critères (ex. modèle véhicule × code défaut) qui concentrent les retours du périmètre étudié alors qu'elles sont rares dans la référence.
+
+- Tables requises : `returns`
+
+**Paramètres**
+
+| Paramètre | Type | Défaut | Description |
+|---|---|---|---|
+| `by` | string | reference | Colonne qui définit la cible (ex. CAI). |
+| `target` | string / number / array / null | None | Valeur(s) de 'by' étudiée(s). Défaut : la plus retournée. |
+| `within` | string / null | family | Témoin = autres valeurs de 'by' de la même valeur de cette colonne (ex. famille). null : tous les autres retours. |
+| `criteria` | array / null | None | Critères à étudier. Défaut : toutes les colonnes utiles de la table des retours. |
+| `max_levels` | integer | 30 | Modalités gardées par critère. |
+| `bins` | integer | 5 | Classes pour les critères numériques. |
+| `max_criteria` | integer | 6 | Critères combinés (les plus forts). |
+| `redundancy` | number | 0.6 | Au-delà de ce V de Cramér, deux critères sont redondants. |
+| `min_share` | number | 0.1 | Part minimum des retours de la cible dans la strate. |
+| `min_lift` | number | 1.5 | Sur-représentation minimum. |
+| `top` | integer | 10 |  |
+
+**Appel**
+
+```python
+res = q.influential_strata()
+```
+
+**Sortie** : `res.table`
+
+| Colonne | Type |
+|---|---|
+| `strata` | texte |
+| `criterion_1` | texte |
+| `value_1` | texte |
+| `criterion_2` | texte |
+| `value_2` | texte |
+| `n_target` | nombre |
+| `share_target` | nombre |
+| `share_reference` | nombre |
+| `lift` | nombre |
+| `sigma` | nombre |
+| `score` | nombre |
+
+Valeur clé sur les données d'exemple : `1` strates
+
+Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
+
+```json
+{
+  "kpi": "influential_strata",
+  "label": "Dive-in — strates influentes de reference D004",
+  "value": 1.0,
+  "unit": "strates",
+  "description": "",
+  "params": {
+    "by": "reference",
+    "target": [
+      "D004"
+    ],
+    "within": "family",
+    "max_criteria": 6,
+    "redundancy": 0.6,
+    "min_share": 0.1,
+    "min_lift": 1.5
+  },
+  "meta": {
+    "target": [
+      "D004"
+    ],
+    "target_label": "reference D004",
+    "reference_label": "autres reference de family D",
+    "within_values": [
+      "D"
+    ],
+    "criteria": [
+      "site"
+    ],
+    "represented": {},
+    "headline": "« site = US-GVL » concentre 32 % des retours de reference D004 contre 13,3 % pour les autres reference de family D (×2,4)."
+  },
+  "warnings": [],
+  "n_rows": 1,
+  "truncated": false,
+  "columns": [
+    "strata",
+    "criterion_1",
+    "value_1",
+    "criterion_2",
+    "value_2",
+    "n_target",
+    "share_target",
+    "share_reference",
+    "lift",
+    "sigma",
+    "score"
+  ],
+  "rows": [
+    {
+      "strata": "site = US-GVL",
+      "criterion_1": "site",
+      "value_1": "US-GVL",
+      "criterion_2": null,
+      "value_2": null,
+      "n_target": 37.0,
+      "share_target": 0.319,
+      "share_reference": 0.1328,
+      "lift": 2.4012,
+      "sigma": 4.0972,
+      "score": 0.2794
+    }
+  ]
+}
+```
+
+### criteria_correlation
+
+**Dive-in : corrélations entre critères** : Mesure le lien entre chaque paire de critères des retours (V de Cramér) et regroupe ceux qui disent la même chose (pays / climat / réseau, constructeur / modèle…), pour ne pas conclure trois fois au même effet.
+
+- Tables requises : `returns`
+
+**Paramètres**
+
+| Paramètre | Type | Défaut | Description |
+|---|---|---|---|
+| `criteria` | array / null | None | Critères à étudier. Défaut : toutes les colonnes utiles de la table des retours. |
+| `by` | string / null | None | Avec 'target' : limite aux critères qui distinguent la cible. |
+| `target` | string / number / array / null | None | Valeur(s) de 'by' étudiée(s). Défaut : la plus retournée. |
+| `within` | string / null | family | Témoin = autres valeurs de 'by' de la même valeur de cette colonne (ex. famille). null : tous les autres retours. |
+| `max_criteria` | integer | 20 |  |
+| `threshold` | number | 0.6 | V au-delà duquel deux critères sont liés. |
+| `max_levels` | integer | 30 | Modalités gardées par critère. |
+| `bins` | integer | 5 | Classes pour les critères numériques. |
+
+**Appel**
+
+```python
+res = q.criteria_correlation()
+```
+
+**Sortie** : `res.table`
+
+| Colonne | Type |
+|---|---|
+| `criterion_a` | texte |
+| `criterion_b` | texte |
+| `cramer_v` | nombre |
+| `linked` | booléen |
+
+Valeur clé sur les données d'exemple : `2` groupes
+
+Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
+
+```json
+{
+  "kpi": "criteria_correlation",
+  "label": "Dive-in — corrélations entre critères",
+  "value": 2.0,
+  "unit": "groupes",
+  "description": "",
+  "params": {
+    "criteria": [
+      "site",
+      "reference",
+      "family",
+      "market",
+      "step",
+      "machine",
+      "root_cause",
+      "no_fault_found",
+      "severity",
+      "cost"
+    ],
+    "threshold": 0.6
+  },
+  "meta": {
+    "criteria": [
+      "step",
+      "root_cause",
+      "no_fault_found",
+      "reference",
+      "family",
+      "site",
+      "market",
+      "machine",
+      "severity",
+      "cost"
+    ],
+    "groups": [
+      [
+        "reference",
+        "family"
+      ],
+      [
+        "step",
+        "root_cause",
+        "no_fault_found"
+      ]
+    ],
+    "headline": "2 groupe(s) de critères liés (V > 0,6) : reference / family ; step / root_cause / no_fault_found. Un seul critère par groupe suffit pour conclure."
+  },
+  "warnings": [],
+  "n_rows": 45,
+  "truncated": true,
+  "columns": [
+    "criterion_a",
+    "criterion_b",
+    "cramer_v",
+    "linked"
+  ],
+  "rows": [
+    {
+      "criterion_a": "root_cause",
+      "criterion_b": "no_fault_found",
+      "cramer_v": 1.0,
+      "linked": true
+    },
+    {
+      "criterion_a": "step",
+      "criterion_b": "root_cause",
+      "cramer_v": 0.8741,
+      "linked": true
+    }
+  ]
+}
+```
+
+### returns_flow
+
+**Dive-in : parcours des retours (Sankey)** : Suit les retours du périmètre étudié d'un critère à l'autre (ex. pays → constructeur → kilométrage → défaut) et met en évidence le chemin sur-représenté par rapport à la référence.
+
+- Tables requises : `returns`
+
+**Paramètres**
+
+| Paramètre | Type | Défaut | Description |
+|---|---|---|---|
+| `by` | string | reference | Colonne qui définit la cible (ex. CAI). |
+| `target` | string / number / array / null | None | Valeur(s) de 'by' étudiée(s). Défaut : la plus retournée. |
+| `within` | string / null | family | Témoin = autres valeurs de 'by' de la même valeur de cette colonne (ex. famille). null : tous les autres retours. |
+| `criteria` | array / null | None | Critères à étudier. Défaut : toutes les colonnes utiles de la table des retours. |
+| `max_levels` | integer | 30 | Modalités gardées par critère. |
+| `bins` | integer | 5 | Classes pour les critères numériques. |
+| `steps` | array / null | None | Critères du parcours, dans l'ordre. Défaut : les 4 plus discriminants. |
+| `top` | integer | 5 | Modalités gardées par étape (le reste : autres). |
+| `min_lift` | number | 1.5 | Sur-représentation à partir de laquelle une modalité est mise en évidence. |
+
+**Appel**
+
+```python
+res = q.returns_flow()
+```
+
+**Sortie** : `res.table`
+
+| Colonne | Type |
+|---|---|
+| `step_from` | texte |
+| `value_from` | texte |
+| `step_to` | texte |
+| `value_to` | texte |
+| `returns` | nombre |
+| `highlighted` | booléen |
+
+Valeur clé sur les données d'exemple : `5.172` %
+
+Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
+
+```json
+{
+  "kpi": "returns_flow",
+  "label": "Dive-in — parcours des retours de reference D004",
+  "value": 5.1724,
+  "unit": "%",
+  "description": "",
+  "params": {
+    "by": "reference",
+    "target": [
+      "D004"
+    ],
+    "within": "family",
+    "steps": [
+      "site",
+      "machine",
+      "severity",
+      "root_cause"
+    ],
+    "top": 5,
+    "min_lift": 1.5
+  },
+  "meta": {
+    "target": [
+      "D004"
+    ],
+    "target_label": "reference D004",
+    "reference_label": "autres reference de family D",
+    "within_values": [
+      "D"
+    ],
+    "steps": [
+      "site",
+      "machine",
+      "severity",
+      "root_cause"
+    ],
+    "lifts": {
+      "site": {
+        "BR-RES": 0.9626436781609197,
+        "CN-SHY": 0.935526954832443,
+        "ES-VIT": 1.3912660458092123,
+        "FR-CLF": 0.38222616632860046,
+        "US-GVL": 2.401201084850833
+      },
+      "machine": {
+        "(non renseigné)": 1.1551724137931036,
+        "M1": 0.47690604239164824,
+        "M2": 0.9259015530402738,
+        "M3": 1.2634698275862069,
+        "M4": 0.9901477832512315
+      },
+      "severity": {
+        "1": 1.1424782114437289,
+        "2": 0.7633297888500684,
+        "3": 1.0501567398119123,
+        "autres": 0.0
+      },
+      "root_cause": {
+        "(non renseigné)": 0.9417166416791605,
+        "CONTAMINATION": 0.9156854499579479,
+        "EPAISSEUR": 1.3555594651653764,
+        "NON-DETECTE": 0.9351395730706075,
+        "SOUS-CUISSON": 0.8703353802550778,
+        "autres": 0.9713949843260189
+      }
+    },
+    "main_path": [
+      "CN-SHY",
+      "M3",
+      "1",
+      "autres"
+    ],
+    "headline": "Chemin principal des retours de reference D004 : CN-SHY → M3 → 1 → autres (5 % des retours)."
+  },
+  "warnings": [],
+  "n_rows": 51,
+  "truncated": true,
+  "columns": [
+    "step_from",
+    "value_from",
+    "step_to",
+    "value_to",
+    "returns",
+    "highlighted"
+  ],
+  "rows": [
+    {
+      "step_from": "site",
+      "value_from": "CN-SHY",
+      "step_to": "machine",
+      "value_to": "M3",
+      "returns": 17.0,
+      "highlighted": false
+    },
+    {
+      "step_from": "site",
+      "value_from": "ES-VIT",
+      "step_to": "machine",
+      "value_to": "M4",
+      "returns": 13.0,
+      "highlighted": false
     }
   ]
 }

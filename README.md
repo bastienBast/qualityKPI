@@ -101,6 +101,18 @@ Les dates sont converties automatiquement. Les booléens acceptent `1/0`, `OUI/N
 | `law_l` | **Loi L** : distance de chaque groupe à la droite (retour moyen, ppM moyen), FctL = distance / σL et rang | `q.law_l(by="reference", sales_threshold=1000)` |
 | `tev` | **TEV** : ppM cumulé par âge (trimestres) et année de fabrication, retours complets / incomplets ; option `drift=True` : bulle sur les années qui dérivent | `q.tev(ref_quarter="2025Q4", drift=True)` |
 | `tev_compare` | Compare le TEV d'un périmètre A à celui d'une référence B (par défaut le reste) et signale les années où A est nettement plus haut | `q.tev_compare(by="reference", a="123456")` |
+| `funnel` | Funnel plot : ppM de chaque groupe selon son volume, avec les limites 95 % / 99,8 % ; signale les vrais écarts sans fausse alerte sur les petits volumes | `q.funnel(by="reference")` |
+| `mix_rate` | Décompose l'évolution du ppM global en effet mix (répartition des ventes) et effets taux par segment | `q.mix_rate(by="family")` |
+| `production_changepoint` | Mois de fabrication à partir duquel le taux de retour (à âge égal) a changé | `q.production_changepoint(age_months=6)` |
+| `cusum` | Détection précoce d'une hausse durable du taux (CUSUM de Poisson, seuil calibré par simulation) | `q.cusum(reference_ppm=95)` |
+| `anomaly_matrix` | Cases ligne × colonne (CAI × zone) qui retournent plus que prévu par le niveau du CAI et de la zone | `q.anomaly_matrix(rows="reference", cols="market")` |
+| `chain_ladder` | Projection du ppM final des cohortes récentes (triangle de développement, intervalle 90 %) | `q.chain_ladder(horizon=12)` |
+| `defect_emergence` | Codes défaut dont la part dans les retours augmente nettement (12 derniers mois contre les 12 précédents) | `q.defect_emergence(code="root_cause")` |
+| `seasonality` | Profil saisonnier des retours et mois hors norme pour leur saison | `q.seasonality()` |
+| `criteria_screening` | Dive-in : classe les critères des retours (pays, véhicule, kilométrage…) qui distinguent une cible de sa famille | `q.criteria_screening(by="reference", target="123456")` |
+| `influential_strata` | Dive-in : combinaisons d'un ou deux critères qui concentrent les retours de la cible | `q.influential_strata(target="123456")` |
+| `criteria_correlation` | Dive-in : critères redondants (V de Cramér) | `q.criteria_correlation()` |
+| `returns_flow` | Dive-in : parcours des retours d'un critère à l'autre (Sankey), chemin principal mis en évidence | `q.returns_flow(target="123456", steps=["pays", "constructeur"])` |
 | `constant_exposure` | ppM des retours d'âge ≤ e trimestres, par cohorte suffisamment mûre (comparaison à âge égal) | `q.constant_exposure(exposure="production", exposures=[1, 4, 8])` |
 
 `maturity_projection(...).meta["weibull"]` peut être réutilisé : `latent_exposure(weibull=...)`.
@@ -168,6 +180,64 @@ compare le CAI 123456 à toutes les autres références ; `b=[...]` choisit une 
 Exemple complet : `examples/exemple_comparaison_tev.py`.
 Exemple complet : `examples/taux_retour_atb.py`.
 
+## Analyses de diagnostic
+
+Huit analyses pour comprendre **où, quand et pourquoi** le taux de retour bouge. Toutes suivent les conventions des
+KPI ATB : fenêtre de 12 mois finissant au trimestre `ref_quarter`, dénominateur `sales` ou `production`
+(`exposure="auto"` choisit la table qui porte les colonnes utiles), écarts exprimés en **sigma** et phrase de synthèse
+dans `meta["headline"]`. Chaque analyse a son graphe dédié (`res.plot()` ou `res.to_plotly_dict()`).
+
+| Analyse | Question | Graphe |
+|---|---|---|
+| `funnel` | Quels CAI sont vraiment anormaux, compte tenu de leur volume ? | entonnoir volume × ppM |
+| `mix_rate` | Le ppM monte parce qu'on vend plus de produits à risque, ou parce que des produits se dégradent ? | cascade |
+| `production_changepoint` | À partir de quel mois de fabrication le taux a-t-il changé ? | points + niveaux avant / après |
+| `cusum` | Une dérive lente commence-t-elle ? | ppM mensuel + statistique CUSUM et seuil |
+| `anomaly_matrix` | Un CAI retourne-t-il anormalement dans une seule zone ? | carte CAI × zone, cases encadrées |
+| `chain_ladder` | Combien de retours vont encore arriver sur les cohortes récentes ? | barres observé + projeté, intervalle 90 % |
+| `defect_emergence` | Un type de défaut prend-il de la place dans les retours ? | pente « avant → maintenant » |
+| `seasonality` | Le niveau de ce mois est-il normal pour la saison ? | profil saisonnier + carte année × mois |
+
+Exemple complet : `examples/exemple_analyses.py`.
+
+## Dive-in : où chercher parmi les critères des retours
+
+La table des retours peut porter des centaines de critères (une colonne par critère : pays, constructeur, véhicule,
+kilométrage, usage, client…). Ces critères ne sont connus que sur les retours : on compare donc la **composition** des
+retours d'une cible (`by="reference"`, `target="123456"`) à celle de sa référence (par défaut les autres références de
+la même famille, `within="family"`).
+
+```python
+q.criteria_screening(target="123456")      # quels critères distinguent ses retours (corrigé pour le nombre de tests)
+q.influential_strata(target="123456")      # quelles combinaisons concentrent le problème
+q.criteria_correlation(by="reference", target="123456")   # quels critères sont redondants
+q.returns_flow(target="123456")            # parcours des retours (Sankey), chemin principal en rouge
+split_target(df_retours, "reference", "123456", "family")  # cible / témoin, utile pour ses propres analyses
+```
+
+Les critères numériques (kilométrage…) sont découpés en classes de même effectif, les critères à très nombreuses
+modalités gardent les plus fréquentes. Exemple complet : `examples/exemple_dive_in.py`.
+
+## Package d'analyse clé en main
+
+```python
+rapport = analyse_package(q, perimeter={"reference": "123456"}, within="family", ref_quarter="2025Q4")
+rapport.headline           # "reference 123456 (réf. 2025Q4) : 2 point(s) à traiter, 1 à surveiller…"
+rapport.summary()          # points clés triés par gravité : niveau, analyse, titre, sigma, phrase
+rapport.to_html("rapport.html")   # synthèse en cartes cliquables, puis une section par analyse avec ses graphes
+rapport.to_markdown()      # mail / Teams
+rapport.to_dict()          # JSON pour une webapp ou un agent
+```
+
+Le package lance jusqu'à 14 analyses (IQLE, TEV comparé à la famille, dérive TEV, CUSUM, funnel, loi L, exposition
+constante, chain-ladder, rupture de production, émergence de codes, saisonnalité, matrice d'anomalies, effet mix / taux,
+dive-in) et compare le périmètre au **reste de sa famille**. Chaque écart est exprimé en **sigma** (écart-type d'une loi
+normale équivalente, à partir de la p-value du test exact) : ≥ 3σ = **à traiter** (rouge), ≥ 2σ = **à surveiller**
+(orange), sinon RAS (vert) ; le dive-in et l'effet mix / taux sont « pour comprendre » (bleu). Seuils réglables
+(`sigma_red`, `sigma_orange`), analyses au choix (`analyses=[...]`). Une analyse impossible (table ou colonne manquante)
+est listée dans `rapport.errors` sans bloquer les autres. `Insight` (un point clé) et `AnalysisReport` (le rapport) sont
+exportés pour construire ses propres sorties. Exemple complet : `examples/exemple_package.py`.
+
 ## Fonctions outils
 
 | Fonction / objet | Rôle |
@@ -221,6 +291,7 @@ res = kpi_from_datasets("ppm", {"returns": "RETOURS", "production": "PROD"}, par
 - `QualityKPITool` : outil d'agent Dataiku. Les datasets sont mis en cache, et l'outil propose trois actions : `list`, `compute` et `summary`. Les erreurs sont renvoyées à l'agent pour qu'il se corrige.
 - `tool_descriptor()` : description et `inputSchema` JSON générés depuis le registre.
 - `handle_tool_call()` : logique pure, testable hors DSS.
+- Action `package` de l'outil d'agent : `{"action": "package", "params": {"perimeter": {"reference": "123456"}}, "format": "markdown"}` renvoie le rapport complet d'un périmètre.
 - Quand un résultat porte une phrase de synthèse (`meta["headline"]`, ex. dérive TEV ou comparaison de TEV), `to_markdown()` l'affiche sous le titre : l'agent sait tout de suite s'il y a un problème, et où.
 - `examples/dataiku_agent_tool.py` : recette, outil d'agent et outils LangChain (un par KPI).
 

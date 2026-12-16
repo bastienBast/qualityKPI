@@ -337,6 +337,15 @@ def law_l(returns: pd.DataFrame, sales: pd.DataFrame | None = None, production: 
     out["sales"] = out["sales"].astype("Int64")
     out["returns"] = out["returns"].astype("Int64")
     out = out.sort_values("rank", na_position="last").reset_index(drop=True)
+    high = out[out["fct_l"] >= 2]
+    if p["n_elements"] < 2:
+        p["headline"] = "Loi L non calculable : moins de deux éléments au-dessus du seuil de ventes."
+    elif len(high):
+        p["headline"] = (f"{len(high)} {by[0]} à plus de 2 σL au-dessus de la droite des moyennes : "
+                         + ", ".join(f"{g} (FctL {v:.1f})".replace(".", ",") for g, v in
+                                     high[[by[0], "fct_l"]].head(3).values) + ".")
+    else:
+        p["headline"] = f"Aucun {by[0]} à plus de 2 σL au-dessus de la droite des moyennes ({p['n_elements']} éléments)."
     if p["n_elements"] == 0:
         warnings.append(f"Aucun groupe au-dessus du seuil de ventes ({sales_threshold}).")
     elif p["n_elements"] < 2:

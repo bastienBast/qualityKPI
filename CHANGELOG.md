@@ -3,6 +3,26 @@
 Format : une section par version, la plus récente en haut. Chaque ajout de fonction ou de KPI
 complète la section « Non publié » ; elle prend un numéro de version au moment de la fusion.
 
+## 0.8.0 — 2026-12-16
+
+### Ajouté
+- **Analyses de diagnostic** (`qualikpi/kpis/analyses.py`), chacune avec son graphe et sa phrase de synthèse :
+  `funnel` (funnel plot), `mix_rate` (effet mix / effet taux), `production_changepoint` (rupture par mois de
+  fabrication), `cusum` (détection précoce, seuil calibré par simulation), `anomaly_matrix` (problème local
+  CAI × zone), `chain_ladder` (projection des retours à venir, intervalle 90 %), `defect_emergence` (codes défaut en
+  émergence), `seasonality` (profil saisonnier et mois hors norme).
+- **Dive-in** (`qualikpi/kpis/divein.py`) sur les colonnes de critères de la table des retours :
+  `criteria_screening`, `influential_strata`, `criteria_correlation`, `returns_flow` (Sankey), `split_target`.
+- **Package d'analyse** (`qualikpi/report.py`) : `analyse_package(q, perimeter=…)` lance jusqu'à 14 analyses,
+  compare le périmètre au reste de sa famille, classe les points clés en sigma (rouge ≥ 3σ, orange ≥ 2σ) et produit
+  un rapport HTML, markdown ou JSON (`AnalysisReport`, `Insight`). Action `package` dans l'outil d'agent Dataiku.
+- Graphes spécifiques (`qualikpi/figures.py`) déclarés par `@register_figure` : funnel, cascade, rupture, CUSUM,
+  matrice, chain-ladder, pente, saisonnalité, classement des critères, strates, corrélations, Sankey.
+- Outils statistiques partagés (`qualikpi/kpis/_stats.py`) : conversion p-value → sigma, tests de Poisson,
+  comparaison de deux taux, V de Cramér.
+- La loi L a maintenant une phrase de synthèse (`meta["headline"]`).
+- Exemples `exemple_analyses.py`, `exemple_dive_in.py`, `exemple_package.py` ; 12 vignettes dans la galerie ; tests.
+
 ## 0.7.0 — 2026-12-16
 
 ### Ajouté

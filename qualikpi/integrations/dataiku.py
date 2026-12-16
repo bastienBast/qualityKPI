@@ -67,16 +67,21 @@ def tool_descriptor(kpis: list[str] | None = None, available_tables: list[str] |
         "description": (
             "Calcule des KPI qualité sur les retours clients (PPM, coût de non-qualité, délai de détection, "
             "exposition latente, projection à maturité, récidive, indice de silence...). "
-            "Utilise action='list' pour obtenir le catalogue, action='compute' pour calculer un KPI.\n"
+            "Utilise action='list' pour obtenir le catalogue, action='compute' pour calculer un KPI, "
+            "action='package' pour le rapport complet d'un périmètre comparé à sa famille "
+            "(params : perimeter={colonne: valeur}, within, ref_quarter).\n"
             f"KPI disponibles :\n{catalog}"
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "action": {"type": "string", "enum": ["list", "compute", "summary"],
-                           "description": "list = catalogue ; compute = un KPI ; summary = valeurs clés de tous les KPI."},
+                "action": {"type": "string", "enum": ["list", "compute", "summary", "package"],
+                           "description": "list = catalogue ; compute = un KPI ; summary = valeurs clés de tous les "
+                                          "KPI ; package = rapport complet d'un périmètre (ex. un CAI) comparé à sa "
+                                          "famille, points clés en sigma."},
                 "kpi": {"type": "string", "enum": names, "description": "Nom du KPI (pour action='compute')."},
-                "params": {"type": "object", "description": "Paramètres du KPI (voir catalogue)."},
+                "params": {"type": "object", "description": "Paramètres du KPI (voir catalogue) ; pour package : "
+                                                            "perimeter, within, ref_quarter, analyses."},
                 "max_rows": {"type": "integer", "default": 30, "description": "Lignes max renvoyées."},
                 "format": {"type": "string", "enum": ["json", "markdown"], "default": "json"},
             },
@@ -97,6 +102,16 @@ def handle_tool_call(args: dict, engine: QualityKPI, allowed: list[str] | None =
         if action == "summary":
             s = engine.summary(allowed)
             return {"summary": json.loads(s.to_json(orient="records", force_ascii=False))}
+        if action == "package":  # rapport complet d'un périmètre comparé à sa famille
+            from ..report import analyse_package
+
+            params = args.get("params") or {}
+            if isinstance(params, str):
+                params = json.loads(params)
+            rep = analyse_package(engine, **params)
+            if args.get("format") == "markdown":
+                return {"markdown": rep.to_markdown(), "headline": rep.headline}
+            return rep.to_dict()
         name = args.get("kpi")
         if name not in allowed:
             return {"error": f"KPI '{name}' indisponible. Choix : {allowed}"}

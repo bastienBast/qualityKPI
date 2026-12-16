@@ -7,3 +7,6 @@ dist/
 .venv/
 .ipynb_checkpoints/
 examples/sorties/
+
+# pages générées par les exemples et la galerie
+/*.html
