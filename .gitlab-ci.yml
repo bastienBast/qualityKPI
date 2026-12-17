@@ -4,6 +4,8 @@ stages: [test]
 
 test:
   stage: test
+  tags:
+    - az-weu-docker-dind   # à remplacer par le tag relevé dans Settings > CI/CD > Runners
   script:
     - pip install -e ".[dev]"
     - pytest -q
