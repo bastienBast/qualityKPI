@@ -1,0 +1,178 @@
+"""Données du banc d'essai : 3 requêtes SQL paramétrables, dans sandbox/sql/.
+
+    sql/retours.sql     -> table returns
+    sql/ventes.sql      -> table sales
+    sql/production.sql  -> table production
+
+Les filtres business sont dans le SQL : c'est lui qui fait foi. Python se contente :
+  1. de passer les paramètres (PARAMS ci-dessous) ;
+  2. de mettre les noms de colonnes en minuscules (Oracle renvoie les alias en majuscules) ;
+  3. de transformer les valeurs « non renseigné » ('#', '*', '?') en vide.
+Les alias du SQL sont déjà les noms attendus par qualikpi : aucun mapping de colonnes.
+
+Cache : le résultat de chaque requête est gardé dans sandbox/cache/. Il est relu tant que ni le
+texte SQL ni les paramètres ne changent ; si tu modifies un .sql ou PARAMS, la requête est relancée.
+
+Test rapide, depuis le dossier sandbox :  python donnees_sql.py
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import pathlib
+import re
+
+import pandas as pd
+
+from oracle import read_sql
+
+ICI = pathlib.Path(__file__).parent
+DOSSIER_SQL = ICI / "sql"
+CACHE = ICI / "cache"
+RAFRAICHIR = False   # True : relance les requêtes même si le cache est à jour
+
+# ----------------------------------------------------------------------------- périmètre
+#: Paramètres passés aux requêtes (seuls ceux présents dans un .sql lui sont envoyés).
+PARAMS = {
+    "date_debut": "2015-01-01",   # retours : date de retour minimale
+    "date_fin": "2099-12-31",     # retours : date de retour maximale
+    "cais": None,                 # None = tous les CAI ; sinon "753125" ou "753125,552938"
+    "ym_debut": 199001,           # ventes / production : mois minimal (AAAAMM)
+}
+
+#: CAI étudié par le dive-in et le bilan. None = le CAI qui a le plus de retours.
+CAI_CIBLE = "753125" # None
+
+#: Valeurs qui veulent dire « non renseigné » dans les tables BI1
+VALEURS_VIDES = ["#", "*", "?", ""]
+
+#: Requête -> nom de table qualikpi. Une requête absente du dossier sql/ est simplement ignorée.
+REQUETES = {"returns": "retours.sql", "sales": "ventes.sql", "production": "production.sql"}
+
+
+# ----------------------------------------------------------------------------- exécution
+def _sans_commentaires(sql: str) -> str:
+    """Retire les commentaires -- … (pour ne pas confondre un :mot de commentaire avec un paramètre)."""
+    return "\n".join(re.sub(r"--.*$", "", ligne) for ligne in sql.splitlines()).strip()
+
+
+def _parametres_utilises(sql: str) -> dict:
+    """Ne garde que les paramètres qui apparaissent dans la requête (Oracle refuse les autres)."""
+    noms = set(re.findall(r"(?<![:\w]):([a-zA-Z_]\w*)", sql))
+    inconnus = noms - PARAMS.keys()
+    if inconnus:
+        raise KeyError(f"Paramètre(s) {sorted(inconnus)} utilisé(s) dans le SQL mais absent(s) de PARAMS.")
+    return {k: PARAMS[k] for k in noms}
+
+
+def _nettoyer(df: pd.DataFrame) -> pd.DataFrame:
+    df.columns = [c.lower() for c in df.columns]
+    texte = df.select_dtypes(include=["object", "string"]).columns
+    if len(texte):
+        df[texte] = df[texte].apply(lambda c: c.str.strip()).replace(VALEURS_VIDES, pd.NA)
+    for col in ("return_date", "prod_date", "period"):
+        if col in df.columns:
+            df[col] = pd.to_datetime(df[col])
+    if "quantity" in df.columns:
+        df["quantity"] = pd.to_numeric(df["quantity"], errors="coerce").fillna(0)
+    return df
+
+
+def executer(nom_fichier: str) -> pd.DataFrame:
+    """Exécute sql/<nom_fichier> avec PARAMS, en passant par le cache."""
+    sql = _sans_commentaires((DOSSIER_SQL / nom_fichier).read_text(encoding="utf-8"))
+    params = _parametres_utilises(sql)
+    cle = hashlib.md5((sql + json.dumps(params, sort_keys=True, default=str)).encode()).hexdigest()[:12]
+    CACHE.mkdir(exist_ok=True)
+    fichier = CACHE / f"{pathlib.Path(nom_fichier).stem}_{cle}.pkl"
+
+    if fichier.exists() and not RAFRAICHIR:
+        df = pd.read_pickle(fichier)
+        print(f"[{nom_fichier}] relu depuis le cache : {len(df):,} lignes".replace(",", " "))
+        return df
+
+    print(f"[{nom_fichier}] exécution Oracle avec {params}…")
+    df = _nettoyer(read_sql(sql, params))
+    if df.empty:
+        print(f"⚠️ [{nom_fichier}] aucune ligne avec ces paramètres (rien n'est mis en cache).")
+        return df
+    df.to_pickle(fichier)
+    print(f"[{nom_fichier}] {len(df):,} lignes, mises en cache".replace(",", " "))
+    return df
+
+
+# ----------------------------------------------------------------------------- contrôles
+def couverture(tables: dict, cai: str | None = None) -> pd.DataFrame:
+    """Combien de retours ont des ventes / une production en face (même CAI) ?
+
+    Un retour dont le CAI n'a ni ventes ni production ne peut pas entrer dans un taux.
+    """
+    r = tables["returns"]
+    lignes = []
+    for nom in ("sales", "production"):
+        if nom not in tables:
+            lignes.append({"table": nom, "CAI de retours couverts": "aucune donnée"})
+            continue
+        couverts = r["reference"].isin(set(tables[nom]["reference"]))
+        ligne = {
+            "table": nom,
+            "CAI de retours couverts": f"{r.loc[couverts, 'reference'].nunique()} / {r['reference'].nunique()}",
+            "retours couverts": f"{r.loc[couverts, 'quantity'].sum():,.0f} / {r['quantity'].sum():,.0f}"
+                                .replace(",", " "),
+        }
+        if cai is not None:
+            t = tables[nom]
+            ligne[f"volume du CAI {cai}"] = f"{t.loc[t['reference'] == cai, 'quantity'].sum():,.0f}" \
+                .replace(",", " ")
+        lignes.append(ligne)
+    return pd.DataFrame(lignes)
+
+
+# ----------------------------------------------------------------------------- point d'entrée
+def charger() -> tuple[dict, dict, dict]:
+    """Renvoie (tables, mapping, réglages du banc). Le mapping est vide : le SQL donne déjà les bons noms."""
+    tables = {}
+    for table, fichier in REQUETES.items():
+        if not (DOSSIER_SQL / fichier).exists():
+            print(f"[{fichier}] absent du dossier sql/ : table {table} non chargée")
+            continue
+        df = executer(fichier)
+        if not df.empty:
+            tables[table] = df
+    if "returns" not in tables:
+        raise ValueError("La requête des retours ne renvoie rien : vérifie PARAMS et sql/retours.sql.")
+
+    retours = tables["returns"]
+    cible = str(CAI_CIBLE).strip() if CAI_CIBLE else retours["reference"].value_counts().index[0]
+    if cible not in set(retours["reference"]):
+        raise ValueError(f"CAI_CIBLE {cible} : aucun retour dans les données chargées.")
+
+    print("\nCouverture des retours par les volumes :")
+    print(couverture(tables, cible).to_string(index=False))
+
+    # Comparaison par famille si la requête des retours la fournit (jointure BI1_R_CAI), sinon par CAI
+    by = "family" if "family" in retours.columns and all("family" in t.columns for t in tables.values()) \
+        else "reference"
+    reglages = {
+        "BY": by,                             # colonne de comparaison des KPI « par groupe »
+        "COMPARE_A": cible if by == "reference" else retours.loc[retours["reference"] == cible, "family"].iloc[0],
+        "DIVEIN_BY": "reference",             # dive-in sur un CAI…
+        "DIVEIN_TARGET": cible,               # … CAI_CIBLE, ou celui qui a le plus de retours
+        "PERIMETRE": {"reference": cible},    # périmètre du bilan analyse_package
+        "WITHIN": "family" if by == "family" else None,
+    }
+    return tables, {}, reglages
+
+
+if __name__ == "__main__":
+    pd.set_option("display.width", 200)
+    tables, _, reglages = charger()
+    for nom, t in tables.items():
+        dates = [c for c in ("return_date", "prod_date", "period") if c in t.columns]
+        print(f"\n===== {nom} : {len(t):,} lignes =====".replace(",", " "))
+        print(t.head(5).to_string())
+        for c in dates:
+            if t[c].notna().any():
+                print(f"{c} : {t[c].min():%Y-%m-%d} → {t[c].max():%Y-%m-%d} | vides : {t[c].isna().sum()}")
+        print(f"{t['reference'].nunique()} CAI | quantité totale : {t['quantity'].sum():,.0f}".replace(",", " "))
+    print("\nRéglages du banc :", reglages)

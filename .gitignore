@@ -10,3 +10,8 @@ examples/sorties/
 
 # pages générées par les exemples et la galerie
 /*.html
+sandbox/oracle.py
+sandbox/cache/
+sandbox/journal/
+sandbox/*.html
+sandbox/__pycache__/
