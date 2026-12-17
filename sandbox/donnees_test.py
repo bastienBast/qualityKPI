@@ -1,0 +1,446 @@
+"""Génération et modification de données de test dans la base de recette Oracle.
+
+Trois opérations, toutes réversibles :
+    - generer_volumes()  : lignes fictives de ventes (BI1_F_SALES) ou de production (BI1_F_PRODUCTION)
+    - generer_retours()  : retours fictifs (BI1_F_CLIENT_RETURN), copiés d'un vrai retour « modèle »
+    - modifier()         : UPDATE libre (WHERE + SET écrits en SQL) sur n'importe laquelle des 3 tables
+
+Sécurité :
+    - rien n'est écrit sans appeler explicitement inserer() / appliquer_modification() ;
+    - chaque écriture est faite dans UNE transaction (tout ou rien) ;
+    - chaque écriture est notée dans sandbox/journal/ : ROWID des lignes insérées, anciennes valeurs
+      des lignes modifiées. annuler(journal) supprime les lignes insérées / remet les anciennes valeurs.
+    - après chaque écriture, le cache des requêtes (sandbox/cache/) est vidé.
+
+L'interface est dans app_donnees_test.py ; ce module peut aussi s'utiliser seul dans un notebook.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import pathlib
+import pickle
+
+import numpy as np
+import pandas as pd
+
+import oracle
+
+ICI = pathlib.Path(__file__).parent
+JOURNAL = ICI / "journal"
+CACHE = ICI / "cache"
+
+TABLES = {
+    "retours": {"nom": "BI1_F_CLIENT_RETURN", "partition": "VALUE_OTHERS"},
+    "ventes": {"nom": "BI1_F_SALES", "partition": None},
+    "production": {"nom": "BI1_F_PRODUCTION", "partition": None},
+}
+COLONNES_VENTES = ["SALES_FIRST_USE_QT", "SALES_REPLACE_QT", "SALES_PROVISIONING_QT"]
+COLONNES_PRODUCTION = ["RUNNING_PROD_QT", "INDUS_TESTING_PROD_QT"]
+
+
+# ============================================================================ outils
+def nom_complet(table: str) -> str:
+    return f"{oracle.SCHEMA}.{TABLES[table]['nom']}"
+
+
+def source_sql(table: str) -> str:
+    """FROM de la table, limité à la partition pour les retours."""
+    part = TABLES[table]["partition"]
+    return f"{nom_complet(table)}" + (f" PARTITION ({part})" if part else "")
+
+
+def ym(d: dt.date | pd.Timestamp) -> int:
+    return d.year * 100 + d.month
+
+
+def liste_mois(ym_debut: int, ym_fin: int) -> list[pd.Timestamp]:
+    debut = pd.Timestamp(year=ym_debut // 100, month=ym_debut % 100, day=1)
+    fin = pd.Timestamp(year=ym_fin // 100, month=ym_fin % 100, day=1)
+    if fin < debut:
+        raise ValueError(f"Mois de fin {ym_fin} avant le mois de début {ym_debut}.")
+    return list(pd.date_range(debut, fin, freq="MS"))
+
+
+def lire_poids(texte: str) -> dict[str, float]:
+    """'400:3, 042:1' -> {'400': 0.75, '042': 0.25} ; '400, 042' -> parts égales."""
+    poids = {}
+    for morceau in [m.strip() for m in texte.split(",") if m.strip()]:
+        if ":" in morceau:
+            cle, valeur = morceau.rsplit(":", 1)
+            poids[cle.strip()] = float(valeur)
+        else:
+            poids[morceau] = 1.0
+    if not poids:
+        raise ValueError("Liste vide.")
+    total = sum(poids.values())
+    return {k: v / total for k, v in poids.items()}
+
+
+# ============================================================================ métadonnées
+def metadonnees(table: str) -> dict:
+    """Colonnes (type, longueur, nullable), clés primaire / uniques, clé de partition."""
+    owner, nom = oracle.SCHEMA.upper(), TABLES[table]["nom"]
+    cols = oracle.read_sql(
+        "SELECT column_name, data_type, data_length, nullable FROM all_tab_columns "
+        "WHERE owner = :o AND table_name = :t ORDER BY column_id", {"o": owner, "t": nom})
+    cles = oracle.read_sql(
+        "SELECT c.constraint_type, c.constraint_name, cc.column_name FROM all_constraints c "
+        "JOIN all_cons_columns cc ON cc.owner = c.owner AND cc.constraint_name = c.constraint_name "
+        "WHERE c.owner = :o AND c.table_name = :t AND c.constraint_type IN ('P', 'U') "
+        "ORDER BY c.constraint_name, cc.position", {"o": owner, "t": nom})
+    part = oracle.read_sql(
+        "SELECT column_name FROM all_part_key_columns WHERE owner = :o AND name = :t ORDER BY column_position",
+        {"o": owner, "t": nom})
+    return {"colonnes": cols, "cles": cles,
+            "cle_partition": part["COLUMN_NAME"].tolist() if not part.empty else []}
+
+
+# ============================================================================ génération (sans base)
+def generer_volumes(type_: str, cai: str, cles: dict[str, float], ym_debut: int, ym_fin: int,
+                    volume_mensuel: float, tendance_pct_an: float = 0.0, saisonnalite_pct: float = 0.0,
+                    bruit_pct: float = 10.0, repartition: dict[str, float] | None = None,
+                    seed: int = 0) -> pd.DataFrame:
+    """Lignes de ventes (type_='ventes', cles = pays) ou de production (type_='production', cles = usines).
+
+    volume_mensuel : volume total du CAI par mois (réparti entre les clés selon leurs poids).
+    tendance_pct_an : évolution par an (+10 = +10 %/an). saisonnalite_pct : amplitude d'une sinusoïde
+    annuelle (pic en juin). bruit_pct : écart-type du bruit aléatoire, en % du volume.
+    repartition : part de chaque colonne de quantité (ex. {'SALES_FIRST_USE_QT': 0.3, ...}).
+    """
+    rng = np.random.default_rng(seed)
+    colonnes = COLONNES_VENTES if type_ == "ventes" else COLONNES_PRODUCTION
+    cle_col = "COUNTRY_C" if type_ == "ventes" else "PLANT_C"
+    repartition = repartition or {colonnes[0]: 1.0}
+    inconnues = set(repartition) - set(colonnes)
+    if inconnues:
+        raise ValueError(f"Colonnes inconnues dans la répartition : {inconnues}. Possibles : {colonnes}")
+    total_rep = sum(repartition.values())
+    mois = liste_mois(ym_debut, ym_fin)
+    lignes = []
+    for i, m in enumerate(mois):
+        facteur = (1 + tendance_pct_an / 100) ** (i / 12) * (1 + saisonnalite_pct / 100 * np.sin(2 * np.pi * (m.month - 3) / 12))
+        for cle, poids in cles.items():
+            base = volume_mensuel * poids * facteur
+            qte = max(0, int(round(base * (1 + rng.normal(0, bruit_pct / 100)))))
+            ligne = {"CAI": cai, cle_col: cle, "YEAR_MONTH": ym(m)}
+            reste = qte
+            for j, c in enumerate(colonnes):
+                part = repartition.get(c, 0) / total_rep
+                ligne[c] = reste if j == len(colonnes) - 1 else int(round(qte * part))
+                reste -= ligne[c] if j < len(colonnes) - 1 else 0
+            lignes.append(ligne)
+    return pd.DataFrame(lignes)
+
+
+def generer_retours(cai: str, n: int, production: pd.DataFrame, pays: dict[str, float],
+                    causes: dict[str, float], delai_moyen_mois: float = 12.0, forme_weibull: float = 1.5,
+                    date_max: dt.date | None = None, autres_colonnes: dict | None = None,
+                    seed: int = 0) -> pd.DataFrame:
+    """n retours fictifs du CAI.
+
+    production : lignes CAI / PLANT_C / YEAR_MONTH / quantité (colonne QT ou RUNNING_PROD_QT…) qui
+    servent à tirer le mois de fabrication et l'usine (proportionnellement aux volumes produits).
+    Le délai fabrication -> retour suit une loi de Weibull (forme_weibull, moyenne delai_moyen_mois).
+    Les retours postérieurs à date_max (aujourd'hui par défaut) sont retirés puis retirés à nouveau.
+    autres_colonnes : valeurs imposées à d'autres colonnes (ex. {'EXAM_TYPE_C': 'A'}).
+    """
+    from math import gamma
+
+    if production is None or production.empty:
+        raise ValueError("Pas de production pour ce CAI : génère d'abord la production (ou donne-la).")
+    rng = np.random.default_rng(seed)
+    date_max = pd.Timestamp(date_max or dt.date.today())
+    prod = production.copy()
+    qte = [c for c in ("QT", "QUANTITY", *COLONNES_PRODUCTION) if c in prod.columns]
+    prod["_qte"] = prod[qte].sum(axis=1)
+    prod = prod[prod["_qte"] > 0]
+    if prod.empty:
+        raise ValueError("La production du CAI est nulle sur toute la période.")
+    p = (prod["_qte"] / prod["_qte"].sum()).to_numpy()
+    echelle = delai_moyen_mois / gamma(1 + 1 / forme_weibull)
+
+    lignes, essais = [], 0
+    while len(lignes) < n and essais < 50:
+        essais += 1
+        k = n - len(lignes)
+        idx = rng.choice(len(prod), size=k * 2, p=p)
+        delais = echelle * rng.weibull(forme_weibull, size=k * 2)
+        for i, d in zip(idx, delais):
+            ligne_prod = prod.iloc[i]
+            fab = pd.Timestamp(year=int(ligne_prod["YEAR_MONTH"]) // 100, month=int(ligne_prod["YEAR_MONTH"]) % 100,
+                               day=int(rng.integers(1, 29)))
+            retour = (fab + pd.Timedelta(days=float(d) * 30.44)).normalize()
+            if retour > date_max:
+                continue
+            age = (retour.year - fab.year) * 12 + retour.month - fab.month
+            ligne = {
+                "CAI": cai,
+                "RETURN_DT": retour.to_pydatetime(),
+                "VERIFICATION_DT": retour.to_pydatetime(),
+                "MANUFACT_YEAR_MONTH": int(ligne_prod["YEAR_MONTH"]),
+                "MANUFACT_PLANT_C": ligne_prod["PLANT_C"],
+                "COUNTRY_C": rng.choice(list(pays), p=list(pays.values())),
+                "CTH_MAIN_TECH_LEVEL_C": rng.choice(list(causes), p=list(causes.values())),
+                "ITEM_NB": 1,
+                "MANUFACT_AGE_MONTH": age,
+                "MANUFACT_AGE_QUARTER": age // 3,
+                "MANUFACT_AGE_YEAR": age // 12,
+            }
+            ligne.update(autres_colonnes or {})
+            lignes.append(ligne)
+            if len(lignes) == n:
+                break
+    if len(lignes) < n:
+        raise ValueError(f"Seulement {len(lignes)} retours possibles avant {date_max:%Y-%m-%d} : "
+                         "réduis le délai moyen ou avance la période de production.")
+    return pd.DataFrame(lignes)
+
+
+# ============================================================================ lectures utiles
+def production_du_cai(cai: str) -> pd.DataFrame:
+    """Production existante du CAI, par usine et mois (sert de base aux retours fictifs)."""
+    return oracle.read_sql(
+        f"SELECT TRIM(CAI) AS CAI, PLANT_C, YEAR_MONTH, SUM(NVL(RUNNING_PROD_QT, 0) + NVL(INDUS_TESTING_PROD_QT, 0)) AS QT "
+        f"FROM {nom_complet('production')} WHERE TRIM(CAI) = :cai GROUP BY TRIM(CAI), PLANT_C, YEAR_MONTH "
+        f"ORDER BY YEAR_MONTH", {"cai": cai})
+
+
+def lignes_existantes(type_: str, cai: str) -> pd.DataFrame:
+    cle = "COUNTRY_C" if type_ == "ventes" else "PLANT_C"
+    return oracle.read_sql(
+        f"SELECT TRIM(CAI) AS CAI, {cle}, YEAR_MONTH, COUNT(*) AS N FROM {nom_complet(type_)} "
+        f"WHERE TRIM(CAI) = :cai GROUP BY TRIM(CAI), {cle}, YEAR_MONTH", {"cai": cai})
+
+
+def retour_modele(cai: str | None = None) -> pd.DataFrame:
+    """Un vrai retour qui sert de modèle (toutes les colonnes) : du même CAI si possible."""
+    base = f"SELECT ROWIDTOCHAR(t.ROWID) AS ROWID_, t.* FROM {source_sql('retours')} t"
+    if cai:
+        df = oracle.read_sql(base + " WHERE TRIM(t.CAI) = :cai AND ROWNUM = 1", {"cai": cai})
+        if not df.empty:
+            return df
+    return oracle.read_sql(base + " WHERE ROWNUM = 1")
+
+
+# ============================================================================ écriture
+def _valeurs_uniques(meta: dict, table: str, colonnes_fournies: set, n: int, conn) -> dict[str, list]:
+    """Valeurs neuves pour les colonnes de clé primaire / unique que le générateur n'a pas fixées.
+
+    Utile pour les retours : copiées du modèle, ces colonnes seraient en double.
+    """
+    if meta["cles"].empty:
+        return {}
+    a_generer = sorted(set(meta["cles"]["COLUMN_NAME"]) - colonnes_fournies)
+    infos = meta["colonnes"].set_index("COLUMN_NAME")
+    valeurs = {}
+    horodatage = dt.datetime.now().strftime("%y%m%d%H%M%S")
+    for col in a_generer:
+        type_, longueur = infos.loc[col, "DATA_TYPE"], int(infos.loc[col, "DATA_LENGTH"])
+        if type_ == "NUMBER":
+            with conn.cursor() as cur:
+                cur.execute(f"SELECT NVL(MAX({col}), 0) FROM {nom_complet(table)}")
+                depart = int(cur.fetchone()[0]) + 1
+            valeurs[col] = [depart + i for i in range(n)]
+        else:
+            chiffres = len(str(n))
+            if longueur < chiffres + 1:
+                raise ValueError(f"Colonne clé {col} trop courte ({longueur}) pour générer {n} valeurs uniques.")
+            prefixe = ("Q" + horodatage)[: longueur - chiffres]
+            valeurs[col] = [prefixe + str(i).zfill(chiffres) for i in range(n)]
+    return valeurs
+
+
+def _compter_dans_partition(table: str, rowids: list[str], conn) -> int:
+    """Combien de lignes insérées sont visibles dans la partition lue par les requêtes du banc."""
+    if not TABLES[table]["partition"] or not rowids:
+        return len(rowids)
+    n = 0
+    with conn.cursor() as cur:
+        for i in range(0, len(rowids), 900):
+            paquet = rowids[i:i + 900]
+            marques = ", ".join(f"CHARTOROWID(:{j + 1})" for j in range(len(paquet)))
+            cur.execute(f"SELECT COUNT(*) FROM {source_sql(table)} t WHERE t.ROWID IN ({marques})", paquet)
+            n += int(cur.fetchone()[0])
+    return n
+
+
+def _python(v):
+    """Valeur pandas / numpy -> valeur acceptée par oracledb."""
+    if v is None or v is pd.NaT or (isinstance(v, float) and np.isnan(v)):
+        return None
+    if isinstance(v, pd.Timestamp):
+        return v.to_pydatetime()
+    if isinstance(v, np.generic):
+        return v.item()
+    try:
+        if pd.isna(v):
+            return None
+    except (TypeError, ValueError):
+        pass
+    return v
+
+
+def _vider_cache() -> None:
+    if CACHE.exists():
+        for f in CACHE.glob("*.pkl"):
+            f.unlink()
+
+
+def _ecrire_journal(entree: dict) -> pathlib.Path:
+    JOURNAL.mkdir(exist_ok=True)
+    fichier = JOURNAL / f"{dt.datetime.now():%Y%m%d_%H%M%S}_{entree['action']}_{entree['table']}.pkl"
+    entree["fichier"] = fichier.name
+    with open(fichier, "wb") as f:
+        pickle.dump(entree, f)
+    return fichier
+
+
+def inserer(table: str, lignes: pd.DataFrame, description: str) -> pathlib.Path:
+    """Insère les lignes, en une transaction, et renvoie le fichier journal (qui permet d'annuler).
+
+    Retours : chaque ligne complète une copie d'un vrai retour « modèle » (toutes les colonnes non
+    fournies), et les colonnes de clé primaire / unique reçoivent des valeurs neuves.
+    """
+    meta = metadonnees(table)
+    colonnes_table = meta["colonnes"]["COLUMN_NAME"].tolist()
+    lignes = lignes.copy()
+    fournies = set(lignes.columns)
+    maintenant = dt.datetime.now()
+    for col in ("CREATION_DT", "UPDATE_DT"):
+        if col in colonnes_table and col not in lignes.columns:
+            lignes[col] = maintenant
+            fournies.add(col)
+
+    inconnues = fournies - set(colonnes_table)
+    if inconnues:
+        raise ValueError(f"Colonnes absentes de {nom_complet(table)} : {sorted(inconnues)}")
+
+    modele_rowid = None
+    if table == "retours":
+        modele = retour_modele(str(lignes["CAI"].iloc[0]))
+        if modele.empty:
+            raise ValueError("Aucun retour modèle trouvé dans la partition.")
+        modele_rowid = modele["ROWID_"].iloc[0]
+        base = modele.drop(columns=["ROWID_"]).iloc[0].to_dict()
+        complet = pd.DataFrame([base] * len(lignes))
+        for col in lignes.columns:
+            complet[col] = lignes[col].to_numpy()
+        lignes = complet
+
+    rowids = []
+    with oracle.connect() as conn:
+        for col, vals in _valeurs_uniques(meta, table, fournies, len(lignes), conn).items():
+            lignes[col] = vals
+        obligatoires = meta["colonnes"].loc[meta["colonnes"]["NULLABLE"] == "N", "COLUMN_NAME"]
+        manquantes = [c for c in obligatoires if c not in lignes.columns]
+        if manquantes:
+            raise ValueError(f"Colonnes obligatoires sans valeur : {manquantes}")
+        cols = list(lignes.columns)
+        sql = (f"INSERT INTO {nom_complet(table)} ({', '.join(cols)}) "
+               f"VALUES ({', '.join(':' + str(i + 1) for i in range(len(cols)))})")
+        try:
+            with conn.cursor() as cur:
+                for ligne in lignes.itertuples(index=False, name=None):
+                    cur.execute(sql, [_python(v) for v in ligne])
+                    rowids.append(cur.lastrowid)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        visibles = _compter_dans_partition(table, rowids, conn)
+    _vider_cache()
+    return _ecrire_journal({"action": "insertion", "table": table, "description": description,
+                            "date": maintenant, "rowids": rowids, "visibles": visibles,
+                            "modele_rowid": modele_rowid, "apercu": lignes.head(20), "annule": False})
+
+
+def apercu_modification(table: str, where: str, set_lignes: str) -> tuple[pd.DataFrame, dict[str, str]]:
+    """Lignes visées par l'UPDATE (ROWID + valeurs actuelles des colonnes modifiées)."""
+    affectations = {}
+    for ligne in [l.strip() for l in set_lignes.splitlines() if l.strip()]:
+        if "=" not in ligne:
+            raise ValueError(f"Ligne SET invalide (attendu COLONNE = expression SQL) : {ligne}")
+        col, expr = ligne.split("=", 1)
+        affectations[col.strip().upper()] = expr.strip()
+    if not affectations:
+        raise ValueError("Aucune colonne à modifier.")
+    meta = metadonnees(table)
+    inconnues = set(affectations) - set(meta["colonnes"]["COLUMN_NAME"])
+    if inconnues:
+        raise ValueError(f"Colonnes inconnues : {sorted(inconnues)}")
+    if table == "retours" and set(affectations) & set(meta["cle_partition"]):
+        raise ValueError("Modifier la clé de partition déplacerait les lignes : interdit ici.")
+    cols = ", ".join(f"t.{c}" for c in affectations)
+    nouvelles = ", ".join(f"{e} AS NOUVEAU_{c}" for c, e in affectations.items())
+    sql = (f"SELECT ROWIDTOCHAR(t.ROWID) AS ROWID_, {cols}, {nouvelles} "
+           f"FROM {source_sql(table)} t WHERE {where}")
+    return oracle.read_sql(sql), affectations
+
+
+def appliquer_modification(table: str, where: str, set_lignes: str, description: str) -> pathlib.Path:
+    """Sauvegarde les anciennes valeurs puis fait l'UPDATE, ligne par ligne (par ROWID), en une transaction."""
+    avant, affectations = apercu_modification(table, where, set_lignes)
+    if avant.empty:
+        raise ValueError("Aucune ligne ne correspond au WHERE.")
+    set_sql = ", ".join(f"{c} = {e}" for c, e in affectations.items())
+    with oracle.connect() as conn:
+        try:
+            with conn.cursor() as cur:
+                cur.executemany(f"UPDATE {nom_complet(table)} t SET {set_sql} WHERE t.ROWID = CHARTOROWID(:1)",
+                                [[r] for r in avant["ROWID_"]])
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+    _vider_cache()
+    anciennes = avant[["ROWID_", *affectations]].copy()
+    return _ecrire_journal({"action": "modification", "table": table, "description": description,
+                            "date": dt.datetime.now(), "where": where, "set": set_lignes,
+                            "anciennes_valeurs": anciennes, "apercu": avant.head(20), "annule": False})
+
+
+# ============================================================================ journal
+def lire_journal() -> list[dict]:
+    if not JOURNAL.exists():
+        return []
+    entrees = []
+    for f in sorted(JOURNAL.glob("*.pkl"), reverse=True):
+        with open(f, "rb") as fh:
+            entrees.append(pickle.load(fh))
+    return entrees
+
+
+def annuler(nom_fichier: str) -> int:
+    """Annule une écriture : supprime les lignes insérées, ou remet les anciennes valeurs. Renvoie le nb de lignes."""
+    fichier = JOURNAL / nom_fichier
+    with open(fichier, "rb") as fh:
+        entree = pickle.load(fh)
+    if entree["annule"]:
+        raise ValueError("Cette opération a déjà été annulée.")
+    table = entree["table"]
+    with oracle.connect() as conn:
+        try:
+            with conn.cursor() as cur:
+                if entree["action"] == "insertion":
+                    cur.executemany(f"DELETE FROM {nom_complet(table)} WHERE ROWID = CHARTOROWID(:1)",
+                                    [[r] for r in entree["rowids"]])
+                    n = len(entree["rowids"])
+                else:
+                    anc = entree["anciennes_valeurs"]
+                    cols = [c for c in anc.columns if c != "ROWID_"]
+                    sql = (f"UPDATE {nom_complet(table)} SET "
+                           + ", ".join(f"{c} = :{i + 1}" for i, c in enumerate(cols))
+                           + f" WHERE ROWID = CHARTOROWID(:{len(cols) + 1})")
+                    lignes = [[_python(v) for v in r[cols]] + [r["ROWID_"]] for _, r in anc.iterrows()]
+                    cur.executemany(sql, lignes)
+                    n = len(lignes)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+    entree["annule"] = True
+    entree["date_annulation"] = dt.datetime.now()
+    with open(fichier, "wb") as fh:
+        pickle.dump(entree, fh)
+    _vider_cache()
+    return n
