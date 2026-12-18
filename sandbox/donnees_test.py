@@ -62,18 +62,168 @@ def liste_mois(ym_debut: int, ym_fin: int) -> list[pd.Timestamp]:
 
 
 def lire_poids(texte: str) -> dict[str, float]:
-    """'400:3, 042:1' -> {'400': 0.75, '042': 0.25} ; '400, 042' -> parts égales."""
-    poids = {}
-    for morceau in [m.strip() for m in texte.split(",") if m.strip()]:
-        if ":" in morceau:
-            cle, valeur = morceau.rsplit(":", 1)
-            poids[cle.strip()] = float(valeur)
-        else:
-            poids[morceau] = 1.0
-    if not poids:
+    """Liste de valeurs avec leurs poids -> parts normalisées (somme = 1).
+
+    Formats acceptés (le séparateur de paire est « : » ou « = ») :
+        '001:1, 400:2, 700:3'        paires séparées par des virgules ou des points-virgules
+        '001:1 / 400:2'              … ou par des barres obliques
+        une paire par ligne          (dans une zone de texte)
+        '001, 400, 700'              sans poids = parts égales
+    Les codes sont gardés tels quels (les zéros de tête de '001' sont conservés).
+    """
+    import re
+
+    morceaux = [m.strip() for m in re.split(r"[,;/\n]", texte) if m.strip()]
+    if not morceaux:
         raise ValueError("Liste vide.")
+    poids = {}
+    for m in morceaux:
+        if ":" in m or "=" in m:
+            cle, valeur = re.split(r"[:=]", m, maxsplit=1)
+            try:
+                poids[cle.strip()] = float(valeur.replace(" ", ""))
+            except ValueError:
+                raise ValueError(f"Poids illisible dans « {m} » (attendu code:nombre).") from None
+        else:
+            poids[m] = 1.0
+    if any(v < 0 for v in poids.values()) or sum(poids.values()) <= 0:
+        raise ValueError("Les poids doivent être positifs.")
     total = sum(poids.values())
     return {k: v / total for k, v in poids.items()}
+
+
+def decrire_poids(poids: dict[str, float]) -> str:
+    """{'001': 0.1, '400': 0.9} -> '001 : 10 % · 400 : 90 %' (pour vérifier la saisie)."""
+    return " · ".join(f"{k} : {v * 100:.4g} %" for k, v in poids.items())
+
+
+#: Colonnes des retours déjà remplies par le générateur (dates, usine, pays, cause, quantité, âges)
+COLONNES_GEREES = ["CAI", "RETURN_DT", "VERIFICATION_DT", "MANUFACT_YEAR_MONTH", "MANUFACT_PLANT_C", "COUNTRY_C",
+                   "CTH_MAIN_TECH_LEVEL_C", "ITEM_NB", "MANUFACT_AGE_MONTH", "MANUFACT_AGE_QUARTER",
+                   "MANUFACT_AGE_YEAR", "CREATION_DT", "UPDATE_DT"]
+
+#: Écriture d'une valeur vide dans une spécification
+VIDE = "NULL"
+
+
+def _convertir(valeur: str, type_oracle: str, longueur: int | None, colonne: str):
+    """Texte saisi -> valeur du bon type pour la colonne (contrôle de type et de longueur)."""
+    if valeur.upper() == VIDE:
+        return None
+    if type_oracle == "NUMBER":
+        try:
+            nombre = float(valeur.replace(" ", "").replace(",", "."))
+        except ValueError:
+            raise ValueError(f"{colonne} est numérique : « {valeur} » n'est pas un nombre.") from None
+        return int(nombre) if nombre.is_integer() else nombre
+    if type_oracle == "DATE" or type_oracle.startswith("TIMESTAMP"):
+        date = pd.to_datetime(valeur, errors="coerce", dayfirst=False)
+        if pd.isna(date):
+            raise ValueError(f"{colonne} est une date : « {valeur} » illisible (attendu AAAA-MM-JJ).")
+        return date.to_pydatetime()
+    if longueur and len(valeur) > longueur:
+        raise ValueError(f"{colonne} : « {valeur} » dépasse la longueur maximale ({longueur} caractères).")
+    return valeur
+
+
+def lire_specification(texte: str, type_oracle: str = "VARCHAR2", longueur: int | None = None,
+                       colonne: str = "") -> dict:
+    """Ce que l'utilisateur veut dans une colonne -> spécification typée.
+
+    Valeurs avec poids (tous types) :   A:3, B:1     |  1:3, 2:1     |  2024-01-15:1, 2024-06-30:3
+    Plage uniforme (nombres, dates) :   10..100      |  0.5..2.5     |  2024-01-01..2024-12-31
+    Valeur vide :                       NULL:1, A:3  (NULL = cellule vide)
+    """
+    texte = texte.strip()
+    if not texte:
+        raise ValueError(f"{colonne} : aucune valeur saisie.")
+    if ".." in texte and "," not in texte and ";" not in texte:
+        bas, haut = [t.strip() for t in texte.split("..", 1)]
+        if type_oracle == "NUMBER":
+            a, b = _convertir(bas, type_oracle, longueur, colonne), _convertir(haut, type_oracle, longueur, colonne)
+            if a is None or b is None or b < a:
+                raise ValueError(f"{colonne} : plage {texte} invalide.")
+            entier = isinstance(a, int) and isinstance(b, int)
+            return {"type": "plage", "min": a, "max": b, "entier": entier, "oracle": type_oracle}
+        if type_oracle == "DATE" or type_oracle.startswith("TIMESTAMP"):
+            a, b = _convertir(bas, type_oracle, longueur, colonne), _convertir(haut, type_oracle, longueur, colonne)
+            if b < a:
+                raise ValueError(f"{colonne} : plage de dates {texte} inversée.")
+            return {"type": "plage", "min": a, "max": b, "entier": False, "oracle": type_oracle}
+        raise ValueError(f"{colonne} est du texte : les plages a..b ne valent que pour les nombres et les dates.")
+
+    import re
+
+    poids_texte = {}
+    for m in [m.strip() for m in re.split(r"[,;/\n]", texte) if m.strip()]:
+        valeur, poids = m, 1.0
+        if ":" in m:
+            gauche, droite = m.rsplit(":", 1)
+            try:
+                poids = float(droite.replace(" ", ""))
+                valeur = gauche.strip()
+            except ValueError:
+                valeur, poids = m, 1.0  # le « : » fait partie de la valeur
+        poids_texte[valeur] = poids_texte.get(valeur, 0) + poids
+    total = sum(poids_texte.values())
+    if total <= 0 or any(v < 0 for v in poids_texte.values()):
+        raise ValueError(f"{colonne} : les poids doivent être positifs.")
+    valeurs = [_convertir(v, type_oracle, longueur, colonne) for v in poids_texte]
+    return {"type": "valeurs", "valeurs": valeurs, "libelles": list(poids_texte),
+            "parts": [v / total for v in poids_texte.values()], "oracle": type_oracle}
+
+
+def decrire_specification(spec: dict) -> str:
+    """Résumé lisible d'une spécification (pour vérifier la saisie)."""
+    if spec["type"] == "plage":
+        fmt = (lambda v: f"{v:%Y-%m-%d}") if isinstance(spec["min"], dt.datetime) else str
+        nature = "entiers" if spec["entier"] else ("dates" if isinstance(spec["min"], dt.datetime) else "décimaux")
+        return f"{nature} au hasard entre {fmt(spec['min'])} et {fmt(spec['max'])}"
+    return " · ".join(f"{'(vide)' if l.upper() == VIDE else l} : {p * 100:.4g} %"
+                      for l, p in zip(spec["libelles"], spec["parts"]))
+
+
+def tirer_colonne(spec: dict, n: int, rng: np.random.Generator, exacte: bool = True) -> list:
+    """n valeurs selon la spécification (répartition exacte possible pour les listes de valeurs)."""
+    if spec["type"] == "plage":
+        if isinstance(spec["min"], dt.datetime):
+            jours = (spec["max"] - spec["min"]).days
+            return [spec["min"] + dt.timedelta(days=int(d)) for d in rng.integers(0, jours + 1, size=n)]
+        if spec["entier"]:
+            return [int(v) for v in rng.integers(spec["min"], spec["max"] + 1, size=n)]
+        return [float(v) for v in rng.uniform(spec["min"], spec["max"], size=n)]
+    index = tirer({str(i): p for i, p in enumerate(spec["parts"])}, n, rng, exacte)
+    return [spec["valeurs"][int(i)] for i in index]
+
+
+def lire_autres_colonnes(texte: str) -> dict[str, dict]:
+    """Une ligne par colonne : 'COLONNE = valeurs avec poids' (spécifications en texte, sans typage)."""
+    colonnes = {}
+    for ligne in [l.strip() for l in texte.splitlines() if l.strip() and not l.strip().startswith("#")]:
+        if "=" not in ligne:
+            raise ValueError(f"Ligne invalide (attendu COLONNE = valeurs) : {ligne}")
+        col, valeurs = ligne.split("=", 1)
+        col = col.strip().upper()
+        colonnes[col] = lire_specification(valeurs.replace("=", ":"), colonne=col)
+    return colonnes
+
+
+def tirer(poids: dict[str, float], n: int, rng: np.random.Generator, exacte: bool = True) -> list[str]:
+    """n valeurs selon les poids.
+
+    exacte=True : les effectifs respectent les poids au plus près (ex. 10 % de 500 = 50 exactement),
+    puis l'ordre est mélangé. exacte=False : tirage aléatoire indépendant (effectifs approximatifs).
+    """
+    cles, parts = list(poids), np.array(list(poids.values()))
+    if not exacte:
+        return [str(v) for v in rng.choice(cles, size=n, p=parts)]
+    effectifs = np.floor(parts * n).astype(int)
+    reste = n - effectifs.sum()
+    for i in np.argsort(-(parts * n - effectifs))[:reste]:  # plus grands restes
+        effectifs[i] += 1
+    valeurs = [c for c, e in zip(cles, effectifs) for _ in range(e)]
+    rng.shuffle(valeurs)
+    return [str(v) for v in valeurs]
 
 
 # ============================================================================ métadonnées
@@ -134,15 +284,17 @@ def generer_volumes(type_: str, cai: str, cles: dict[str, float], ym_debut: int,
 
 def generer_retours(cai: str, n: int, production: pd.DataFrame, pays: dict[str, float],
                     causes: dict[str, float], delai_moyen_mois: float = 12.0, forme_weibull: float = 1.5,
-                    date_max: dt.date | None = None, autres_colonnes: dict | None = None,
-                    seed: int = 0) -> pd.DataFrame:
+                    date_max: dt.date | None = None, autres_colonnes: dict[str, dict] | None = None,
+                    repartition_exacte: bool = True, seed: int = 0) -> pd.DataFrame:
     """n retours fictifs du CAI.
 
     production : lignes CAI / PLANT_C / YEAR_MONTH / quantité (colonne QT ou RUNNING_PROD_QT…) qui
     servent à tirer le mois de fabrication et l'usine (proportionnellement aux volumes produits).
     Le délai fabrication -> retour suit une loi de Weibull (forme_weibull, moyenne delai_moyen_mois).
-    Les retours postérieurs à date_max (aujourd'hui par défaut) sont retirés puis retirés à nouveau.
-    autres_colonnes : valeurs imposées à d'autres colonnes (ex. {'EXAM_TYPE_C': 'A'}).
+    Les retours postérieurs à date_max (aujourd'hui par défaut) sont écartés et retirés.
+    pays, causes : valeurs avec poids (voir lire_poids).
+    autres_colonnes : {colonne: spécification} (voir lire_specification) : valeurs avec poids ou plage.
+    repartition_exacte : effectifs exactement proportionnels aux poids (sinon tirage aléatoire).
     """
     from math import gamma
 
@@ -159,6 +311,7 @@ def generer_retours(cai: str, n: int, production: pd.DataFrame, pays: dict[str, 
     p = (prod["_qte"] / prod["_qte"].sum()).to_numpy()
     echelle = delai_moyen_mois / gamma(1 + 1 / forme_weibull)
 
+    # 1. dates et usine : tirées selon la production, en écartant les retours « dans le futur »
     lignes, essais = [], 0
     while len(lignes) < n and essais < 50:
         essais += 1
@@ -173,27 +326,32 @@ def generer_retours(cai: str, n: int, production: pd.DataFrame, pays: dict[str, 
             if retour > date_max:
                 continue
             age = (retour.year - fab.year) * 12 + retour.month - fab.month
-            ligne = {
+            lignes.append({
                 "CAI": cai,
                 "RETURN_DT": retour.to_pydatetime(),
                 "VERIFICATION_DT": retour.to_pydatetime(),
                 "MANUFACT_YEAR_MONTH": int(ligne_prod["YEAR_MONTH"]),
-                "MANUFACT_PLANT_C": ligne_prod["PLANT_C"],
-                "COUNTRY_C": rng.choice(list(pays), p=list(pays.values())),
-                "CTH_MAIN_TECH_LEVEL_C": rng.choice(list(causes), p=list(causes.values())),
+                "MANUFACT_PLANT_C": str(ligne_prod["PLANT_C"]),
                 "ITEM_NB": 1,
                 "MANUFACT_AGE_MONTH": age,
                 "MANUFACT_AGE_QUARTER": age // 3,
                 "MANUFACT_AGE_YEAR": age // 12,
-            }
-            ligne.update(autres_colonnes or {})
-            lignes.append(ligne)
+            })
             if len(lignes) == n:
                 break
     if len(lignes) < n:
         raise ValueError(f"Seulement {len(lignes)} retours possibles avant {date_max:%Y-%m-%d} : "
                          "réduis le délai moyen ou avance la période de production.")
-    return pd.DataFrame(lignes)
+    df = pd.DataFrame(lignes)
+
+    # 2. pays, cause et autres colonnes : répartis selon les poids
+    df["COUNTRY_C"] = tirer(pays, n, rng, repartition_exacte)
+    df["CTH_MAIN_TECH_LEVEL_C"] = tirer(causes, n, rng, repartition_exacte)
+    for col, spec in (autres_colonnes or {}).items():
+        if col in COLONNES_GEREES:
+            raise ValueError(f"{col} est déjà rempli par le générateur : utilise les champs dédiés.")
+        df[col] = pd.Series(tirer_colonne(spec, n, rng, repartition_exacte), dtype="object")
+    return df
 
 
 # ============================================================================ lectures utiles
@@ -210,6 +368,18 @@ def lignes_existantes(type_: str, cai: str) -> pd.DataFrame:
     return oracle.read_sql(
         f"SELECT TRIM(CAI) AS CAI, {cle}, YEAR_MONTH, COUNT(*) AS N FROM {nom_complet(type_)} "
         f"WHERE TRIM(CAI) = :cai GROUP BY TRIM(CAI), {cle}, YEAR_MONTH", {"cai": cai})
+
+
+def valeurs_existantes(colonne: str, cai: str | None = None, top: int = 15) -> pd.DataFrame:
+    """Valeurs les plus fréquentes d'une colonne des retours (pour le CAI, ou toute la partition)."""
+    import re
+
+    if not re.fullmatch(r"[A-Z0-9_$#]+", colonne.upper()):
+        raise ValueError(f"Nom de colonne invalide : {colonne}")
+    filtre, params = ("WHERE TRIM(t.CAI) = :cai", {"cai": cai}) if cai else ("", {})
+    return oracle.read_sql(
+        f"SELECT t.{colonne} AS valeur, SUM(t.ITEM_NB) AS retours FROM {source_sql('retours')} t {filtre} "
+        f"GROUP BY t.{colonne} ORDER BY 2 DESC FETCH FIRST {int(top)} ROWS ONLY", params)
 
 
 def retour_modele(cai: str | None = None) -> pd.DataFrame:

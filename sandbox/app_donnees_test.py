@@ -10,7 +10,6 @@ sandbox/journal/ (bouton « Annuler » dans l'onglet Journal). Le cache du banc 
 from __future__ import annotations
 
 import getpass
-import json
 import pathlib
 import sys
 import traceback
@@ -22,6 +21,7 @@ ICI = pathlib.Path(__file__).parent
 sys.path.insert(0, str(ICI))
 
 import donnees_test as dtst  # noqa: E402
+import exploration as expl  # noqa: E402
 import oracle  # noqa: E402
 
 st.set_page_config(page_title="Données de test qualikpi", page_icon="🧪", layout="wide")
@@ -46,6 +46,18 @@ def bloc_confirmation(cle: str, message: str) -> bool:
     return st.button("✅ Écrire en base", key=f"btn_{cle}", disabled=not ok, type="primary")
 
 
+FORMAT_POIDS = ("Format : code:poids, séparés par des virgules. Ex. 001:1, 400:2, 700:3 → 001 = 1/6, "
+                "400 = 2/6, 700 = 3/6. Sans poids (001, 400) = parts égales.")
+
+
+def apercu_poids(texte: str) -> None:
+    """Affiche sous le champ ce que l'appli a compris (codes et pourcentages)."""
+    try:
+        st.caption("→ " + dtst.decrire_poids(dtst.lire_poids(texte)))
+    except Exception as exc:  # noqa: BLE001
+        st.caption(f"⚠️ {exc}")
+
+
 def total_mensuel(df: pd.DataFrame, colonnes: list[str]) -> pd.Series:
     s = df.groupby("YEAR_MONTH")[colonnes].sum().sum(axis=1)
     s.index = pd.to_datetime(s.index.astype(str), format="%Y%m")
@@ -68,8 +80,9 @@ if not mdp:
     st.info("Saisis le mot de passe Oracle dans la barre latérale pour commencer.")
     st.stop()
 
-o_vol, o_ret, o_mod, o_jou, o_str = st.tabs(
-    ["📦 Ventes / production", "↩️ Retours", "✏️ Modifier des lignes", "📜 Journal", "🔎 Structure des tables"])
+o_vol, o_ret, o_mod, o_jou, o_str, o_exp = st.tabs(
+    ["📦 Ventes / production", "↩️ Retours", "✏️ Modifier des lignes", "📜 Journal", "🔎 Structure des tables",
+     "📊 Explorer"])
 
 # ============================================================================ volumes
 with o_vol:
@@ -77,9 +90,10 @@ with o_vol:
     c1, c2, c3 = st.columns(3)
     type_ = c1.radio("Table", ["production", "ventes"], horizontal=True)
     cai_v = c2.text_input("CAI", "753125", key="cai_v")
-    cles_txt = c3.text_input("Usines (production) ou pays (ventes), avec poids",
-                             "CLB:2, GRV:1" if type_ == "production" else "400:3, 042:1",
-                             help="Format code:poids, séparés par des virgules. Sans poids = parts égales.")
+    with c3:
+        cles_txt = st.text_input("Usines (production) ou pays (ventes), avec poids",
+                                 "CLB:2, GRV:1" if type_ == "production" else "400:3, 042:1", help=FORMAT_POIDS)
+        apercu_poids(cles_txt)
     c1, c2, c3, c4 = st.columns(4)
     ym_debut = c1.number_input("Mois de début (AAAAMM)", value=202201, step=1, format="%d")
     ym_fin = c2.number_input("Mois de fin (AAAAMM)", value=202412, step=1, format="%d")
@@ -155,16 +169,97 @@ with o_ret:
         ppm = c3.number_input("ppm cible", value=500.0, step=50.0, min_value=0.0)
         n_ret = None
     c1, c2, c3 = st.columns(3)
-    pays_txt = c1.text_input("Pays, avec poids", "400:3, 042:1", key="pays_r")
-    causes_txt = c2.text_input("Causes (CTH_MAIN_TECH_LEVEL_C), avec poids", "5C2:2, XXX:1")
-    seed_r = c3.number_input("Graine aléatoire", value=0, step=1, key="seed_r")
-    c1, c2, c3 = st.columns(3)
+    with c1:
+        pays_txt = st.text_input("Pays (COUNTRY_C), avec poids", "001:1, 400:2, 700:3, 042:4", key="pays_r",
+                                 help=FORMAT_POIDS)
+        apercu_poids(pays_txt)
+    with c2:
+        causes_txt = st.text_input("Causes (CTH_MAIN_TECH_LEVEL_C), avec poids",
+                                   "101:1, 113:2, 115:3, 682:4, 243:5, 148:6, E70:7", help=FORMAT_POIDS)
+        apercu_poids(causes_txt)
+    with c3:
+        seed_r = st.number_input("Graine aléatoire", value=0, step=1, key="seed_r")
+        exacte = st.checkbox("Répartition exacte", value=True,
+                             help="Cochée : les effectifs respectent exactement les poids (10 % de 500 = 50 "
+                                  "retours). Décochée : tirage au hasard selon les poids (effectifs approchés).")
+    c1, c2 = st.columns(2)
     delai = c1.number_input("Délai moyen fabrication → retour (mois)", value=12.0, step=1.0, min_value=0.5)
     forme = c2.number_input("Forme de la loi de Weibull", value=1.5, step=0.1, min_value=0.3,
                             help="< 1 : retours précoces (défauts de jeunesse) ; > 1 : retours d'usure.")
-    autres = c3.text_area("Autres colonnes imposées (JSON)", '{"EXAM_TYPE_C": "A"}', height=80)
 
-    if st.button("👁️ Prévisualiser", key="prev_r"):
+    # ------------------------------------------------------------ autres colonnes, au choix
+    st.markdown("#### Autres colonnes du retour")
+    st.caption("Choisis n'importe quelles colonnes de la table des retours et décris leurs valeurs. "
+               "Les colonnes non choisies sont copiées du retour modèle.")
+    if "meta_retours" not in st.session_state:
+        try:
+            st.session_state.meta_retours = dtst.metadonnees("retours")
+        except Exception as exc:  # noqa: BLE001
+            erreur(exc)
+            st.stop()
+    meta_r = st.session_state.meta_retours
+    infos_cols = meta_r["colonnes"].set_index("COLUMN_NAME")
+    cles_pk = set(meta_r["cles"]["COLUMN_NAME"]) if not meta_r["cles"].empty else set()
+    choisissables = [c for c in infos_cols.index if c not in dtst.COLONNES_GEREES and c not in cles_pk]
+
+    def _libelle_col(c: str) -> str:
+        i = infos_cols.loc[c]
+        taille = f"({int(i['DATA_LENGTH'])})" if i["DATA_TYPE"] == "VARCHAR2" else ""
+        return f"{c}  ·  {i['DATA_TYPE']}{taille}{'  · obligatoire' if i['NULLABLE'] == 'N' else ''}"
+
+    colonnes_choisies = st.multiselect("Colonnes à simuler", choisissables, default=[c for c in ["EXAM_TYPE_C"]
+                                       if c in choisissables], format_func=_libelle_col)
+    if cles_pk:
+        st.caption(f"Colonnes de clé, générées automatiquement (non modifiables ici) : {', '.join(sorted(cles_pk))}.")
+
+    EXEMPLES = {"NUMBER": "1:3, 2:1   ou   10..100   ou   0.5..2.5",
+                "DATE": "2024-01-15:1, 2024-06-30:3   ou   2024-01-01..2024-12-31",
+                "VARCHAR2": "A:3, B:1   ou   0, H, W, G   (NULL = vide)"}
+    specs, erreurs_specs = {}, []
+    for col in colonnes_choisies:
+        info = infos_cols.loc[col]
+        type_col = str(info["DATA_TYPE"])
+        longueur = int(info["DATA_LENGTH"]) if type_col == "VARCHAR2" else None
+        exemple = EXEMPLES.get("DATE" if type_col.startswith("TIMESTAMP") else type_col, EXEMPLES["VARCHAR2"])
+        c1, c2, c3 = st.columns([2, 4, 2])
+        taille = f"({longueur})" if longueur else ""
+        obligatoire = "  \nobligatoire" if info["NULLABLE"] == "N" else ""
+        c1.markdown(f"**{col}**  \n`{type_col}{taille}`{obligatoire}")
+        with c2:
+            texte = st.text_input(f"Valeurs de {col}", key=f"spec_{col}", placeholder=exemple,
+                                  label_visibility="collapsed", help=f"Exemples : {exemple}")
+            if texte.strip():
+                try:
+                    spec = dtst.lire_specification(texte, type_col, longueur, col)
+                    if info["NULLABLE"] == "N" and spec["type"] == "valeurs" and None in spec["valeurs"]:
+                        raise ValueError(f"{col} est obligatoire : NULL (vide) est interdit.")
+                    specs[col] = spec
+                    st.caption("→ " + dtst.decrire_specification(spec))
+                except ValueError as exc:
+                    erreurs_specs.append(str(exc))
+                    st.caption(f"⚠️ {exc}")
+            else:
+                st.caption(f"Exemples : {exemple}")
+        with c3:
+            if st.button("Valeurs existantes", key=f"vx_{col}"):
+                try:
+                    st.session_state[f"vxdata_{col}"] = (dtst.valeurs_existantes(col, cai_r.strip()),
+                                                          dtst.valeurs_existantes(col))
+                except Exception as exc:  # noqa: BLE001
+                    erreur(exc)
+        if f"vxdata_{col}" in st.session_state:
+            du_cai, tout = st.session_state[f"vxdata_{col}"]
+            with st.expander(f"Valeurs existantes de {col}", expanded=True):
+                e1, e2 = st.columns(2)
+                e1.caption(f"Pour le CAI {cai_r}")
+                e1.dataframe(du_cai, width="stretch", hide_index=True)
+                e2.caption("Toute la partition (15 plus fréquentes)")
+                e2.dataframe(tout, width="stretch", hide_index=True)
+    manquantes = [c for c in colonnes_choisies if c not in specs and not any(c in e for e in erreurs_specs)]
+    if manquantes:
+        st.info(f"Sans valeur saisie, ces colonnes seront copiées du modèle : {', '.join(manquantes)}.")
+
+    if st.button("👁️ Prévisualiser", key="prev_r", disabled=bool(erreurs_specs)):
         try:
             production = dtst.production_du_cai(cai_r.strip())
             if production.empty:
@@ -173,11 +268,12 @@ with o_ret:
                 n = n_ret if n_ret else max(1, int(round(ppm * production["QT"].sum() / 1e6)))
                 lignes = dtst.generer_retours(cai_r.strip(), int(n), production, dtst.lire_poids(pays_txt),
                                               dtst.lire_poids(causes_txt), delai, forme,
-                                              autres_colonnes=json.loads(autres or "{}"), seed=int(seed_r))
+                                              autres_colonnes=specs,
+                                              repartition_exacte=exacte, seed=int(seed_r))
                 modele = dtst.retour_modele(cai_r.strip())
                 meta = dtst.metadonnees("retours")
                 st.session_state.ret = {"lignes": lignes, "modele": modele, "meta": meta,
-                                        "production": production}
+                                        "production": production, "specs": specs}
         except Exception as exc:  # noqa: BLE001
             erreur(exc)
 
@@ -191,6 +287,19 @@ with o_ret:
         if conflit:
             st.warning(f"Les colonnes {sorted(conflit)} forment la clé de partition : selon leurs valeurs, "
                        "des retours peuvent atterrir hors de VALUE_OTHERS (le nombre visible sera indiqué).")
+        repart = ["MANUFACT_PLANT_C", "COUNTRY_C", "CTH_MAIN_TECH_LEVEL_C", *r["specs"]]
+        st.markdown("**Répartition obtenue** :")
+        for debut in range(0, len(repart), 4):
+            cols_rep = st.columns(4)
+            for col_ui, c in zip(cols_rep, repart[debut:debut + 4]):
+                spec = r["specs"].get(c)
+                if spec and spec["type"] == "plage":
+                    serie = pd.Series(lignes[c].tolist())
+                    col_ui.markdown(f"**{c}**")
+                    col_ui.dataframe(serie.describe().rename("valeur").to_frame(), width="stretch")
+                else:
+                    col_ui.dataframe(lignes[c].astype(str).replace("None", "(vide)").value_counts()
+                                     .rename("retours").to_frame(), width="stretch")
         c1, c2 = st.columns(2)
         c1.markdown("**Retours générés**")
         c1.dataframe(lignes, height=300, width="stretch")
@@ -283,3 +392,118 @@ with o_str:
             st.dataframe(meta["colonnes"], width="stretch", height=500)
         except Exception as exc:  # noqa: BLE001
             erreur(exc)
+
+# ============================================================================ explorer
+def _mois(texte: str):
+    """'2023-01' ou '202301' -> date du 1er du mois ; vide -> None."""
+    t = texte.strip().replace("-", "").replace("/", "")
+    if not t:
+        return None
+    if len(t) != 6 or not t.isdigit() or not 1 <= int(t[4:]) <= 12:
+        raise ValueError(f"Mois invalide : {texte} (attendu AAAA-MM)")
+    return pd.Timestamp(year=int(t[:4]), month=int(t[4:]), day=1).date()
+
+
+def _fmt(x) -> str:
+    return "—" if x is None or pd.isna(x) else f"{x:,.0f}".replace(",", " ")
+
+
+with o_exp:
+    st.subheader("Explorer les données en base")
+    st.caption("Indicateurs et graphes calculés directement dans Oracle (seuls les agrégats remontent), "
+               "sur le périmètre que tu filtres. Les données fictives insérées apparaissent comme les autres.")
+    c1, c2, c3, c4 = st.columns([2, 2, 1, 1])
+    table_e = c1.radio("Table", list(expl.CONFIG), horizontal=True, format_func=lambda t: dtst.nom_complet(t),
+                       key="tab_e")
+    axe = c2.selectbox("Axe de temps", list(expl.CONFIG[table_e]["axes"]), key=f"axe_{table_e}")
+    debut_txt = c3.text_input("Depuis (AAAA-MM)", "", key="deb_e")
+    fin_txt = c4.text_input("Jusqu'à (AAAA-MM)", "", key="fin_e")
+
+    try:
+        cols_table = expl.colonnes(table_e) if f"cols_{table_e}" not in st.session_state else \
+            st.session_state[f"cols_{table_e}"]
+        st.session_state[f"cols_{table_e}"] = cols_table
+    except Exception as exc:  # noqa: BLE001
+        erreur(exc)
+        st.stop()
+
+    # ------------------------------------------------------------ filtres
+    st.markdown("#### Filtres")
+    cols_filtre = st.multiselect("Colonnes à filtrer", cols_table, default=["CAI"] if "CAI" in cols_table else [],
+                                 key=f"filtres_{table_e}")
+    filtres = {}
+    for col in cols_filtre:
+        cle = f"vd_{table_e}_{col}"
+        c1, c2, c3 = st.columns([4, 3, 1])
+        if cle in st.session_state:
+            vd = st.session_state[cle]
+            options = vd["VALEUR"].tolist()
+            quantites = dict(zip(vd["VALEUR"], vd["QUANTITE"]))
+            choix = c1.multiselect(f"{col}", options, key=f"sel_{cle}",
+                                   format_func=lambda v, q=quantites: f"{v}  ({_fmt(q.get(v))})")
+        else:
+            choix = []
+            c1.markdown(f"**{col}** — clique sur « Lister » pour choisir parmi les valeurs existantes")
+        libres = c2.text_input(f"ou saisir des valeurs de {col} (séparées par des virgules)", key=f"lib_{cle}")
+        if c3.button("Lister", key=f"btn_{cle}"):
+            try:
+                st.session_state[cle] = expl.valeurs_distinctes(table_e, col)
+                st.rerun()
+            except Exception as exc:  # noqa: BLE001
+                erreur(exc)
+        valeurs = list(choix) + [v.strip() for v in libres.split(",") if v.strip()]
+        if valeurs:
+            filtres[col] = valeurs
+
+    # ------------------------------------------------------------ analyse
+    st.markdown("#### Analyse")
+    c1, c2 = st.columns([3, 1])
+    groupe = c1.selectbox("Répartir par (facultatif)", ["(aucun)"] + cols_table, key=f"grp_{table_e}")
+    top_n = c2.number_input("Nombre de valeurs affichées", value=8, min_value=2, max_value=30, step=1)
+    groupe = None if groupe == "(aucun)" else groupe
+
+    if st.button("📊 Calculer", type="primary", key="calc_e"):
+        try:
+            debut, fin = _mois(debut_txt), _mois(fin_txt)
+            res, sql_res = expl.resume(table_e, filtres, axe, debut, fin)
+            serie, sql_serie = expl.serie_mensuelle(table_e, filtres, axe, debut, fin, groupe, int(top_n))
+            top, sql_top = (expl.top_valeurs(table_e, groupe, filtres, axe, debut, fin, int(top_n) * 3)
+                            if groupe else (None, ""))
+            st.session_state.exp = {"table": table_e, "axe": axe, "groupe": groupe, "filtres": filtres,
+                                    "res": res, "serie": serie, "top": top,
+                                    "sql": [sql_res, sql_serie] + ([sql_top] if sql_top else [])}
+        except Exception as exc:  # noqa: BLE001
+            erreur(exc)
+
+    if "exp" in st.session_state and st.session_state.exp["table"] == table_e:
+        e = st.session_state.exp
+        res = e["res"]
+        if e["filtres"]:
+            st.caption("Filtres : " + " · ".join(f"{c} ∈ {{{', '.join(map(str, v))}}}" for c, v in e["filtres"].items()))
+        k1, k2, k3, k4 = st.columns(4)
+        k1.metric("Lignes", _fmt(res["lignes"]))
+        k2.metric("Quantité" + (" (Σ ITEM_NB)" if table_e == "retours" else ""), _fmt(res["quantite"]))
+        k3.metric("CAI distincts", _fmt(res["cai"]))
+        periode = ("—" if pd.isna(res["premier_mois"]) else
+                   f"{pd.Timestamp(res['premier_mois']):%Y-%m} → {pd.Timestamp(res['dernier_mois']):%Y-%m}")
+        k4.metric(f"Période ({e['axe'].lower()})", periode)
+
+        if e["serie"].empty:
+            st.warning("Aucune donnée sur ce périmètre.")
+        else:
+            st.markdown(f"**Quantité par mois — {e['axe'].lower()}**" +
+                        (f", répartie par {e['groupe']}" if e["groupe"] else ""))
+            if e["groupe"]:
+                st.bar_chart(e["serie"], height=380, stack=True)
+            else:
+                st.line_chart(e["serie"], height=380)
+            if e["top"] is not None:
+                c1, c2 = st.columns([3, 2])
+                c1.markdown(f"**Répartition par {e['groupe']}**")
+                c1.bar_chart(e["top"].set_index("VALEUR")["QUANTITE"], height=320, horizontal=True)
+                c2.dataframe(e["top"], hide_index=True, width="stretch", height=320)
+            with st.expander("Données du graphe (par mois)"):
+                st.dataframe(e["serie"], width="stretch")
+        with st.expander("Requêtes SQL exécutées"):
+            for q in e["sql"]:
+                st.code(q, language="sql")
