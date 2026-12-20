@@ -21,6 +21,8 @@ complète la section « Non publié » ; elle prend un numéro de version au mom
   et une note (σ, FctL, rang et +3σ non calculables) au lieu de rester vide.
 - `law_l` ne plante plus quand aucun élément du périmètre n'a de retour sur la dernière année glissante
   (µRet = 0) : tableau sans score, avertissement qui donne la fenêtre et conseille un `ref_quarter` plus ancien.
+- `jinja2` ajouté aux dépendances (tableaux colorés de `presentation`) ; tests des graphes Plotly mis à jour
+  pour les KPI dont la maille est désormais obligatoire.
 - Graphes : un code fait de chiffres (CAI `'753125'`, pays `'001'`…) est toujours affiché comme une catégorie
   (une barre par code) et non comme un nombre (`viz.axes_codes_en_categories`, aussi appliqué par `res.plot()`).
 - Dive-in et `tev_compare` : un code donné en nombre (`target=753125`) retrouve le code texte `'753125'` au lieu

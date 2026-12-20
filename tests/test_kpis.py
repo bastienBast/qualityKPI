@@ -178,7 +178,7 @@ def test_agent_tool(q):
 def test_plot_if_plotly(q):
     pytest.importorskip("plotly")
     for name in q.available:
-        res = q.compute(name)
+        res = q.compute(name, **MAILLE.get(name, {}))
         fig = res.plot()
         assert fig is not None
         q.ppm(by="family").plot(kind="table")

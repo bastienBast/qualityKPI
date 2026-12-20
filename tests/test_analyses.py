@@ -429,9 +429,11 @@ def test_cusum_auto_threshold_false_alarm_rate():
 
 def test_new_figures_valid_for_plotly(synth, dq):
     go = pytest.importorskip("plotly.graph_objects")
+    maille = {"mix_rate": {"by": "family"}}                          # KPI sans maille par défaut
     for name in NEW_KPIS:
-        go.Figure(synth.compute(name).to_plotly_dict())             # plotly valide chaque propriété
-        synth.compute(name).plot()
+        res = synth.compute(name, **maille.get(name, {}))
+        go.Figure(res.to_plotly_dict())                              # plotly valide chaque propriété
+        res.plot()
     go.Figure(dq.returns_flow(target="123456").to_plotly_dict())
 
 
