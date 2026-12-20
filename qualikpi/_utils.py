@@ -9,12 +9,23 @@ DAYS_PER_MONTH = 30.4375
 UNKNOWN_TOKENS = {"", "unknown", "inconnu", "na", "n/a", "nan", "none", "?", "-", "nd", "non determine"}
 
 
-def as_list(by) -> list[str]:
+def as_list(by) -> list:
+    """None -> [] ; une valeur seule (texte, nombre…) -> [valeur] ; une liste -> la liste."""
     if by is None:
         return []
-    if isinstance(by, str):
-        return [by]
-    return list(by)
+    if isinstance(by, (list, tuple, set, pd.Index, pd.Series, np.ndarray)):
+        return list(by)
+    return [by]
+
+
+def isin_codes(col: pd.Series, values) -> pd.Series:
+    """``col.isin(values)``, tolérant au type : un code donné en nombre (753125) retrouve le texte '753125'
+    (et inversement). Les codes CAI, pays… sont des textes, mais un appel peut les passer en nombre."""
+    values = as_list(values)
+    mask = col.isin(values)
+    if not mask.any() and len(values):
+        mask = col.astype(str).str.strip().isin([str(v).strip() for v in values])
+    return mask
 
 
 def qty(df: pd.DataFrame) -> pd.Series:

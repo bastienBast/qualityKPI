@@ -3,6 +3,44 @@
 Format : une section par version, la plus récente en haut. Chaque ajout de fonction ou de KPI
 complète la section « Non publié » ; elle prend un numéro de version au moment de la fusion.
 
+## 0.9.0 — 2026-12-20
+
+### Modifié (incompatible)
+- **Plus de maille « family » par défaut cachée.** La librairie n'impose aucun nom de colonne de regroupement :
+  `by` et `within` acceptent n'importe quelle colonne de vos données (`reference`, `pcp`, `sculpture`…).
+  - `law_l`, `mix_rate`, `tev_compare` : `by` est désormais **obligatoire** (message clair s'il manque).
+  - Dive-in (`criteria_screening`, `influential_strata`, `criteria_correlation`, `returns_flow`, `split_target`) et
+    `analyse_package` : `within` vaut `None` par défaut (témoin = tous les autres retours) ; passer `within="pcp"`
+    pour comparer au sein d'un groupe.
+
+### Ajouté
+- Graphe de la **loi L** au format de la webapp ATB (`kind="law_l"`, nouveau graphe par défaut de `law_l`) : nuage
+  log-log ppM × retours, une bulle par élément (taille ∝ √ventes, numéro = rang), droite des moyennes et droite
+  +3σ. Paramètre `highlight` (au calcul ou au tracé : `res.plot(highlight="123456")`) pour mettre un ou plusieurs
+  éléments en jaune. Avec un seul élément au-dessus du seuil, le graphe affiche la bulle, la droite des moyennes
+  et une note (σ, FctL, rang et +3σ non calculables) au lieu de rester vide.
+- `law_l` ne plante plus quand aucun élément du périmètre n'a de retour sur la dernière année glissante
+  (µRet = 0) : tableau sans score, avertissement qui donne la fenêtre et conseille un `ref_quarter` plus ancien.
+- Graphes : un code fait de chiffres (CAI `'753125'`, pays `'001'`…) est toujours affiché comme une catégorie
+  (une barre par code) et non comme un nombre (`viz.axes_codes_en_categories`, aussi appliqué par `res.plot()`).
+- Dive-in et `tev_compare` : un code donné en nombre (`target=753125`) retrouve le code texte `'753125'` au lieu
+  de planter (`as_list` accepte une valeur seule de n'importe quel type).
+- `mix_rate` accepte une colonne présente seulement dans les retours (ex. `by="root_cause"`) : contribution de
+  chaque valeur à l'évolution du ppM (pas d'effet mix, `meta["mode"] = "contribution"`). Cascade : vrais ppM
+  avant / après, axe qui montre tout le chemin, sans les barres mix et interaction dans ce mode.
+- `qualikpi.explications` : explication en clair de chaque KPI (à quoi il sert, calcul avec un exemple chiffré,
+  lecture) : `explication("iqle")` renvoie du Markdown ; un test vérifie que chaque KPI en a une.
+- `tev_compare` : paramètre `b_by` pour comparer un CAI à sa sculpture (ou famille…) sans lui
+  (`by="reference", a="753125", b_by="sculpture"` ; B ne contient jamais A) ; la détection d'écart devient
+  une option `drift` (éteinte par défaut ; `compare_tev(..., drift=True)` garde l'ancien comportement).
+- `presentation.tev_compare_recap(res, returns, freq)` : retours par période de A et de B côte à côte.
+- Titre du graphe TEV : « TEV - ref 2025Q2 » (le libellé de la valeur clé ne change pas).
+- `presentation.tev_recap(returns, freq="M"|"Q")` : tableau qui accompagne la TEV, retours par mois ou trimestre
+  comptés par date de retour et par date de fabrication (périodes vides à 0).
+- `qualikpi/presentation.py` : tableau IQLE / IQLP au format de la webapp ATB — `iqle_pivot` (TOTAL puis détail,
+  blocs SALES ou PRODUCTION / RETURNS / IQLE ou IQLP, année glissante la plus récente à droite), `iqle_couleurs`
+  (couleurs par colonne, indépendantes de l'outil d'affichage), `iqle_style` et `iqle_html` (export HTML coloré).
+
 ## 0.8.0 — 2026-12-16
 
 ### Ajouté

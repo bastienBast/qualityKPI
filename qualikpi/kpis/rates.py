@@ -312,20 +312,26 @@ def law_l_scores(table: pd.DataFrame, sales: str = "sales", returns: str = "retu
         "rank_by_abs": {"type": "boolean", "default": True,
                         "description": "Classer sur |FctL| (True) ou sur FctL (False)."},
         "how": {"type": "string", "enum": ["outer", "inner"], "default": "outer"},
+        "highlight": {"type": ["string", "number", "array", "null"], "default": None,
+                      "description": "Élément(s) de 'by' mis en évidence (bulle jaune) sur le graphe."},
         "as_of": AS_OF,
     },
 )
 def law_l(returns: pd.DataFrame, sales: pd.DataFrame | None = None, production: pd.DataFrame | None = None,
-          by="family", ref_quarter=None, exposure: str = "sales", sales_threshold: float = 1000,
-          ddof: int = 1, rank_by_abs: bool = True, how: str = "outer", as_of=None) -> KPIResult:
+          by=None, ref_quarter=None, exposure: str = "sales", sales_threshold: float = 1000,
+          ddof: int = 1, rank_by_abs: bool = True, how: str = "outer", highlight=None, as_of=None) -> KPIResult:
     """Loi L sur le tableau IQLE de la dernière année glissante.
 
     Comme dans l'appli ATB, les entrées sont les valeurs IQLE arrondies à l'unité :
     ventes = moyenne des 3 dernières fenêtres de ventes, retours et ppM de la fenêtre la plus récente.
+
+    Graphe (comme l'appli ATB) : nuage log-log ppM × retours, une bulle par élément (taille ∝ √ventes, numéro =
+    rang), droite des moyennes et droite +3σ ; ``highlight`` met un ou plusieurs éléments en jaune (aussi
+    possible au moment du tracé : ``res.plot(highlight="123456")``).
     """
     by = as_list(by)
     if not by:
-        raise ValueError("law_l : 'by' est obligatoire (ex. by='reference').")
+        raise ValueError("law_l : 'by' est obligatoire : la maille à comparer (ex. by='reference' ou by='pcp').")
     exp_df, _ = _exposure_frame(exposure, sales, production, "law_l")
     ref = _resolve_ref(ref_quarter, returns["return_date"], as_of=as_of)
     t, warnings = iqle_frame(returns, exp_df, ref, by, n_windows=1, how=how, include_total=False)
@@ -333,12 +339,28 @@ def law_l(returns: pd.DataFrame, sales: pd.DataFrame | None = None, production: 
     base["sales"] = t["sales_avg3"].round(0)
     base["returns"] = t["returns"].round(0)
     base["ppm"] = t["ppm"].round(0)
-    out, p = law_l_scores(base, sales_threshold=sales_threshold, ddof=ddof, rank_by_abs=rank_by_abs)
+    sans_retour = None
+    try:
+        out, p = law_l_scores(base, sales_threshold=sales_threshold, ddof=ddof, rank_by_abs=rank_by_abs)
+    except ValueError:
+        # aucun retour (µRet = 0) dans la dernière année glissante pour les éléments du périmètre :
+        # pas de droite des moyennes possible. On renvoie le tableau (sans score) et une explication.
+        out, p = law_l_scores(base, sales_threshold=float("inf"), ddof=ddof, rank_by_abs=rank_by_abs)
+        out["in_scope"] = (pd.to_numeric(base["sales"], errors="coerce") > sales_threshold) \
+            & base["returns"].notna() & base["ppm"].notna()
+        p["n_elements"] = int(out["in_scope"].sum())
+        fin = ref.end_time.to_period("M")
+        sans_retour = (f"Aucun retour sur la dernière année glissante ({(fin - 11).strftime('%Y-%m')} → "
+                       f"{fin.strftime('%Y-%m')}) pour les {p['n_elements']} éléments au-dessus du seuil de ventes "
+                       f"({sales_threshold:g}) : µRet = 0, la loi L n'est pas calculable. Choisis un ref_quarter "
+                       f"plus ancien (actuellement {ref}) ou vérifie les retours du périmètre.")
     out["sales"] = out["sales"].astype("Int64")
     out["returns"] = out["returns"].astype("Int64")
     out = out.sort_values("rank", na_position="last").reset_index(drop=True)
     high = out[out["fct_l"] >= 2]
-    if p["n_elements"] < 2:
+    if sans_retour:
+        p["headline"] = "Loi L non calculable : aucun retour sur la dernière année glissante."
+    elif p["n_elements"] < 2:
         p["headline"] = "Loi L non calculable : moins de deux éléments au-dessus du seuil de ventes."
     elif len(high):
         p["headline"] = (f"{len(high)} {by[0]} à plus de 2 σL au-dessus de la droite des moyennes : "
@@ -346,7 +368,9 @@ def law_l(returns: pd.DataFrame, sales: pd.DataFrame | None = None, production: 
                                      high[[by[0], "fct_l"]].head(3).values) + ".")
     else:
         p["headline"] = f"Aucun {by[0]} à plus de 2 σL au-dessus de la droite des moyennes ({p['n_elements']} éléments)."
-    if p["n_elements"] == 0:
+    if sans_retour:
+        warnings.append(sans_retour)
+    elif p["n_elements"] == 0:
         warnings.append(f"Aucun groupe au-dessus du seuil de ventes ({sales_threshold}).")
     elif p["n_elements"] < 2:
         warnings.append("Un seul groupe dans le périmètre : σL et FctL ne sont pas calculables.")
@@ -354,7 +378,10 @@ def law_l(returns: pd.DataFrame, sales: pd.DataFrame | None = None, production: 
                      dict(by=by, ref_quarter=str(ref), exposure=exposure, sales_threshold=sales_threshold,
                           ddof=ddof, rank_by_abs=rank_by_abs),
                      meta={"ref_quarter": str(ref), **p},
-                     plot_defaults={"kind": "scatter", "x": "returns", "y": "ppm", "color": by[0]},
+                     plot_defaults={"kind": "law_l", "by": by[0], "mu_ret": p["mu_ret"], "mu_ppm": p["mu_ppm"],
+                                    "sigma_ret": p["sigma_ret"], "sales_threshold": sales_threshold,
+                                    "highlight": highlight, "rate_label": "IQLE" if exposure == "sales" else "IQLP",
+                                    "title": f"Loi L — {'ventes' if exposure == 'sales' else 'production'} ({ref})"},
                      warnings=warnings)
 
 
@@ -576,7 +603,8 @@ def tev(returns: pd.DataFrame, sales: pd.DataFrame | None = None, production: pd
     if not parts:
         return KPIResult("tev", pd.DataFrame(columns=cols), None, "ppM", "TEV", "",
                          dict(ref_quarter=str(ref), exposure=exposure, extra_age=extra_age),
-                         plot_defaults={"kind": "tev", "x": "age", "y": "cum_ppm", "color": "cohort_year"},
+                         plot_defaults={"kind": "tev", "x": "age", "y": "cum_ppm", "color": "cohort_year",
+                                        "title": f"TEV - ref {ref}"},
                          warnings=warnings + ["Aucune donnée sur l'horizon."])
     curve = pd.concat(parts, ignore_index=True)
     ret = by_age.rename("returns").reset_index()
@@ -607,7 +635,7 @@ def tev(returns: pd.DataFrame, sales: pd.DataFrame | None = None, production: pd
     params = dict(ref_quarter=str(ref), exposure=exposure, extra_age=extra_age)
     meta = {"ref_quarter": str(ref), "complete_until": str(ref - 4 + extra_age),
             "returns_until": str(ref + extra_age), "limits": limits, "quarters": quarters}
-    plot = {"kind": "tev", "x": "age", "y": "cum_ppm", "color": "cohort_year"}
+    plot = {"kind": "tev", "x": "age", "y": "cum_ppm", "color": "cohort_year", "title": f"TEV - ref {ref}"}
     if drift:
         curve, bubbles = tev_drift(curve, ratio_threshold=drift_ratio, alpha=drift_alpha,
                                    min_returns=drift_min_returns, persistence=drift_persistence)

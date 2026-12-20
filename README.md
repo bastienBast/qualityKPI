@@ -204,8 +204,9 @@ Exemple complet : `examples/exemple_analyses.py`.
 
 La table des retours peut porter des centaines de critères (une colonne par critère : pays, constructeur, véhicule,
 kilométrage, usage, client…). Ces critères ne sont connus que sur les retours : on compare donc la **composition** des
-retours d'une cible (`by="reference"`, `target="123456"`) à celle de sa référence (par défaut les autres références de
-la même famille, `within="family"`).
+retours d'une cible (`by="reference"`, `target="123456"`) à celle de sa référence : par défaut tous les autres retours ;
+avec `within="pcp"` (ou toute autre colonne de regroupement présente dans vos données), les autres références du même
+groupe. La librairie n'impose aucun nom de maille : `by` et `within` acceptent n'importe quelle colonne.
 
 ```python
 q.criteria_screening(target="123456")      # quels critères distinguent ses retours (corrigé pour le nombre de tests)

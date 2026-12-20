@@ -6,10 +6,13 @@ Lancement (depuis la racine du projet, venv activé) :
 
 Chaque écriture : aperçu d'abord, case de confirmation, une transaction, une entrée dans
 sandbox/journal/ (bouton « Annuler » dans l'onglet Journal). Le cache du banc est vidé après chaque écriture.
+
+Aussi disponible dans l'appli globale (banc + données de test) : streamlit run sandbox/app.py
 """
 from __future__ import annotations
 
 import getpass
+import os
 import pathlib
 import sys
 import traceback
@@ -24,7 +27,10 @@ import donnees_test as dtst  # noqa: E402
 import exploration as expl  # noqa: E402
 import oracle  # noqa: E402
 
-st.set_page_config(page_title="Données de test qualikpi", page_icon="🧪", layout="wide")
+#: lancé depuis sandbox/app.py : la config de page et le mot de passe sont gérés là-bas
+APPLI_GLOBALE = os.environ.get("QUALIKPI_APPLI_GLOBALE") == "1"
+if not APPLI_GLOBALE:
+    st.set_page_config(page_title="Données de test qualikpi", page_icon="🧪", layout="wide")
 
 
 def _refuser_getpass(*_args, **_kwargs):
@@ -66,14 +72,17 @@ def total_mensuel(df: pd.DataFrame, colonnes: list[str]) -> pd.Series:
 
 # ============================================================================ barre latérale
 with st.sidebar:
-    st.header("Connexion")
-    st.caption(f"Schéma : **{oracle.SCHEMA}** — utilisateur : **{oracle.USER}**")
-    mdp = st.text_input("Mot de passe Oracle", type="password")
-    if mdp:
-        oracle._password = mdp
-    st.divider()
+    if APPLI_GLOBALE:
+        mdp = oracle._password
+    else:
+        st.header("Connexion")
+        st.caption(f"Schéma : **{oracle.SCHEMA}** — utilisateur : **{oracle.USER}**")
+        mdp = st.text_input("Mot de passe Oracle", type="password")
+        if mdp:
+            oracle._password = mdp
+        st.divider()
     st.markdown("**Rappel** : toutes les écritures sont journalisées et annulables (onglet Journal). "
-                "Le cache du banc de débogage est vidé après chaque écriture.")
+                "Le banc de débogage recharge ses données après chaque écriture.")
 
 st.title("🧪 Données de test — base de recette")
 if not mdp:

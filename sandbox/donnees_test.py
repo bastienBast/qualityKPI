@@ -450,7 +450,13 @@ def _python(v):
     return v
 
 
+#: augmente à chaque écriture en base : dans l'appli globale, le banc recharge ses données quand il change
+VERSION_DONNEES = 0
+
+
 def _vider_cache() -> None:
+    global VERSION_DONNEES
+    VERSION_DONNEES += 1
     if CACHE.exists():
         for f in CACHE.glob("*.pkl"):
             f.unlink()
@@ -614,3 +620,4 @@ def annuler(nom_fichier: str) -> int:
         pickle.dump(entree, fh)
     _vider_cache()
     return n
+

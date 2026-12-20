@@ -19,10 +19,14 @@ def q(data):
     return QualityKPI(**data)
 
 
+#: KPI qui comparent des groupes : la maille est obligatoire (pas de valeur par défaut cachée)
+MAILLE = {"law_l": {"by": "family"}, "mix_rate": {"by": "family"}, "tev_compare": {"by": "family"}}
+
+
 # ------------------------------------------------------------------ socle
 def test_all_kpis_run_and_serialize(q):
     for name in q.available:
-        res = q.compute(name)
+        res = q.compute(name, **MAILLE.get(name, {}))
         assert isinstance(res, KPIResult)
         payload = json.dumps(res.to_dict())          # doit être sérialisable (agents)
         assert name in payload
@@ -32,8 +36,18 @@ def test_all_kpis_run_and_serialize(q):
 
 
 def test_summary_has_no_errors(q):
-    s = q.summary()
+    s = q.summary(params=MAILLE)
     assert (s["error"] == "").all(), s[s["error"] != ""]
+
+
+def test_maille_obligatoire_sans_defaut_cache(q):
+    """Aucun KPI ne suppose une colonne « family » : la maille de comparaison doit être donnée."""
+    for name in MAILLE:
+        with pytest.raises(ValueError, match="obligatoire"):
+            q.compute(name)
+    # le dive-in compare par défaut à tous les autres retours (within=None)
+    res = q.criteria_screening(by="reference")
+    assert res.meta["reference_label"] == "autres reference"
 
 
 def test_ppm_matches_manual(q, data):
@@ -173,7 +187,7 @@ def test_plot_if_plotly(q):
 # ------------------------------------------------------------------ galerie / figures sans plotly
 def test_plotly_dict_for_all(q):
     for name in q.available:
-        d = q.compute(name).to_plotly_dict()
+        d = q.compute(name, **MAILLE.get(name, {})).to_plotly_dict()
         assert d["data"] and "layout" in d
         json.dumps(d)
 
@@ -188,3 +202,23 @@ def test_gallery(tmp_path):
     import re
     sections = re.findall(r"<section.*?</section>", page, flags=re.S)
     assert not [x for x in sections if "class='err'" in x]
+
+
+def test_codes_cai_en_chiffres_restent_des_categories():
+    """CAI '753125' : axe en catégories (une barre par code), pas un axe numérique 600k…900k."""
+    from qualikpi.datasets import make_synthetic
+    from qualikpi.viz import axes_codes_en_categories
+
+    t = make_synthetic(seed=0)
+    r = t["returns"].copy()
+    codes = {c: str(600000 + 1000 * i) for i, c in enumerate(sorted(r["reference"].unique()))}
+    r["reference"] = r["reference"].map(codes)
+    res = QualityKPI(returns=r).risk_priority(by="reference")
+    fig = res.to_plotly_dict()
+    assert fig["layout"]["xaxis"]["type"] == "category"
+    # un axe déjà typé (log, date) n'est pas touché ; des dates ou des nombres ne deviennent pas des catégories
+    f = axes_codes_en_categories({"data": [{"type": "scatter", "x": ["2024-01-01", "2024-02-01"], "y": [1, 2]},
+                                           {"type": "bar", "x": ["001", "400"], "y": [3, 4], "xaxis": "x2"}],
+                                  "layout": {"yaxis": {"type": "log"}}})
+    assert "type" not in f["layout"].get("xaxis", {}) and f["layout"]["xaxis2"]["type"] == "category"
+    assert f["layout"]["yaxis"]["type"] == "log"

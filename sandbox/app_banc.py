@@ -5,6 +5,8 @@ Lancement (depuis la racine du projet, venv activé) :
 
 Les données viennent des requêtes de sandbox/sql/ (via donnees_sql.py) ou des données synthétiques
 de la librairie. Rien n'est écrit en base.
+
+Aussi disponible dans l'appli globale (banc + données de test) : streamlit run sandbox/app.py
 """
 from __future__ import annotations
 
@@ -19,11 +21,16 @@ import streamlit as st
 ICI = pathlib.Path(__file__).parent
 sys.path.insert(0, str(ICI))
 
+import os  # noqa: E402
+
 from qualikpi import QualityKPI  # noqa: E402
 from qualikpi.datasets import make_synthetic  # noqa: E402
 from qualikpi.registry import REGISTRY  # noqa: E402
 
-st.set_page_config(page_title="Banc qualikpi", page_icon="🔧", layout="wide")
+#: lancé depuis sandbox/app.py : la config de page, le mot de passe et le titre de l'onglet sont gérés là-bas
+APPLI_GLOBALE = os.environ.get("QUALIKPI_APPLI_GLOBALE") == "1"
+if not APPLI_GLOBALE:
+    st.set_page_config(page_title="Banc qualikpi", page_icon="🔧", layout="wide")
 
 # ============================================================================ réglages
 #: KPI qui ont besoin d'un dénominateur : ventes OU production (au moins une des deux)
@@ -36,6 +43,22 @@ KPI_COMPARAISON = {"iqle", "law_l", "tev_compare", "funnel", "mix_rate", "cusum"
                    "criteria_correlation", "returns_flow", "concentration"}
 
 COLONNES_DATE = {"returns": "return_date", "sales": "period", "production": "prod_date"}
+
+#: Nom affiché des colonnes canoniques (alias des requêtes SQL) dans les tableaux métier
+NOMS_AFFICHES = {"reference": "CAI", "pcp": "PCP", "sculpture": "Sculpture", "family": "Famille", "site": "Usine",
+                 "market": "Pays", "country_l": "Pays (libellé)", "region": "Région", "region_l": "Région (libellé)"}
+
+#: Niveaux auxquels on peut choisir l'élément analysé (s'ils existent dans les retours chargés)
+NIVEAUX = ["reference", "pcp", "sculpture", "family"]
+
+#: Niveau choisi dans la barre latérale (colonne des données) — fixé plus bas, avant tout calcul
+NIVEAU = "reference"
+
+
+def lib(niveau: str | None = None) -> str:
+    """Libellé du niveau : CAI, PCP, Sculpture…"""
+    n = niveau or NIVEAU
+    return NOMS_AFFICHES.get(n, n)
 NOMS_TABLES = {"returns": "Retours", "sales": "Ventes", "production": "Production"}
 
 
@@ -49,8 +72,11 @@ def _refuser_getpass(*_args, **_kwargs):
 
 
 @st.cache_resource(show_spinner="Chargement des données…")
-def charger_oracle(params_json: str, rafraichir: int) -> tuple[dict, dict]:
-    """Exécute les 3 requêtes SQL (ou relit leur cache disque). Renvoie (tables, SQL exécutés)."""
+def charger_oracle(params_json: str, rafraichir: int, version_donnees: int = 0) -> tuple[dict, dict]:
+    """Exécute les 3 requêtes SQL (ou relit leur cache disque). Renvoie (tables, SQL exécutés).
+
+    ``version_donnees`` change à chaque écriture faite par l'onglet Données de test : les données sont rechargées.
+    """
     import getpass
 
     import donnees_sql
@@ -79,8 +105,8 @@ def charger_synthetique() -> dict:
 
 
 def filtrer_cai(tables: dict, cai: str) -> dict:
-    """Garde les lignes du CAI dans chaque table qui a une colonne reference."""
-    return {n: (t[t["reference"] == cai] if "reference" in t.columns else t) for n, t in tables.items()}
+    """Garde les lignes de l'élément choisi (CAI, PCP…) dans chaque table qui a la colonne du niveau."""
+    return {n: (t[t[NIVEAU] == cai] if NIVEAU in t.columns else t) for n, t in tables.items()}
 
 
 # ============================================================================ paramètres du KPI
@@ -99,9 +125,32 @@ def _types(info: dict) -> list:
     return t if isinstance(t, list) else [t]
 
 
+def aide_saisie(info: dict, defaut) -> str:
+    """Ce qu'il faut taper dans le champ, selon le type attendu par le paramètre."""
+    types = set(_types(info)) - {"null"}
+    exemple = json.dumps(defaut, ensure_ascii=False) if defaut is not None else None
+    if types <= {"number", "integer"}:
+        quoi = "un nombre entier" if types == {"integer"} else "un nombre (point ou virgule décimale)"
+        return f"Saisis {quoi}{', ex. ' + exemple if exemple else ''}. Vide = défaut."
+    if "array" in types:
+        return "Une valeur, ou plusieurs séparées par des virgules (a, b, c ou [1, 3, 5]). Vide = défaut."
+    return f"Saisis un texte{', ex. ' + exemple if exemple else ''}. Vide = défaut."
+
+
 def _lire_valeur(texte: str, info: dict):
     """Texte saisi -> valeur Python (nombre, liste, booléen, null ou texte)."""
     texte = texte.strip()
+    if set(_types(info)) - {"null"} <= {"number", "integer"}:
+        try:   # 1,5 ou 1.5
+            v = float(texte.replace(",", "."))
+            return int(v) if "integer" in _types(info) and v.is_integer() else v
+        except ValueError:
+            pass
+    if "string" in _types(info) and not texte.startswith("[") and texte.lower() not in ("null", "true", "false"):
+        # code (CAI, pays…) : 753125 reste le texte '753125', pas le nombre
+        if "array" in _types(info) and "," in texte:
+            return [v.strip() for v in texte.split(",") if v.strip()]
+        return texte
     try:
         return json.loads(texte)
     except json.JSONDecodeError:
@@ -110,12 +159,16 @@ def _lire_valeur(texte: str, info: dict):
         return texte
 
 
-def formulaire_parametres(nom: str, pre_remplis: dict, cle: str) -> dict:
+def formulaire_parametres(nom: str, pre_remplis: dict, cle: str, mailles: list[str] | None = None) -> dict:
     """Un champ par paramètre du KPI. Champ vide = valeur par défaut de la librairie (non passée)."""
     params = {}
     for p, info in REGISTRY[nom].params.items():
+        if p in PARAMS_AU_TRACE:
+            continue   # réglé dans l'onglet Graphe, sans recalcul
         defaut = defaut_reel(nom, p)
         aide = info.get("description", "")
+        if p in ("by", "b_by", "within", "rows", "cols", "parent") and mailles:
+            aide += f"  — Colonnes disponibles : {', '.join(mailles)}."
         libelle = f"{p}  (défaut : {json.dumps(defaut, ensure_ascii=False)})"
         k = f"{cle}_{p}"
         if p in pre_remplis:
@@ -137,29 +190,90 @@ def formulaire_parametres(nom: str, pre_remplis: dict, cle: str) -> dict:
             init = pre_remplis.get(p)
             texte = st.text_input(libelle, value="" if init is None else (
                 init if isinstance(init, str) else json.dumps(init, ensure_ascii=False)),
-                help=aide + "  — Laisser vide = défaut. Listes : a, b, c ou [1, 3, 5].", key=k)
+                help=aide + "  — " + aide_saisie(info, defaut), key=k)
             if texte.strip():
                 params[p] = _lire_valeur(texte, info)
     return params
 
 
+#: paramètres de mise en forme du graphe : réglés dans l'onglet Graphe (res.plot(...)), pas dans le formulaire
+PARAMS_AU_TRACE = {"highlight"}
+
+
+def valeur_du_cai(tables: dict, cai: str, maille: str | None):
+    """Valeur de la maille qui correspond à l'élément choisi (lui-même si la maille est le niveau choisi)."""
+    if not maille:
+        return None
+    if maille == NIVEAU:
+        return cai
+    r = tables.get("returns", pd.DataFrame())
+    if maille not in r.columns or NIVEAU not in r.columns:
+        return None
+    v = r.loc[r[NIVEAU] == cai, maille].dropna()
+    return None if v.empty else v.mode().iloc[0]
+
+
+def choix_surbrillance(res, params: dict, cai: str, tables: dict, cle: str):
+    """Case « mettre en jaune » + liste des éléments affichés sur le graphe. Renvoie la valeur choisie ou None."""
+    maille = params.get("by")
+    maille = maille[0] if isinstance(maille, (list, tuple)) else maille
+    t = res.table
+    if not maille or maille not in t.columns:
+        return None
+    affiches = t
+    if {"in_scope", "returns", "ppm"} <= set(t.columns):
+        affiches = t[t["in_scope"].fillna(False).astype(bool) & (t["returns"] > 0) & (t["ppm"] > 0)]
+    valeurs = sorted(affiches[maille].dropna().astype(str).unique().tolist())
+    if not valeurs:
+        return None
+    c1, c2 = st.columns([1, 2])
+    actif = c1.checkbox("🟡 Mettre en surbrillance", value=False, key=f"hl_on_{cle}",
+                        help="Par défaut toutes les bulles sont bleues. Coché : la bulle choisie passe en jaune.")
+    if not actif:
+        return None
+    propose = valeur_du_cai(tables, cai, maille)
+    index = valeurs.index(str(propose)) if propose is not None and str(propose) in valeurs else 0
+    choix = c2.selectbox(f"Élément analysé ({NOMS_AFFICHES.get(maille, maille)})", valeurs, index=index,
+                         key=f"hl_val_{cle}_{maille}",
+                         help="Pré-sélection : l'élément choisi dans la barre latérale, ramené au niveau de la maille.")
+    return choix
+
+
+#: Colonnes techniques, jamais proposées comme maille
+COLONNES_TECHNIQUES = {"return_date", "prod_date", "period", "closed_date", "detection_date", "quantity", "lot_id",
+                       "return_id", "cost", "revenue", "no_fault_found"}
+
+#: KPI dont la maille de comparaison (by) est obligatoire
+MAILLE_OBLIGATOIRE = {"law_l", "mix_rate", "tev_compare"}
+
+
+def colonnes_maille(nom: str, tables: dict) -> list[str]:
+    """Colonnes présentes dans toutes les tables utilisées par le KPI (candidates pour by / within)."""
+    spec = REGISTRY[nom]
+    utilisees = [tables[t] for t in (*spec.requires, *spec.optional) if t in tables]
+    if not utilisees:
+        return []
+    communes = set.intersection(*(set(t.columns) for t in utilisees)) - COLONNES_TECHNIQUES
+    if nom == "mix_rate" and "returns" in tables:
+        # mix_rate accepte aussi une colonne des retours seuls (ex. root_cause) : contribution par valeur
+        communes |= set(tables["returns"].columns) - COLONNES_TECHNIQUES
+    return sorted(communes, key=lambda c: (c != NIVEAU, c != "reference", c))
+
+
 def pre_remplissage(nom: str, cai: str, population: bool, tables: dict) -> dict:
     """Valeurs proposées d'office pour que le KPI porte sur le CAI choisi.
 
-    On compare par CAI (reference) si toutes les tables utilisées par le KPI ont cette colonne,
-    sinon par famille si elles l'ont toutes (cas des données synthétiques), sinon on ne touche à rien.
+    Maille = le niveau choisi (CAI, PCP…) si toutes les tables utilisées par le KPI l'ont, sinon la première commune
+    (cas des données synthétiques, où les ventes n'ont pas de CAI). Aucun nom de maille n'est supposé.
     """
     spec = REGISTRY[nom]
-    utilisees = [tables[t] for t in (*spec.requires, *spec.optional) if t in tables]
-    if utilisees and all("reference" in t.columns for t in utilisees):
-        col, valeur = "reference", cai
-    elif utilisees and all("family" in t.columns for t in utilisees):
-        r = tables["returns"]
-        familles = r.loc[r["reference"] == cai, "family"].dropna()
-        col, valeur = "family", (familles.iloc[0] if not familles.empty else None)
-    else:
-        col, valeur = None, None
-    a_famille = bool(utilisees) and all("family" in t.columns for t in utilisees)
+    r = tables.get("returns", pd.DataFrame())
+    candidates = [c for c in colonnes_maille(nom, tables) if c in r.columns]
+    col = candidates[0] if candidates else None
+    valeur = None
+    if col:
+        valeurs = r.loc[r[NIVEAU] == cai, col].dropna() if NIVEAU in r.columns else pd.Series(dtype=object)
+        valeur = cai if col == NIVEAU else (valeurs.mode().iloc[0] if not valeurs.empty else None)
 
     pre = {}
     if col and valeur is not None:
@@ -167,24 +281,24 @@ def pre_remplissage(nom: str, cai: str, population: bool, tables: dict) -> dict:
             pre.update(by=col, target=valeur)
         if "a" in spec.params:
             pre.update(by=col, a=valeur)
+        if "b_by" in spec.params and col == "reference" and "sculpture" in r.columns \
+                and r.loc[r["reference"] == valeur, "sculpture"].notna().any():
+            pre["b_by"] = "sculpture"   # usage courant : le CAI contre sa sculpture, sans lui
         if "rows" in spec.params:
             pre["rows"] = col
         if "by" in spec.params and "by" not in pre and nom not in ("silence_index", "concentration"):
-            defaut_by = defaut_reel(nom, "by")
-            if population or (defaut_by == "family" and not a_famille):
-                pre["by"] = col
-    if "within" in spec.params and not a_famille:
-        pre["within"] = None
+            if population or nom == "iqle" or nom in MAILLE_OBLIGATOIRE:
+                pre["by"] = col   # iqle : TOTAL + une ligne par maille, comme le tableau ATB
     return pre
 
 
 # ============================================================================ affichage
 def surligner_cai(df: pd.DataFrame, cai: str):
-    """Met en évidence les lignes du CAI choisi (si le tableau a une colonne reference)."""
-    if "reference" not in df.columns or len(df) > 3000:
+    """Met en évidence les lignes de l'élément choisi (si le tableau a la colonne du niveau)."""
+    if NIVEAU not in df.columns or len(df) > 3000:
         return df
     return df.style.apply(
-        lambda r: ["background-color: #fff3b0; color: #000" if r["reference"] == cai else "" for _ in r], axis=1)
+        lambda r: ["background-color: #fff3b0; color: #000" if r[NIVEAU] == cai else "" for _ in r], axis=1)
 
 
 def resume_table(nom: str, df: pd.DataFrame) -> None:
@@ -222,7 +336,7 @@ def courbe_mensuelle(nom: str, df: pd.DataFrame) -> None:
 
 def bloc_entrees(tables: dict, tables_calcul: dict, cai: str, population: bool, sql_executes: dict) -> None:
     st.header("1. Données d'entrée")
-    st.caption(f"Ce que le KPI reçoit : {'tous les CAI chargés (le CAI ' + cai + ' est surligné)' if population else 'uniquement le CAI ' + cai}.")
+    st.caption(f"Ce que le KPI reçoit : {'tout le périmètre chargé (' + lib() + ' ' + cai + ' surligné)' if population else 'uniquement ' + lib() + ' ' + cai}.")
     onglets = st.tabs([f"{NOMS_TABLES[n]} ({'✅' if n in tables else '⛔ absente'})" for n in NOMS_TABLES])
     for onglet, nom in zip(onglets, NOMS_TABLES):
         with onglet:
@@ -230,13 +344,13 @@ def bloc_entrees(tables: dict, tables_calcul: dict, cai: str, population: bool, 
                 st.warning(f"Table {nom} non chargée (requête absente ou vide).")
                 continue
             complet = tables[nom]
-            du_cai = complet[complet["reference"] == cai] if "reference" in complet.columns else complet
-            if "reference" not in complet.columns:
-                st.info("Cette table n'a pas de colonne reference : elle n'est pas filtrée sur le CAI.")
-            st.subheader(f"CAI {cai}")
+            du_cai = complet[complet[NIVEAU] == cai] if NIVEAU in complet.columns else complet
+            if NIVEAU not in complet.columns:
+                st.info(f"Cette table n'a pas de colonne {NIVEAU} : elle n'est pas filtrée sur {lib()} {cai}.")
+            st.subheader(f"{lib()} {cai}")
             resume_table(nom, du_cai)
             if du_cai.empty:
-                st.error(f"Aucune ligne pour le CAI {cai} dans {nom} : les taux de ce CAI seront vides.")
+                st.error(f"Aucune ligne pour {lib()} {cai} dans {nom} : ses taux seront vides.")
             else:
                 courbe_mensuelle(nom, du_cai)
                 st.dataframe(du_cai, width="stretch", height=280)
@@ -271,10 +385,166 @@ def bloc_controle(nom: str, tables: dict, res) -> None:
               delta="identique ✅" if ok else "écart ❌", delta_color="normal" if ok else "inverse")
 
 
+
+def grille_coloree(pivot: pd.DataFrame, couleurs: dict, maille: str, suffixes: dict | None = None,
+                   cle: str = "grille") -> None:
+    """Tableau métier interactif (tri / filtre par colonne) avec les couleurs fournies par qualikpi.
+
+    AgGrid (streamlit-aggrid, déjà utilisé par la webapp ATB) : en-têtes groupés par bloc, ligne TOTAL
+    épinglée en haut (elle ne bouge pas au tri). Sans streamlit-aggrid : st.dataframe coloré, triable aussi.
+    suffixes : {bloc: texte ajouté après la valeur}, ex. {"IQLE": " ppM"}.
+    """
+    from qualikpi.presentation import TOTAL_LABEL
+
+    suffixes = suffixes or {}
+    colonnes = list(pivot.columns)
+    champs = {c: f"c{i}" for i, c in enumerate(colonnes)}
+    donnees = pivot.reset_index()
+    donnees.columns = ["maille"] + [champs[c] for c in colonnes]
+    donnees = donnees.astype(object).where(donnees.notna(), None)
+    total = donnees[donnees["maille"] == TOTAL_LABEL]
+    corps = donnees[donnees["maille"] != TOTAL_LABEL].reset_index(drop=True)
+
+    try:
+        from st_aggrid import AgGrid, JsCode
+    except ImportError:
+        AgGrid = None
+
+    if AgGrid is None:
+        st.caption("Astuce : `pip install streamlit-aggrid` pour la ligne TOTAL figée et les en-têtes groupés.")
+        plat = pivot.copy()
+        plat.columns = [f"{b} {a}" for b, a in colonnes]
+        styles = pd.DataFrame("", index=plat.index, columns=plat.columns)
+        for c, nom_plat in zip(colonnes, plat.columns):
+            coul = couleurs["colonnes"][c]
+            styles[nom_plat] = f"background-color: {coul['fond']}; color: {coul['texte']};"
+        if TOTAL_LABEL in plat.index:
+            styles.loc[TOTAL_LABEL] = (f"background-color: {couleurs['total']['fond']}; "
+                                       f"color: {couleurs['total']['texte']}; font-weight: bold;")
+        formats = {n: (lambda v, s=suffixes.get(c[0], ""): "" if pd.isna(v) else f"{v:,.0f}{s}".replace(",", " "))
+                   for c, n in zip(colonnes, plat.columns)}
+        plat.index.name = maille
+        st.dataframe(plat.style.apply(lambda _: styles, axis=None).format(formats), width="stretch")
+        return
+
+    style_total = (f"backgroundColor:'{couleurs['total']['fond']}', color:'{couleurs['total']['texte']}', "
+                   "fontWeight:'bold'")
+    def format_js(suffixe: str):
+        return JsCode("function(p){ if (p.value === null || p.value === undefined || isNaN(p.value)) return '';"
+                      f" return Math.round(p.value).toLocaleString('fr-FR') + '{suffixe}'; }}")
+
+    css, groupes = {}, []
+    for bloc in dict.fromkeys(b for b, _ in colonnes):
+        cb = couleurs["blocs"][bloc]
+        # classes CSS nommées d'après le bloc ET sa couleur : un changement (ventes -> production)
+        # crée de nouvelles classes au lieu de réutiliser l'ancienne couleur restée dans la grille
+        classe_bloc = f"hb-{bloc}-{cb['fond'][1:]}".lower()
+        css[f".{classe_bloc}"] = {"background-color": f"{cb['fond']} !important",
+                                  "color": f"{cb['texte']} !important"}
+        enfants = []
+        for c in [c for c in colonnes if c[0] == bloc]:
+            coul = couleurs["colonnes"][c]
+            classe = f"hc-{champs[c]}-{coul['fond'][1:]}".lower()
+            css[f".{classe}"] = {"background-color": f"{coul['fond']} !important",
+                                 "color": f"{coul['texte']} !important"}
+            enfants.append({
+                "field": champs[c], "headerName": c[1], "headerClass": classe, "sortable": True,
+                "filter": "agNumberColumnFilter", "type": "numericColumn",
+                "valueFormatter": format_js(suffixes.get(bloc, "")),
+                "cellStyle": JsCode("function(p){ if (p.node.rowPinned) return {" + style_total + "};"
+                                    f" return {{backgroundColor:'{coul['fond']}', color:'{coul['texte']}'}}; }}"),
+            })
+        groupes.append({"headerName": bloc, "headerClass": classe_bloc, "children": enfants})
+    css[".hm"] = {"background-color": f"{couleurs['total']['fond']} !important",
+                  "color": f"{couleurs['total']['texte']} !important"}
+    options = {
+        "columnDefs": [{"field": "maille", "headerName": maille, "pinned": "left", "headerClass": "hm",
+                        "sortable": True, "filter": True, "minWidth": 110,
+                        "cellStyle": JsCode("function(p){ if (p.node.rowPinned) return {" + style_total + "};"
+                                            " return null; }")}] + groupes,
+        "pinnedTopRowData": total.to_dict("records"),
+        # colonnes ajustées à la largeur de la page (plus de barre de défilement horizontale),
+        # en-têtes sur deux lignes si besoin ; largeur minimale pour rester lisible
+        "defaultColDef": {"resizable": True, "sortable": True, "minWidth": 80,
+                          "wrapHeaderText": True, "autoHeaderHeight": True},
+        "autoSizeStrategy": {"type": "fitGridWidth", "defaultMinWidth": 80},
+        "onFirstDataRendered": JsCode("function(p){ p.api.sizeColumnsToFit(); }"),
+        "onGridSizeChanged": JsCode("function(p){ p.api.sizeColumnsToFit(); }"),
+        "suppressMovableColumns": True,
+    }
+    AgGrid(corps, gridOptions=options, allow_unsafe_jscode=True, custom_css=css, theme="streamlit",
+           height=min(120 + 32 * (len(corps) + len(total)), 600), key=cle)
+
+
+def bloc_recap_tev(retours: pd.DataFrame, res_compare=None) -> None:
+    """Tableau qui accompagne la TEV : retours par mois / trimestre, par date de retour et par date de fab.
+
+    Avec le résultat d'une comparaison de TEV : A et B côte à côte."""
+    from qualikpi.presentation import tev_compare_recap, tev_recap
+
+    c1, c2 = st.columns([1, 3])
+    pas = c1.radio("Période", ["Mois", "Trimestre"], horizontal=True, key="pas_tev")
+    freq = "M" if pas == "Mois" else "Q"
+    c2.caption("Retours reçus par le KPI (le même périmètre que la TEV), comptés au mois ou trimestre de retour "
+               "puis au mois ou trimestre de fabrication. Un retour sans date de fabrication ne compte que dans "
+               "la première colonne.")
+    if res_compare is not None:
+        appel_affichage("from qualikpi.presentation import tev_compare_recap\n"
+                        f"recap = tev_compare_recap(res, q.tables['returns'], freq={freq!r})  # A et B côte à côte")
+        recap = tev_compare_recap(res_compare, retours, freq=freq)
+        st.dataframe(recap, width="stretch", height=min(60 + 35 * len(recap), 600))
+        for nom_bloc in recap.columns.get_level_values(0).unique():
+            st.caption(f"**{nom_bloc}** : {recap[nom_bloc].iloc[:, 0].sum():,.0f} retours · dont "
+                       f"{recap[nom_bloc].iloc[:, 1].sum():,.0f} avec une date de fabrication".replace(",", " "))
+        return
+    appel_affichage("from qualikpi.presentation import tev_recap\n"
+                    f"recap = tev_recap(q.tables['returns'], freq={freq!r})   # DataFrame : une ligne par période")
+    recap = tev_recap(retours, freq=freq)
+    c1, c2 = st.columns([2, 3])
+    with c1:
+        st.dataframe(recap, width="stretch", height=min(40 + 35 * len(recap), 600))
+        st.caption(f"Total : {recap.iloc[:, 0].sum():,.0f} retours · dont {recap.iloc[:, 1].sum():,.0f} avec une "
+                   "date de fabrication".replace(",", " "))
+    with c2:
+        st.bar_chart(recap, height=400, stack=False)
+
+
+def bloc_tableau_iqle(res, params: dict) -> None:
+    """Tableau IQLE / IQLP au format ATB : TOTAL puis détail, blocs volume / retours / taux colorés, triable."""
+    from qualikpi.presentation import iqle_couleurs, iqle_pivot, iqle_style
+
+    by = res.params.get("by") or []
+    maille = " / ".join(NOMS_AFFICHES.get(b, b) for b in by) or "Périmètre"
+    c1, c2 = st.columns([1, 3])
+    sens = c1.radio("Année glissante la plus récente", ["à droite", "à gauche"], key="sens_iqle")
+    c2.caption("Clique sur un en-tête pour trier ; la ligne TOTAL reste en haut. Ligne TOTAL : paramètre "
+               "include_total du KPI. Volumes = ventes ou production de chaque année glissante ; le taux divise "
+               "les retours par la moyenne des volumes des 3 dernières années glissantes. Teinte la plus foncée "
+               "= année la plus récente.")
+    inc = params.get("include_total", True)
+    appel_affichage(
+        "from qualikpi.presentation import iqle_pivot, iqle_couleurs, iqle_style\n"
+        f"pivot = iqle_pivot(res, include_total={inc!r}, sort='ppm', maille={maille!r}, "
+        f"recent_first={sens == 'à gauche'!r})\n"
+        "couleurs = iqle_couleurs(pivot)        # couleurs par bloc / colonne, pour une grille (AgGrid…)\n"
+        "html = iqle_style(pivot).to_html()     # version HTML colorée (mail, rapport)")
+    pivot = iqle_pivot(res, include_total=inc, sort="ppm", maille=maille,
+                       recent_first=sens == "à gauche")
+    taux = pivot.attrs.get("taux", "IQLE")
+    grille_coloree(pivot, iqle_couleurs(pivot), maille, suffixes={taux: " ppM"}, cle=f"iqle_{taux}_{sens}")
+    st.download_button("⬇️ Télécharger le tableau (HTML coloré, pour un mail ou un rapport)",
+                       iqle_style(pivot).to_html(), file_name="tableau_iqle.html", mime="text/html")
+
+
+def appel_affichage(code: str) -> None:
+    """Montre le code qui produit l'affichage juste en dessous (à reprendre tel quel dans la webapp)."""
+    st.code(code, language="python")
+
+
 def bloc_resultat(nom: str, q: QualityKPI, params: dict, cai: str, tables: dict) -> None:
     st.header("2. Appel")
     arguments = ", ".join(f"{k}={v!r}" for k, v in params.items())
-    st.code(f"q.compute({nom!r}{', ' + arguments if arguments else ''})", language="python")
+    st.code(f"res = q.compute({nom!r}{', ' + arguments if arguments else ''})", language="python")
 
     st.header("3. Résultat")
     spec = REGISTRY[nom]
@@ -298,6 +568,7 @@ def bloc_resultat(nom: str, q: QualityKPI, params: dict, cai: str, tables: dict)
             st.code(traceback.format_exc())
         return
 
+    appel_affichage("res.label, res.value, res.unit   # valeur clé\nres.warnings                    # alertes")
     c1, c2 = st.columns([1, 3])
     valeur = "—" if res.value is None or pd.isna(res.value) else f"{res.value:,.4g}".replace(",", " ")
     c1.metric(res.label or nom, f"{valeur} {res.unit}")
@@ -309,23 +580,57 @@ def bloc_resultat(nom: str, q: QualityKPI, params: dict, cai: str, tables: dict)
 
     bloc_controle(nom, q.tables, res)
 
-    o_graphe, o_tableau, o_meta, o_params = st.tabs(
-        ["📈 Graphe", f"📋 Tableau ({len(res.table)} lignes)", "ℹ️ Infos complémentaires", "⚙️ Paramètres effectifs"])
+    noms_onglets = ["📈 Graphe", f"📋 Tableau ({len(res.table)} lignes)", "ℹ️ Infos complémentaires",
+                    "⚙️ Paramètres effectifs", "📖 Comprendre le KPI"]
+    if nom == "iqle":
+        noms_onglets.insert(0, f"🧾 Tableau {res.meta.get('indicator', 'IQLE')} (format ATB)")
+    if nom in ("tev", "tev_compare"):
+        noms_onglets.insert(1, "🧾 Retours par période")
+    onglets = list(st.tabs(noms_onglets))
+    if nom == "iqle":
+        with onglets[0]:
+            bloc_tableau_iqle(res, params)
+        onglets = onglets[1:]
+    if nom in ("tev", "tev_compare"):
+        with onglets.pop(1):
+            bloc_recap_tev(q.tables["returns"], res if nom == "tev_compare" else None)
+    o_graphe, o_tableau, o_meta, o_params, o_explication = onglets
+    with o_explication:
+        from qualikpi.explications import explication
+
+        appel_affichage(f"from qualikpi.explications import explication\ntexte = explication({nom!r})   # Markdown")
+        st.markdown(explication(nom) or "_Pas encore d'explication pour ce KPI._")
     with o_graphe:
         try:
-            st.plotly_chart(res.plot(), width="stretch")
+            surbrillance = None
+            if "highlight" in spec.params:
+                surbrillance = choix_surbrillance(res, params, cai, tables, cle=nom)
+            arg = f"highlight={surbrillance!r}" if surbrillance is not None else ""
+            appel_affichage(f"fig = res.plot({arg})                # figure Plotly (Streamlit : st.plotly_chart(fig))\n"
+                            f"fig_json = res.to_plotly_dict({arg})  # même figure en dict JSON, sans plotly (front, API)")
+            st.plotly_chart(res.plot(highlight=surbrillance) if surbrillance is not None else res.plot(),
+                            width="stretch")
         except Exception as exc:  # noqa: BLE001
             st.info(f"Pas de graphe : {exc}")
     with o_tableau:
+        appel_affichage("res.table   # DataFrame pandas (une ligne par élément / période)")
         st.dataframe(surligner_cai(res.table, cai), width="stretch", height=450)
     with o_meta:
+        appel_affichage("res.meta    # dict : constantes du calcul, phrase de synthèse (headline)…")
         st.json(res.meta if res.meta else {}, expanded=True)
     with o_params:
+        appel_affichage("res.params  # dict : paramètres réellement utilisés (défauts compris)")
         st.json(res.params if res.params else {}, expanded=True)
 
 
 # ============================================================================ page
 st.title("🔧 Banc de débogage qualikpi")
+if APPLI_GLOBALE:
+    import donnees_test
+
+    if donnees_test.VERSION_DONNEES:
+        st.caption(f"Données rechargées après la dernière écriture en base ({donnees_test.VERSION_DONNEES} écriture(s) "
+                   "depuis le lancement de l'appli).")
 
 with st.sidebar:
     st.header("Données")
@@ -338,7 +643,10 @@ with st.sidebar:
         date_debut = st.text_input("Retours depuis (AAAA-MM-JJ)", defauts.get("date_debut") or "2015-01-01")
         date_fin = st.text_input("Retours jusqu'au (AAAA-MM-JJ)", defauts.get("date_fin") or "2099-12-31")
         cais_charges = st.text_input("CAI chargés (vide = tous ; sinon 753125,552938)", defauts.get("cais") or "")
-        mdp = st.text_input("Mot de passe Oracle (si le cache n'est plus à jour)", type="password")
+        pcps_charges = st.text_input("PCP chargés (vide = tous ; se cumule avec les CAI)", defauts.get("pcps") or "",
+                                     help="Pour comparer les CAI d'une famille : saisis son PCP et vide les CAI.")
+        mdp = None if APPLI_GLOBALE else st.text_input("Mot de passe Oracle (si le cache n'est plus à jour)",
+                                                         type="password")
         if "rafraichir" not in st.session_state:
             st.session_state.rafraichir = 0
         if st.button("🔄 Relancer les requêtes (ignorer le cache)"):
@@ -348,10 +656,12 @@ with st.sidebar:
 
             oracle._password = mdp
         params_sql = dict(defauts, date_debut=date_debut, date_fin=date_fin,
-                          cais=cais_charges.replace(" ", "") or None)
+                          cais=cais_charges.replace(" ", "") or None, pcps=pcps_charges.replace(" ", "") or None)
         try:
+            import donnees_test
+
             tables, sql_executes = charger_oracle(json.dumps(params_sql, sort_keys=True, default=str),
-                                                  st.session_state.rafraichir)
+                                                  st.session_state.rafraichir, donnees_test.VERSION_DONNEES)
         except MotDePasseManquant as exc:
             st.error(str(exc))
             st.stop()
@@ -366,8 +676,12 @@ with st.sidebar:
         st.stop()
 
     st.header("Analyse")
-    volumes = tables["returns"].groupby("reference")["quantity"].sum().sort_values(ascending=False)
-    cai = st.selectbox("CAI", volumes.index.tolist(),
+    niveaux = [n for n in NIVEAUX if n in tables["returns"].columns and tables["returns"][n].notna().any()]
+    NIVEAU = st.radio("Niveau d'analyse", niveaux, horizontal=True, format_func=lib, key="niveau",
+                      help="Niveau de l'élément analysé et de la maille proposée (by). PCP et sculpture viennent "
+                           "du référentiel BI1_R_CAI.")
+    volumes = tables["returns"].groupby(NIVEAU)["quantity"].sum().sort_values(ascending=False)
+    cai = st.selectbox(lib(), volumes.index.tolist(), key=f"element_{NIVEAU}",
                        format_func=lambda c: f"{c}  —  {volumes[c]:,.0f} retours".replace(",", " "))
 
     specs = sorted(REGISTRY.values(), key=lambda s: (s.category, s.label))
@@ -375,15 +689,16 @@ with st.sidebar:
                        format_func=lambda n: f"{REGISTRY[n].category} · {REGISTRY[n].label}  ({n})")
 
     population = st.radio(
-        "Calcul sur", ["Tous les CAI chargés", f"Le CAI {cai} seul"],
+        "Calcul sur", ["Tout le périmètre chargé", f"{lib()} {cai} seul"],
         index=0 if nom in KPI_COMPARAISON else 1,
-        help="Les KPI de comparaison (loi L, IQLE, funnel, dive-in…) ont besoin des autres CAI.",
-    ).startswith("Tous")
+        help="Les KPI de comparaison (loi L, IQLE, funnel, dive-in…) ont besoin des autres éléments.",
+    ).startswith("Tout")
 
     tables_calcul = tables if population else filtrer_cai(tables, cai)
     with st.expander("Paramètres du KPI", expanded=True):
         params = formulaire_parametres(nom, pre_remplissage(nom, cai, population, tables_calcul),
-                                       cle=f"{nom}_{cai}_{population}")
+                                       mailles=colonnes_maille(nom, tables_calcul),
+                                       cle=f"{nom}_{NIVEAU}_{cai}_{population}")
 
 # ---------------------------------------------------------------------------- en-tête du KPI
 spec = REGISTRY[nom]
@@ -397,7 +712,7 @@ else:
     besoins += [f"{'✅' if t in tables_calcul else '➖'} {t} (facultative)" for t in spec.optional]
 st.markdown("**Tables :** " + " · ".join(besoins))
 if not population and nom in KPI_COMPARAISON:
-    st.info("Ce KPI compare le CAI aux autres : choisis « Tous les CAI chargés » dans la barre latérale.")
+    st.info(f"Ce KPI compare {lib()} {cai} aux autres : choisis « Tout le périmètre chargé » dans la barre latérale.")
 
 tables_calcul = {n: t for n, t in tables_calcul.items() if not t.empty}
 bloc_entrees(tables, tables_calcul, cai, population, sql_executes)

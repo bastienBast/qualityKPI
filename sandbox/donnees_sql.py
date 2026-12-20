@@ -37,11 +37,12 @@ PARAMS = {
     "date_debut": "2015-01-01",   # retours : date de retour minimale
     "date_fin": "2099-12-31",     # retours : date de retour maximale
     "cais": None,                 # None = tous les CAI ; sinon "753125" ou "753125,552938"
+    "pcps": None,                 # None = tous les PCP ; sinon "PCP1" ou "PCP1,PCP2" (se cumule avec cais)
     "ym_debut": 199001,           # ventes / production : mois minimal (AAAAMM)
 }
 
 #: CAI étudié par le dive-in et le bilan. None = le CAI qui a le plus de retours.
-CAI_CIBLE = "753125" # None
+CAI_CIBLE = None
 
 #: Valeurs qui veulent dire « non renseigné » dans les tables BI1
 VALEURS_VIDES = ["#", "*", "?", ""]

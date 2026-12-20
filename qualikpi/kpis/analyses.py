@@ -139,16 +139,20 @@ def funnel(returns, sales=None, production=None, by="reference", ref_quarter=Non
     label="Effet mix / effet taux (pourquoi le ppM a bougé)",
     description="Décompose l'évolution du ppM global entre deux fenêtres de 12 mois en effet mix (la répartition "
                 "des ventes a changé vers des segments plus ou moins retournés), effets taux par segment (le ppM "
-                "d'un segment a changé) et interaction.",
+                "d'un segment a changé) et interaction. Avec une colonne propre aux retours (ex. root_cause), "
+                "donne la contribution de chaque valeur à l'évolution du ppM.",
     requires=("returns",), optional=("sales", "production"), category=CATEGORY,
     params={
-        "by": {"type": "string", "default": "family", "description": "Colonne des segments (famille, dimension…)."},
+        "by": {"type": ["string", "null"], "default": None,
+               "description": "Colonne des segments, obligatoire. Présente aussi dans le dénominateur (ex. "
+                              "'reference', 'pcp') : effet mix + effet taux. Seulement dans les retours (ex. "
+                              "'root_cause') : contribution de chaque valeur à l'évolution du ppM."},
         "ref_quarter": REF_QUARTER, "months": MONTHS,
         "exposure": {"type": "string", "enum": ["auto", "sales", "production"], "default": "auto"},
         "as_of": AS_OF,
     },
 )
-def mix_rate(returns, sales=None, production=None, by="family", ref_quarter=None, months=12, exposure="auto",
+def mix_rate(returns, sales=None, production=None, by=None, ref_quarter=None, months=12, exposure="auto",
              as_of=None) -> KPIResult:
     """Effet mix / effet taux : le ppM monte-t-il parce qu'on vend plus de produits à risque, ou parce que des
     produits se dégradent ?
@@ -164,6 +168,11 @@ def mix_rate(returns, sales=None, production=None, by="family", ref_quarter=None
         La somme des effets est exactement l'écart de ppM global. Un segment nouveau (ou disparu) est compté en
         effet mix uniquement. ``sigma`` indique si l'évolution du ppM du segment est significative.
 
+        Colonne présente dans les retours seulement (cause, code défaut, pays de retour…) : il n'y a pas de volume
+        par valeur, donc pas d'effet mix. ppM global = Σ ppM de chaque valeur (retours de la valeur ÷ volume
+        total) et l'effet taux de la valeur est sa contribution à l'écart : ppM₁ − ppM₀ de la valeur
+        (``meta["mode"] = "contribution"``).
+
     Entrées
         - ``returns`` : ``return_date``, ``by``, ``quantity``.
         - ``sales`` (``period``, ``by``, ``quantity``) ou ``production`` (``prod_date``, ``by``, ``quantity``).
@@ -174,37 +183,58 @@ def mix_rate(returns, sales=None, production=None, by="family", ref_quarter=None
         signée). ``value`` = écart de ppM global (période 1 − période 0). ``meta`` : ``ppm_0``, ``ppm_1``,
         ``mix_effect``, ``rate_effect``, ``interaction``, ``period_0``, ``period_1``, ``headline``.
     """
-    exp, used = _exposure_auto(exposure, sales, production, [by], "mix_rate")
-    for name, df in (("returns", returns), (used, exp)):
-        if by not in df.columns:
-            raise KeyError(f"mix_rate : colonne '{by}' absente de {name}.")
+    if not by:
+        raise ValueError("mix_rate : 'by' est obligatoire : la colonne des segments (ex. by='reference' ou by='pcp').")
+    if by not in returns.columns:
+        raise KeyError(f"mix_rate : colonne '{by}' absente de returns.")
+    vol_ok = [t for t in (sales, production) if t is not None and by in t.columns]
+    contribution = not vol_ok       # by n'existe que dans les retours (ex. root_cause) : pas de volume par valeur
+    exp, used = _exposure_auto(exposure, sales, production, [] if contribution else [by], "mix_rate")
+    if not contribution and by not in exp.columns:
+        raise KeyError(f"mix_rate : colonne '{by}' absente de {used}.")
     ref = _resolve_ref(ref_quarter, returns["return_date"], as_of=as_of)
     end1 = ref_month(ref)
     end0 = end1 - months
     r = returns.dropna(subset=["return_date"])
+    if contribution:   # valeur vide comptée à part : la somme des contributions = ppM global exact
+        r = r.assign(**{by: r[by].astype(object).where(r[by].notna(), "(non renseigné)")})
 
     def per_segment(end, k):
         rr = _window(r, "return_date", end, months)
         ee = _window(exp, "_date", end, months)
-        return pd.concat([ee.groupby(by)["_qty"].sum().rename(f"exposure_{k}"),
-                          rr.assign(_q=qty(rr)).groupby(by)["_q"].sum().rename(f"returns_{k}")], axis=1)
+        ret_k = rr.assign(_q=qty(rr)).groupby(by)["_q"].sum().rename(f"returns_{k}")
+        if contribution:   # chaque valeur est rapportée au volume total de la période
+            vol = pd.Series(float(ee["_qty"].sum()), index=ret_k.index, name=f"exposure_{k}")
+            return pd.concat([vol, ret_k], axis=1)
+        return pd.concat([ee.groupby(by)["_qty"].sum().rename(f"exposure_{k}"), ret_k], axis=1)
 
-    t = pd.concat([per_segment(end0, 0), per_segment(end1, 1)], axis=1).fillna(0.0)
+    t = pd.concat([per_segment(end0, 0), per_segment(end1, 1)], axis=1)
+    if contribution:
+        tot0 = float(_window(exp, "_date", end0, months)["_qty"].sum())
+        tot1 = float(_window(exp, "_date", end1, months)["_qty"].sum())
+        t["exposure_0"], t["exposure_1"] = tot0, tot1
+    t = t.fillna(0.0)
     t = t[(t["exposure_0"] > 0) | (t["exposure_1"] > 0)].copy()
-    if t["exposure_0"].sum() == 0 or t["exposure_1"].sum() == 0:
+    if t.empty or t["exposure_0"].sum() == 0 or t["exposure_1"].sum() == 0:
         raise ValueError("mix_rate : pas de volume sur l'une des deux périodes "
                          f"({window_label(end0, months)} / {window_label(end1, months)}).")
     with np.errstate(divide="ignore", invalid="ignore"):
         t["ppm_0"] = np.where(t["exposure_0"] > 0, t["returns_0"] / t["exposure_0"] * 1e6, np.nan)
         t["ppm_1"] = np.where(t["exposure_1"] > 0, t["returns_1"] / t["exposure_1"] * 1e6, np.nan)
-    t["weight_0"] = t["exposure_0"] / t["exposure_0"].sum()
-    t["weight_1"] = t["exposure_1"] / t["exposure_1"].sum()
-    # segment nouveau (ou disparu) : on prend le ppM de l'autre période -> tout l'effet passe en mix
-    r0 = t["ppm_0"].fillna(t["ppm_1"])
-    r1 = t["ppm_1"].fillna(t["ppm_0"])
-    t["mix_effect"] = (t["weight_1"] - t["weight_0"]) * r0
-    t["rate_effect"] = t["weight_0"] * (r1 - r0)
-    t["interaction"] = (t["weight_1"] - t["weight_0"]) * (r1 - r0)
+    if contribution:
+        # pas de volume par valeur : ppM global = Σ ppM des valeurs ; tout l'écart est de l'« effet taux »
+        t["weight_0"], t["weight_1"] = 1.0, 1.0
+        r0, r1 = t["ppm_0"], t["ppm_1"]
+        t["mix_effect"], t["rate_effect"], t["interaction"] = 0.0, r1 - r0, 0.0
+    else:
+        t["weight_0"] = t["exposure_0"] / t["exposure_0"].sum()
+        t["weight_1"] = t["exposure_1"] / t["exposure_1"].sum()
+        # segment nouveau (ou disparu) : on prend le ppM de l'autre période -> tout l'effet passe en mix
+        r0 = t["ppm_0"].fillna(t["ppm_1"])
+        r1 = t["ppm_1"].fillna(t["ppm_0"])
+        t["mix_effect"] = (t["weight_1"] - t["weight_0"]) * r0
+        t["rate_effect"] = t["weight_0"] * (r1 - r0)
+        t["interaction"] = (t["weight_1"] - t["weight_0"]) * (r1 - r0)
     # significativité de l'évolution du ppM de chaque segment (signée : + dégradation, − amélioration)
     _, _, up = rate_test(t["returns_1"], t["exposure_1"], t["returns_0"], t["exposure_0"])
     _, _, down = rate_test(t["returns_0"], t["exposure_0"], t["returns_1"], t["exposure_1"])
@@ -212,21 +242,32 @@ def mix_rate(returns, sales=None, production=None, by="family", ref_quarter=None
     t = t.reset_index().rename(columns={"index": by}).sort_values("rate_effect", ascending=False)
     t = t.reset_index(drop=True)
 
-    p0 = t["returns_0"].sum() / t["exposure_0"].sum() * 1e6
-    p1 = t["returns_1"].sum() / t["exposure_1"].sum() * 1e6
+    if contribution:
+        p0, p1 = float(t["ppm_0"].sum()), float(t["ppm_1"].sum())
+    else:
+        p0 = t["returns_0"].sum() / t["exposure_0"].sum() * 1e6
+        p1 = t["returns_1"].sum() / t["exposure_1"].sum() * 1e6
     mix, rate, inter = t["mix_effect"].sum(), t["rate_effect"].sum(), t["interaction"].sum()
     main = t.iloc[(t["rate_effect"].abs()).argmax()]
-    head = (f"ppM global {fr(p0)} → {fr(p1)} ({'+' if p1 >= p0 else ''}{fr(p1 - p0)}) : effet taux "
-            f"{'+' if rate >= 0 else ''}{fr(rate)} (surtout {main[by]} {'+' if main['rate_effect'] >= 0 else ''}"
-            f"{fr(main['rate_effect'])}, {fr(main['sigma'])}σ), effet mix {'+' if mix >= 0 else ''}{fr(mix)}, "
-            f"interaction {'+' if inter >= 0 else ''}{fr(inter)}.")
+    if contribution:
+        head = (f"ppM global {fr(p0)} → {fr(p1)} ({'+' if p1 >= p0 else ''}{fr(p1 - p0)}) : contribution la plus "
+                f"forte {main[by]} ({'+' if main['rate_effect'] >= 0 else ''}{fr(main['rate_effect'])} ppM, "
+                f"{fr(main['sigma'])}σ). {by} n'existe que dans les retours : pas d'effet mix, chaque valeur "
+                "est rapportée au volume total.")
+    else:
+        head = (f"ppM global {fr(p0)} → {fr(p1)} ({'+' if p1 >= p0 else ''}{fr(p1 - p0)}) : effet taux "
+                f"{'+' if rate >= 0 else ''}{fr(rate)} (surtout {main[by]} {'+' if main['rate_effect'] >= 0 else ''}"
+                f"{fr(main['rate_effect'])}, {fr(main['sigma'])}σ), effet mix {'+' if mix >= 0 else ''}{fr(mix)}, "
+                f"interaction {'+' if inter >= 0 else ''}{fr(inter)}.")
     return KPIResult(
-        "mix_rate", t, float(p1 - p0), "ppM", f"Effet mix / effet taux par {by} — {window_label(end1, months)} "
-                                             f"contre {window_label(end0, months)}", "",
+        "mix_rate", t, float(p1 - p0), "ppM",
+        f"{'Contribution à l’évolution du ppM' if contribution else 'Effet mix / effet taux'} par {by} — "
+        f"{window_label(end1, months)} contre {window_label(end0, months)}", "",
         dict(by=by, ref_quarter=str(ref), months=months, exposure=used),
-        meta={"ppm_0": p0, "ppm_1": p1, "mix_effect": mix, "rate_effect": rate, "interaction": inter,
+        meta={"mode": "contribution" if contribution else "mix_rate", "ppm_0": p0, "ppm_1": p1, "mix_effect": mix, "rate_effect": rate, "interaction": inter,
               "period_0": window_label(end0, months), "period_1": window_label(end1, months), "headline": head},
-        plot_defaults={"kind": "waterfall", "by": by})
+        plot_defaults={"kind": "waterfall", "by": by, "ppm_0": p0, "ppm_1": p1,
+                       "mode": "contribution" if contribution else "mix_rate"})
 
 
 # =========================================================================== 3. rupture de production
