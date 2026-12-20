@@ -244,7 +244,7 @@ def _sig(x) -> float | None:
 
 
 # --------------------------------------------------------------------------- analyses du package
-def analyse_package(engine: QualityKPI, perimeter: dict | None = None, within: str | None = "family",
+def analyse_package(engine: QualityKPI, perimeter: dict | None = None, within: str | None = None,
                     ref_quarter=None, exposure: str = "sales", analyses=None, sigma_red: float = 3.0,
                     sigma_orange: float = 2.0, market: str = "market") -> AnalysisReport:
     """Lance un ensemble d'analyses sur un périmètre et le compare à sa famille ; renvoie un :class:`AnalysisReport`.
@@ -254,7 +254,8 @@ def analyse_package(engine: QualityKPI, perimeter: dict | None = None, within: s
         - ``perimeter`` : ``{colonne: valeur(s)}``, ex. ``{"reference": "123456"}``. La première colonne sert aussi
           de dimension de comparaison (funnel, loi L, dive-in…). ``None`` : tout le jeu de données, sans
           comparaison à une famille (les niveaux viennent des signaux propres à chaque analyse).
-        - ``within`` : colonne de la famille (référence = autres valeurs du périmètre dans la même famille).
+        - ``within`` : colonne de regroupement, ex. ``"pcp"`` (référence = autres valeurs du périmètre dans le même
+          groupe). ``None`` (défaut) : référence = tout le reste des données chargées.
         - ``ref_quarter`` : trimestre de référence commun à toutes les analyses (défaut : dernier trimestre complet).
         - ``exposure`` : dénominateur des taux préféré (« sales » ou « production ») ; s'il ne porte pas les colonnes
           du périmètre, l'autre table est utilisée.
@@ -528,7 +529,9 @@ def analyse_package(engine: QualityKPI, perimeter: dict | None = None, within: s
         sec.insights.append(Insight(lvl(s) if len(fl) else "vert", "anomaly_matrix", title, text, _sig(s)))
 
     def a_mix_rate(sec):
-        by = key if (key and key != within) else "family"
+        by = key if (key and key != within) else within
+        if not by:
+            raise ValueError("effet mix / taux : donner un périmètre (perimeter) ou un regroupement (within)")
         r = eF.mix_rate(by=by, ref_quarter=ref, exposure="auto")
         sec.results.append((r, [None]))
         sec.insights.append(Insight("info", "mix_rate", f"Évolution du ppM {'de la famille' if fam else 'global'} : "

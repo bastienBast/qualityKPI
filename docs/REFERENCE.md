@@ -1402,6 +1402,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 | `ddof` | integer | 1 | ddof de l'écart-type σL. |
 | `rank_by_abs` | boolean | True | Classer sur |FctL| (True) ou sur FctL (False). |
 | `how` | string | outer |  |
+| `highlight` | string / number / array / null | None | Élément(s) de 'by' mis en évidence (bulle jaune) sur le graphe. |
 | `as_of` | string / null | — | Date de référence ISO (défaut : dernière date des données). |
 
 **Appel**
@@ -1803,7 +1804,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 
 ### tev_compare
 
-**Comparaison de deux TEV (A contre la référence B)** : Calcule le TEV d'un périmètre A (ex. un CAI) et celui d'un périmètre de référence B (par défaut tout le reste), puis signale les années de fabrication où A a nettement plus de retours que B au même âge (facteur ≥ ratio_threshold, significatif, sur plusieurs âges consécutifs).
+**Comparaison de deux TEV (A contre la référence B)** : Calcule le TEV d'un périmètre A (ex. un CAI) et celui d'un périmètre de référence B (par défaut tout le reste ; ou la sculpture du CAI sans ce CAI avec b_by='sculpture'). Option drift : signale les années de fabrication où A a nettement plus de retours que B au même âge (facteur ≥ ratio_threshold, significatif, sur plusieurs âges consécutifs).
 
 - Tables requises : `returns` ; optionnelles : `sales, production`
 
@@ -1811,15 +1812,17 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 
 | Paramètre | Type | Défaut | Description |
 |---|---|---|---|
-| `by` | string | family | Colonne qui définit les périmètres A et B (présente dans returns et le dénominateur). |
+| `by` | string / null | None | Colonne qui définit les périmètres A et B, obligatoire (ex. 'reference', 'pcp'), présente dans returns et le dénominateur. |
 | `a` | string / number / array / null | None | Valeur(s) de 'by' pour A. Défaut : la valeur qui a le plus de retours. |
-| `b` | string / number / array / null | None | Valeur(s) de 'by' pour la référence B. Défaut : tout ce qui n'est pas A. |
+| `b` | string / number / array / null | None | Valeur(s) de 'b_by' pour la référence B, sans A. Défaut : tout ce qui n'est pas A (b_by = by), ou la valeur de b_by de A (ex. sa sculpture). |
+| `b_by` | string / null | None | Colonne qui définit B, si elle diffère de 'by' (ex. by='reference', a='753125', b_by='sculpture' : le CAI contre sa sculpture, sans lui). Défaut : 'by'. |
 | `ref_quarter` | string / null | — | Trimestre de référence, ex. '2025Q4'. Défaut : dernier trimestre complet. |
 | `exposure` | string | sales |  |
 | `extra_age` | integer | 1 |  |
 | `ratio_threshold` | number | 1.5 | Facteur minimum ppM A / ppM B pour signaler une année. |
 | `alpha` | number | 0.01 |  |
 | `persistence` | integer | 3 | Nombre d'âges consécutifs en écart avant de signaler. |
+| `drift` | boolean | False | Détecter et afficher les années où A dépasse B (bulles, encadrés, alerte). |
 | `layouts` | array | ['side_by_side', 'overlay', 'map'] | Graphes proposés : side_by_side, overlay, map. |
 | `as_of` | string / null | — | Date de référence ISO (défaut : dernière date des données). |
 
@@ -1873,15 +1876,18 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
       "overlay"
     ],
     "ref_quarter": "2026Q3",
+    "drift": false,
     "by": "family",
     "a": [
       "C"
     ],
     "b": null,
+    "b_by": "family",
     "exposure": "sales",
     "extra_age": 1
   },
   "meta": {
+    "drift": false,
     "gaps": [
       {
         "cohort_year": 2024,
@@ -1914,8 +1920,8 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
         "comment": "2026 : family = C a 2,2 fois plus de retours que autres valeurs de family (référence) au même âge (237 ppM contre 109 ppM à 3 trimestres). Écart visible dès le trimestre de fabrication."
       }
     ],
-    "gap_headline": "family = C dépasse autres valeurs de family (référence) sur 3 années de fabrication : 2024 (×1,6), 2025 (×1,7), 2026 (×2,2). Toutes années confondues, family = C est à ×1,68 de autres valeurs de family à âge égal (écart significatif).",
-    "headline": "family = C dépasse autres valeurs de family (référence) sur 3 années de fabrication : 2024 (×1,6), 2025 (×1,7), 2026 (×2,2). Toutes années confondues, family = C est à ×1,68 de autres valeurs de family à âge égal (écart significatif).",
+    "gap_headline": "Toutes années confondues, family = C est à ×1,68 de autres valeurs de family à âge égal (écart significatif).",
+    "headline": "Toutes années confondues, family = C est à ×1,68 de autres valeurs de family à âge égal (écart significatif).",
     "labels": [
       "family = C",
       "autres valeurs de family"
@@ -1927,9 +1933,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
     "global_ratio": 1.6795952952435158,
     "global_p_value": 1.1299246248593296e-28
   },
-  "warnings": [
-    "family = C dépasse autres valeurs de family (référence) sur 3 années de fabrication : 2024 (×1,6), 2025 (×1,7), 2026 (×2,2). Toutes années confondues, family = C est à ×1,68 de autres valeurs de family à âge égal (écart significatif)."
-  ],
+  "warnings": [],
   "n_rows": 40,
   "truncated": true,
   "columns": [
@@ -2377,7 +2381,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 
 ### mix_rate
 
-**Effet mix / effet taux (pourquoi le ppM a bougé)** : Décompose l'évolution du ppM global entre deux fenêtres de 12 mois en effet mix (la répartition des ventes a changé vers des segments plus ou moins retournés), effets taux par segment (le ppM d'un segment a changé) et interaction.
+**Effet mix / effet taux (pourquoi le ppM a bougé)** : Décompose l'évolution du ppM global entre deux fenêtres de 12 mois en effet mix (la répartition des ventes a changé vers des segments plus ou moins retournés), effets taux par segment (le ppM d'un segment a changé) et interaction. Avec une colonne propre aux retours (ex. root_cause), donne la contribution de chaque valeur à l'évolution du ppM.
 
 - Tables requises : `returns` ; optionnelles : `sales, production`
 
@@ -2385,7 +2389,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 
 | Paramètre | Type | Défaut | Description |
 |---|---|---|---|
-| `by` | string | family | Colonne des segments (famille, dimension…). |
+| `by` | string / null | None | Colonne des segments, obligatoire. Présente aussi dans le dénominateur (ex. 'reference', 'pcp') : effet mix + effet taux. Seulement dans les retours (ex. 'root_cause') : contribution de chaque valeur à l'évolution du ppM. |
 | `ref_quarter` | string / null | — | Trimestre de référence, ex. '2025Q4'. Défaut : dernier trimestre complet. |
 | `months` | integer | 12 | Longueur de la fenêtre, en mois. |
 | `exposure` | string | auto |  |
@@ -2433,6 +2437,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
     "exposure": "sales"
   },
   "meta": {
+    "mode": "mix_rate",
     "ppm_0": 317.84504365549344,
     "ppm_1": 464.65067395872614,
     "mix_effect": 4.410037010085787,
@@ -3225,7 +3230,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 |---|---|---|---|
 | `by` | string | reference | Colonne qui définit la cible (ex. CAI). |
 | `target` | string / number / array / null | None | Valeur(s) de 'by' étudiée(s). Défaut : la plus retournée. |
-| `within` | string / null | family | Témoin = autres valeurs de 'by' de la même valeur de cette colonne (ex. famille). null : tous les autres retours. |
+| `within` | string / null | None | Colonne de regroupement (ex. 'pcp') : témoin = autres valeurs de 'by' du même groupe. null (défaut) : tous les autres retours. |
 | `criteria` | array / null | None | Critères à étudier. Défaut : toutes les colonnes utiles de la table des retours. |
 | `max_levels` | integer | 30 | Modalités gardées par critère. |
 | `bins` | integer | 5 | Classes pour les critères numériques. |
@@ -3252,7 +3257,7 @@ res = q.criteria_screening()
 | `sigma` | nombre |
 | `n_levels` | nombre |
 
-Valeur clé sur les données d'exemple : `1` critères
+Valeur clé sur les données d'exemple : `2` critères
 
 Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 
@@ -3260,7 +3265,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 {
   "kpi": "criteria_screening",
   "label": "Dive-in — critères qui distinguent reference D004",
-  "value": 1.0,
+  "value": 2.0,
   "unit": "critères",
   "description": "",
   "params": {
@@ -3268,7 +3273,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
     "target": [
       "D004"
     ],
-    "within": "family",
+    "within": null,
     "alpha": 0.01,
     "bins": 5,
     "max_levels": 30
@@ -3278,19 +3283,18 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
       "D004"
     ],
     "target_label": "reference D004",
-    "reference_label": "autres reference de family D",
-    "within_values": [
-      "D"
-    ],
+    "reference_label": "autres reference",
+    "within_values": null,
     "n_target": 116.0,
-    "n_reference": 670.0,
+    "n_reference": 3264.0,
     "significant": [
+      "family",
       "site"
     ],
-    "headline": "1 critère(s) sur 8 distinguent les retours de reference D004 de ceux des autres reference de family D : site (US-GVL : 32 % contre 13 %)."
+    "headline": "2 critère(s) sur 9 distinguent les retours de reference D004 de ceux des autres reference : family (D : 100 % contre 21 %); site (US-GVL : 32 % contre 15 %)."
   },
   "warnings": [],
-  "n_rows": 8,
+  "n_rows": 9,
   "truncated": true,
   "columns": [
     "criterion",
@@ -3306,27 +3310,27 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
   ],
   "rows": [
     {
+      "criterion": "family",
+      "cramer_v": 0.3425,
+      "p_value": 0.0,
+      "significant": true,
+      "top_modality": "D",
+      "share_target": 1.0,
+      "share_reference": 0.2053,
+      "lift": 4.8716,
+      "sigma": 8.0,
+      "n_levels": 4
+    },
+    {
       "criterion": "site",
-      "cramer_v": 0.2291,
+      "cramer_v": 0.1052,
       "p_value": 0.0,
       "significant": true,
       "top_modality": "US-GVL",
       "share_target": 0.319,
-      "share_reference": 0.1328,
-      "lift": 2.4012,
-      "sigma": 4.0972,
-      "n_levels": 5
-    },
-    {
-      "criterion": "machine",
-      "cramer_v": 0.0946,
-      "p_value": 0.1343,
-      "significant": false,
-      "top_modality": "M3",
-      "share_target": 0.3017,
-      "share_reference": 0.2388,
-      "lift": 1.2635,
-      "sigma": 1.1488,
+      "share_reference": 0.1501,
+      "lift": 2.1247,
+      "sigma": 3.9188,
       "n_levels": 5
     }
   ]
@@ -3345,7 +3349,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 |---|---|---|---|
 | `by` | string | reference | Colonne qui définit la cible (ex. CAI). |
 | `target` | string / number / array / null | None | Valeur(s) de 'by' étudiée(s). Défaut : la plus retournée. |
-| `within` | string / null | family | Témoin = autres valeurs de 'by' de la même valeur de cette colonne (ex. famille). null : tous les autres retours. |
+| `within` | string / null | None | Colonne de regroupement (ex. 'pcp') : témoin = autres valeurs de 'by' du même groupe. null (défaut) : tous les autres retours. |
 | `criteria` | array / null | None | Critères à étudier. Défaut : toutes les colonnes utiles de la table des retours. |
 | `max_levels` | integer | 30 | Modalités gardées par critère. |
 | `bins` | integer | 5 | Classes pour les critères numériques. |
@@ -3377,7 +3381,7 @@ res = q.influential_strata()
 | `sigma` | nombre |
 | `score` | nombre |
 
-Valeur clé sur les données d'exemple : `1` strates
+Valeur clé sur les données d'exemple : `6` strates
 
 Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 
@@ -3385,7 +3389,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 {
   "kpi": "influential_strata",
   "label": "Dive-in — strates influentes de reference D004",
-  "value": 1.0,
+  "value": 6.0,
   "unit": "strates",
   "description": "",
   "params": {
@@ -3393,7 +3397,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
     "target": [
       "D004"
     ],
-    "within": "family",
+    "within": null,
     "max_criteria": 6,
     "redundancy": 0.6,
     "min_share": 0.1,
@@ -3404,19 +3408,18 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
       "D004"
     ],
     "target_label": "reference D004",
-    "reference_label": "autres reference de family D",
-    "within_values": [
-      "D"
-    ],
+    "reference_label": "autres reference",
+    "within_values": null,
     "criteria": [
+      "family",
       "site"
     ],
     "represented": {},
-    "headline": "« site = US-GVL » concentre 32 % des retours de reference D004 contre 13,3 % pour les autres reference de family D (×2,4)."
+    "headline": "« family = D » concentre 100 % des retours de reference D004 contre 20,5 % pour les autres reference (×4,9)."
   },
   "warnings": [],
-  "n_rows": 1,
-  "truncated": false,
+  "n_rows": 6,
+  "truncated": true,
   "columns": [
     "strata",
     "criterion_1",
@@ -3432,17 +3435,30 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
   ],
   "rows": [
     {
-      "strata": "site = US-GVL",
-      "criterion_1": "site",
-      "value_1": "US-GVL",
+      "strata": "family = D",
+      "criterion_1": "family",
+      "value_1": "D",
       "criterion_2": null,
       "value_2": null,
+      "n_target": 116.0,
+      "share_target": 1.0,
+      "share_reference": 0.2053,
+      "lift": 4.8716,
+      "sigma": 8.0,
+      "score": 1.5834
+    },
+    {
+      "strata": "family = D × site = US-GVL",
+      "criterion_1": "family",
+      "value_1": "D",
+      "criterion_2": "site",
+      "value_2": "US-GVL",
       "n_target": 37.0,
       "share_target": 0.319,
-      "share_reference": 0.1328,
-      "lift": 2.4012,
-      "sigma": 4.0972,
-      "score": 0.2794
+      "share_reference": 0.0273,
+      "lift": 11.6978,
+      "sigma": 8.0,
+      "score": 0.7845
     }
   ]
 }
@@ -3461,7 +3477,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 | `criteria` | array / null | None | Critères à étudier. Défaut : toutes les colonnes utiles de la table des retours. |
 | `by` | string / null | None | Avec 'target' : limite aux critères qui distinguent la cible. |
 | `target` | string / number / array / null | None | Valeur(s) de 'by' étudiée(s). Défaut : la plus retournée. |
-| `within` | string / null | family | Témoin = autres valeurs de 'by' de la même valeur de cette colonne (ex. famille). null : tous les autres retours. |
+| `within` | string / null | None | Colonne de regroupement (ex. 'pcp') : témoin = autres valeurs de 'by' du même groupe. null (défaut) : tous les autres retours. |
 | `max_criteria` | integer | 20 |  |
 | `threshold` | number | 0.6 | V au-delà duquel deux critères sont liés. |
 | `max_levels` | integer | 30 | Modalités gardées par critère. |
@@ -3572,7 +3588,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 |---|---|---|---|
 | `by` | string | reference | Colonne qui définit la cible (ex. CAI). |
 | `target` | string / number / array / null | None | Valeur(s) de 'by' étudiée(s). Défaut : la plus retournée. |
-| `within` | string / null | family | Témoin = autres valeurs de 'by' de la même valeur de cette colonne (ex. famille). null : tous les autres retours. |
+| `within` | string / null | None | Colonne de regroupement (ex. 'pcp') : témoin = autres valeurs de 'by' du même groupe. null (défaut) : tous les autres retours. |
 | `criteria` | array / null | None | Critères à étudier. Défaut : toutes les colonnes utiles de la table des retours. |
 | `max_levels` | integer | 30 | Modalités gardées par critère. |
 | `bins` | integer | 5 | Classes pour les critères numériques. |
@@ -3597,7 +3613,7 @@ res = q.returns_flow()
 | `returns` | nombre |
 | `highlighted` | booléen |
 
-Valeur clé sur les données d'exemple : `5.172` %
+Valeur clé sur les données d'exemple : `12.07` %
 
 Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 
@@ -3605,7 +3621,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 {
   "kpi": "returns_flow",
   "label": "Dive-in — parcours des retours de reference D004",
-  "value": 5.1724,
+  "value": 12.069,
   "unit": "%",
   "description": "",
   "params": {
@@ -3613,12 +3629,12 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
     "target": [
       "D004"
     ],
-    "within": "family",
+    "within": null,
     "steps": [
+      "family",
       "site",
       "machine",
-      "severity",
-      "root_cause"
+      "severity"
     ],
     "top": 5,
     "min_lift": 1.5
@@ -3628,56 +3644,50 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
       "D004"
     ],
     "target_label": "reference D004",
-    "reference_label": "autres reference de family D",
-    "within_values": [
-      "D"
-    ],
+    "reference_label": "autres reference",
+    "within_values": null,
     "steps": [
+      "family",
       "site",
       "machine",
-      "severity",
-      "root_cause"
+      "severity"
     ],
     "lifts": {
-      "site": {
-        "BR-RES": 0.9626436781609197,
-        "CN-SHY": 0.935526954832443,
-        "ES-VIT": 1.3912660458092123,
-        "FR-CLF": 0.38222616632860046,
-        "US-GVL": 2.401201084850833
-      },
-      "machine": {
-        "(non renseigné)": 1.1551724137931036,
-        "M1": 0.47690604239164824,
-        "M2": 0.9259015530402738,
-        "M3": 1.2634698275862069,
-        "M4": 0.9901477832512315
-      },
-      "severity": {
-        "1": 1.1424782114437289,
-        "2": 0.7633297888500684,
-        "3": 1.0501567398119123,
+      "family": {
+        "D": 4.871641791044777,
         "autres": 0.0
       },
-      "root_cause": {
-        "(non renseigné)": 0.9417166416791605,
-        "CONTAMINATION": 0.9156854499579479,
-        "EPAISSEUR": 1.3555594651653764,
-        "NON-DETECTE": 0.9351395730706075,
-        "SOUS-CUISSON": 0.8703353802550778,
-        "autres": 0.9713949843260189
+      "site": {
+        "BR-RES": 0.49020785774360204,
+        "CN-SHY": 1.0822281167108754,
+        "ES-VIT": 1.2547996272134203,
+        "FR-CLF": 0.44080309714594396,
+        "US-GVL": 2.1247009148486984
+      },
+      "machine": {
+        "(non renseigné)": 1.1679895901106052,
+        "M1": 0.4299514079971899,
+        "M2": 1.0187871581450654,
+        "M3": 1.3380809595202399,
+        "M4": 0.8980190755685987
+      },
+      "severity": {
+        "1": 1.1156007899134133,
+        "2": 0.7852445870088213,
+        "3": 1.1127995324371713,
+        "autres": 0.0
       }
     },
     "main_path": [
+      "D",
       "CN-SHY",
       "M3",
-      "1",
-      "autres"
+      "1"
     ],
-    "headline": "Chemin principal des retours de reference D004 : CN-SHY → M3 → 1 → autres (5 % des retours)."
+    "headline": "Chemin principal des retours de reference D004 : D → CN-SHY → M3 → 1 (12 % des retours)."
   },
   "warnings": [],
-  "n_rows": 51,
+  "n_rows": 38,
   "truncated": true,
   "columns": [
     "step_from",
@@ -3689,19 +3699,19 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
   ],
   "rows": [
     {
-      "step_from": "site",
-      "value_from": "CN-SHY",
-      "step_to": "machine",
-      "value_to": "M3",
-      "returns": 17.0,
-      "highlighted": false
+      "step_from": "family",
+      "value_from": "D",
+      "step_to": "site",
+      "value_to": "US-GVL",
+      "returns": 37.0,
+      "highlighted": true
     },
     {
-      "step_from": "site",
-      "value_from": "ES-VIT",
-      "step_to": "machine",
-      "value_to": "M4",
-      "returns": 13.0,
+      "step_from": "family",
+      "value_from": "D",
+      "step_to": "site",
+      "value_to": "ES-VIT",
+      "returns": 33.0,
       "highlighted": false
     }
   ]

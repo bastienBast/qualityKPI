@@ -208,7 +208,7 @@ def _tev_map(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
     for i, y in enumerate(years):
         for j, a in enumerate(ages):
             v = gap.iloc[i, j]
-            if isinstance(v, (bool, np.bool_)) and v:
+            if spec.get("drift", True) and isinstance(v, (bool, np.bool_)) and v:
                 shapes.append({"type": "rect", "xref": "x", "yref": "y", "x0": a - 0.5, "x1": a + 0.5,
                                "y0": y - 0.5, "y1": y + 0.5, "line": {"color": "#111827", "width": 2.5}})
     layout["xaxis"].update({"title": {"text": "Âge (trimestres)"}, "dtick": 1, "gridcolor": "white"})
@@ -230,8 +230,41 @@ def _tev_figure(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
             "tev_map": _tev_map}[kind](df, spec, layout)
 
 
+def _codes_numeriques(valeurs) -> bool:
+    """Valeurs toutes en texte fait de chiffres (CAI '753125', pays '001'…) : Plotly les prendrait pour des nombres."""
+    vals = [v for v in (valeurs or []) if v is not None]
+    return bool(vals) and all(isinstance(v, str) and v.strip().isdigit() for v in vals)
+
+
+def axes_codes_en_categories(fig: dict) -> dict:
+    """Force un axe en catégories quand ses valeurs sont des codes faits de chiffres (ex. CAI '753125').
+
+    Sans cela Plotly les lit comme des nombres : axe 600k…900k, barres placées à leur « valeur » au lieu d'une
+    barre par code. Les axes déjà typés (log, date…) ne sont pas touchés.
+    """
+    layout = fig.setdefault("layout", {})
+    for tr in fig.get("data", []):
+        if tr.get("type") in ("table", "sankey", "pie"):
+            continue
+        for lettre in ("x", "y"):
+            if _codes_numeriques(tr.get(lettre)):
+                ref = tr.get(f"{lettre}axis", lettre)
+                cle = f"{lettre}axis" + ref[1:]
+                axe = layout.setdefault(cle, {})
+                if not axe.get("type"):
+                    axe["type"] = "category"
+    return fig
+
+
 def figure_dict(df: pd.DataFrame, spec: dict) -> dict:
-    """Transforme un tableau + une spec (kind, x, y, color, title...) en figure Plotly (dict)."""
+    """Transforme un tableau + une spec (kind, x, y, color, title...) en figure Plotly (dict).
+
+    Les codes faits de chiffres (CAI, pays…) sont toujours affichés comme des catégories, pas des nombres.
+    """
+    return axes_codes_en_categories(_figure_dict(df, spec))
+
+
+def _figure_dict(df: pd.DataFrame, spec: dict) -> dict:
     kind = spec.get("kind", "table")
     title = spec.get("title", "")
     raw = df

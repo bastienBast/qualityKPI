@@ -21,7 +21,7 @@ from .result import KPIResult
 from .schema import CANONICAL, ColumnMapping
 from .report import AnalysisReport, Insight, analyse_package
 
-__version__ = "0.8.0"
+__version__ = "0.9.0"
 
 
 def __getattr__(name):  # import paresseux : évite un double import avec ``python -m qualikpi.gallery``
