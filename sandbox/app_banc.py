@@ -54,8 +54,8 @@ NOMS_AFFICHES: dict = {}
 ROLES: dict = {}
 
 #: Niveaux auxquels on peut choisir l'élément analysé, en plus de la colonne du rôle « reference » (CAI)
-NIVEAUX_EN_PLUS = ["PCP", "SCULPTURE_C", "SCULPTURE_L", "CATEGORY_TB", "BUSINESS_LINE_TB", "PRODUCT_LINE_TB",
-                   "family"]
+NIVEAUX_EN_PLUS = ["PCP", "SCULPTURE_C", "SCULPTURE_L", "CLUSTER_RESULT", "CATEGORY_TB", "BUSINESS_LINE_TB",
+                   "PRODUCT_LINE_TB", "family"]
 
 #: Niveau choisi dans la barre latérale (colonne des données) — fixé plus bas, avant tout calcul
 NIVEAU = "CAI"
@@ -140,6 +140,14 @@ def charger_oracle(params_json: str, rafraichir: int, version_donnees: int = 0) 
 @st.cache_resource
 def charger_synthetique() -> dict:
     return make_synthetic()
+
+
+@st.cache_data(show_spinner="Lecture de la table des clusters (Azure)…")
+def charger_clusters_azure(rafraichir: int) -> tuple[pd.DataFrame, dict]:
+    """Table des clusters CAI -> CLUSTER_RESULT (cache disque 24 h ; ``rafraichir`` change = relecture Azure)."""
+    import donnees_azure
+
+    return donnees_azure.charger_clusters(rafraichir=bool(rafraichir))
 
 
 def filtrer_cai(tables: dict, cai: str) -> dict:
@@ -699,6 +707,13 @@ def code_appel_complet(nom: str, params: dict, tables: dict, utilisees: dict | N
         p = sql_executes.get(t, (None, {}))[1]
         args = ", ".join(f"{k}={v!r}" for k, v in sorted(p.items()))
         lignes.append(f"{VARIABLES[t]} = lire({fichier!r}{', ' + args if args else ''})")
+    if any("CLUSTER_RESULT" in tables[t].columns for t in noms):
+        lignes += ["",
+                   "# clusters (CSV sur Azure Data Lake Gen2) : CAI -> CLUSTER_RESULT, ajouté à chaque table",
+                   "from donnees_azure import ajouter_clusters, charger_clusters   # sandbox/donnees_azure.py",
+                   "clusters, _ = charger_clusters()",
+                   "t = ajouter_clusters({" + ", ".join(f"{t!r}: {VARIABLES[t]}" for t in noms) + "}, clusters)",
+                   ", ".join(VARIABLES[t] for t in noms) + " = " + ", ".join(f"t[{t!r}]" for t in noms)]
     if not population:
         lignes.append(f"# « {lib()} {cai} seul » : on ne garde que cet élément")
         for t in noms:
@@ -828,6 +843,39 @@ with st.sidebar:
         cais_charges = st.text_input("CAI chargés (vide = tous ; sinon 753125,552938)", defauts.get("cais") or "")
         pcps_charges = st.text_input("PCP chargés (vide = tous ; se cumule avec les CAI)", defauts.get("pcps") or "",
                                      help="Pour comparer les CAI d'une famille : saisis son PCP et vide les CAI.")
+        import donnees_azure
+
+        clusters = None
+        if donnees_azure.configuree():
+            avec_clusters = st.checkbox("Ajouter les clusters (Azure : CAI → CLUSTER_RESULT)", value=True)
+            if avec_clusters:
+                if "rafraichir_clusters" not in st.session_state:
+                    st.session_state.rafraichir_clusters = 0
+                try:
+                    clusters, infos_clusters = charger_clusters_azure(st.session_state.rafraichir_clusters)
+                    st.caption(f"{infos_clusters['n_cai']:,} CAI · {infos_clusters['n_clusters']} clusters · lu le "
+                               f"{infos_clusters['lu_le']}{' (cache)' if infos_clusters.get('depuis_cache') else ''}"
+                               .replace(",", " "))
+                    for a in infos_clusters.get("avertissements", []):
+                        st.warning(a)
+                except Exception as exc:  # noqa: BLE001
+                    st.error(f"Clusters non chargés : {type(exc).__name__} : {exc}")
+                if st.button("🔄 Relire les clusters sur Azure"):
+                    st.session_state.rafraichir_clusters += 1
+                    st.rerun()
+        else:
+            st.caption("Clusters : copie sandbox/azure_config_exemple.py en azure_config.py pour les ajouter.")
+        clusters_charges = ""
+        if clusters is not None:
+            clusters_charges = st.text_input(
+                "Clusters chargés (vide = aucun filtre ; se cumule avec les CAI)", "",
+                help="Les CAI de ces clusters sont ajoutés aux CAI chargés (ex. 12, 15).")
+            if clusters_charges.strip():
+                ajout = donnees_azure.cais_des_clusters(clusters, clusters_charges)
+                if not ajout:
+                    st.warning("Aucun CAI dans ces clusters.")
+                cais_charges = ",".join(dict.fromkeys(
+                    [c for c in cais_charges.replace(" ", "").split(",") if c] + ajout))
         mdp = None if APPLI_GLOBALE else st.text_input("Mot de passe Oracle (si le cache n'est plus à jour)",
                                                          type="password")
         if "rafraichir" not in st.session_state:
@@ -851,6 +899,8 @@ with st.sidebar:
         except Exception as exc:  # noqa: BLE001
             st.error(f"Erreur de chargement : {type(exc).__name__} : {exc}")
             st.stop()
+        if clusters is not None:
+            tables = donnees_azure.ajouter_clusters(tables, clusters)
     else:
         ROLES = {}                    # données synthétiques : déjà aux noms de qualikpi
         tables = charger_synthetique()

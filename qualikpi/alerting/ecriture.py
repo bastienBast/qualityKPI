@@ -1,0 +1,98 @@
+"""Écriture des alertes dans Oracle : une seule transaction, et un journal pour pouvoir annuler.
+
+bibeye écrivait le détail Delta N puis le tableau des alertes en deux validations séparées : une erreur sur
+la seconde laissait la première écrite. Ici, tout ou rien. Chaque ligne insérée est notée (ROWID) dans un
+journal JSON ; :func:`annuler` supprime exactement ces lignes.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import pathlib
+
+import numpy as np
+import pandas as pd
+
+from .sources import texte_sql
+
+COLONNES_DELTA_N = ["ALERT_DATE", "CAI", "GEOGRAPHIC_AREA_C", "RD_DAMAGE_GROUP_C", "FAMILY_AGE", "DELTA_N"]
+COLONNES_TABLEAU = ["ALERT_DATE", "CAI", "GEOGRAPHIC_AREA_C", "RD_DAMAGE_GROUP_C", "LIFE_TYPE", "DELTA_N", "CS",
+                    "RETURN_NB", "QLZ_PERCENTAGE"]
+TABLES = {"delta_n": ("BI1_F_ALERT_DELTA_N", "ecrire_alertes_delta_n.sql", COLONNES_DELTA_N),
+          "tableau": ("BI1_F_ALERT_BOARD", "ecrire_tableau_alertes.sql", COLONNES_TABLEAU)}
+JOURNAL = pathlib.Path("~/.qualikpi/journal_alerting").expanduser()
+
+
+def _valeur(v):
+    """Valeur Python acceptée par oracledb (NaN -> NULL, types numpy -> int / float)."""
+    if v is None or (isinstance(v, float) and np.isnan(v)) or v is pd.NaT:
+        return None
+    if isinstance(v, pd.Timestamp):
+        return v.to_pydatetime()
+    if isinstance(v, np.integer):
+        return int(v)
+    if isinstance(v, np.floating):
+        return None if np.isnan(v) else float(v)
+    return v
+
+
+def lignes_a_ecrire(table: pd.DataFrame, colonnes: list[str]) -> list[list]:
+    """Lignes de la table, dans l'ordre des colonnes de l'INSERT ; ALERT_DATE (JJ/MM/AAAA) -> date."""
+    d = table[colonnes].copy()
+    d["ALERT_DATE"] = pd.to_datetime(d["ALERT_DATE"], dayfirst=True)
+    return [[_valeur(v) for v in ligne] for ligne in d.itertuples(index=False, name=None)]
+
+
+def ecrire_alertes(connexion, schema: str, detail_delta_n: pd.DataFrame, tableau: pd.DataFrame,
+                   journal: pathlib.Path | None = None) -> pathlib.Path | None:
+    """Insère le détail Delta N et le tableau des alertes (tables vides : rien), en une transaction.
+
+    Renvoie le fichier journal (None si rien n'a été écrit). En cas d'erreur : rollback, rien n'est écrit.
+    """
+    a_ecrire = {nom: df for nom, df in (("delta_n", detail_delta_n), ("tableau", tableau)) if not df.empty}
+    if not a_ecrire:
+        print("# Aucune alerte à écrire")
+        return None
+    ecrit = {}
+    try:
+        with connexion.cursor() as cur:
+            for nom, df in a_ecrire.items():
+                table, fichier, colonnes = TABLES[nom]
+                sql = texte_sql(fichier, schema=schema)
+                sql_ret = sql + f" RETURNING ROWIDTOCHAR(ROWID) INTO :{len(colonnes) + 1}"
+                rowids = []
+                for ligne in lignes_a_ecrire(df, colonnes):
+                    sortie = cur.var(str, 40)
+                    cur.execute(sql_ret, ligne + [sortie])
+                    v = sortie.getvalue()
+                    rowids.append(v[0] if isinstance(v, list) else v)
+                ecrit[table] = rowids
+                print(f"## {table} : {len(rowids)} ligne(s)")
+        connexion.commit()
+    except BaseException:
+        connexion.rollback()
+        raise
+    dossier = journal or JOURNAL
+    dossier.mkdir(parents=True, exist_ok=True)
+    chemin = dossier / f"{dt.datetime.now():%Y%m%d_%H%M%S}_alertes.json"
+    chemin.write_text(json.dumps({"schema": schema, "ecrit_le": dt.datetime.now().isoformat(timespec="seconds"),
+                                  "lignes": ecrit}, indent=2), encoding="utf-8")
+    print(f"# Journal : {chemin}")
+    return chemin
+
+
+def annuler(connexion, chemin_journal) -> int:
+    """Supprime les lignes notées dans un journal d'écriture (une transaction). Renvoie le nombre supprimé."""
+    contenu = json.loads(pathlib.Path(chemin_journal).read_text(encoding="utf-8"))
+    n = 0
+    try:
+        with connexion.cursor() as cur:
+            for table, rowids in contenu["lignes"].items():
+                for rid in rowids:
+                    cur.execute(f"DELETE FROM {contenu['schema']}.{table} WHERE ROWID = CHARTOROWID(:1)", [rid])
+                    n += cur.rowcount
+        connexion.commit()
+    except BaseException:
+        connexion.rollback()
+        raise
+    return n

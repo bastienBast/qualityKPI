@@ -174,6 +174,18 @@ def charger() -> tuple[dict, dict, dict]:
     if "returns" not in tables:
         raise ValueError("La requête des retours ne renvoie rien : vérifie PARAMS et sql/retours.sql.")
 
+    import donnees_azure
+
+    if donnees_azure.configuree():
+        try:
+            clusters, infos = donnees_azure.charger_clusters()
+            tables = donnees_azure.ajouter_clusters(tables, clusters)
+            print(f"Clusters ajoutés : {infos['n_cai']} CAI, {infos['n_clusters']} clusters (lu le {infos['lu_le']})")
+            for a in infos.get("avertissements", []):
+                print("⚠️", a)
+        except Exception as exc:  # noqa: BLE001
+            print(f"⚠️ Clusters non chargés : {type(exc).__name__} : {exc}")
+
     retours = tables["returns"]
     cible = str(CAI_CIBLE).strip() if CAI_CIBLE else retours["CAI"].value_counts().index[0]
     if cible not in set(retours["CAI"]):
