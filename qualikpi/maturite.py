@@ -147,15 +147,28 @@ def _facteurs(cum: dict, solides: dict, annees, horizon: int, repli: np.ndarray 
 
     Âge sans aucune année utilisable : facteur de ``repli`` (calcul sur toutes les années), sinon 1."""
     f = np.ones(horizon) if repli is None else repli.copy()
+    # avec un repli (tirages du bootstrap), un âge qui repose sur moins de 5 retours garde le facteur de
+    # référence : un échantillon tiré au hasard peut sinon donner 1 retour -> 400 (facteur 400, projection folle)
+    den_min = 5.0 if repli is not None else 0.0
     for a in range(horizon):
         num = den = 0.0
         for y in annees:
             if solides[y] >= a + 1 and cum[y][a] > 0:
                 num += cum[y][a + 1]
                 den += cum[y][a]
-        if den > 0:
+        if den > den_min:
             f[a] = max(num / den, 1.0)
     return f
+
+
+def tirage_poisson(rng: np.random.Generator, lam) -> np.ndarray:
+    """Tirage de Poisson sans plantage : au-delà de 1e7 (où numpy refuse), approximation normale."""
+    lam = np.nan_to_num(np.maximum(np.asarray(lam, float), 0), nan=0.0, posinf=1e15)
+    grand = lam > 1e7
+    out = np.empty_like(lam)
+    out[~grand] = rng.poisson(lam[~grand])
+    out[grand] = np.maximum(rng.normal(lam[grand], np.sqrt(lam[grand])), 0)
+    return out
 
 
 def projeter_tev(curve: pd.DataFrame, solides: dict[int, int], horizon: int, multiplier: float = 1e6,
@@ -217,7 +230,7 @@ def projeter_tev(curve: pd.DataFrame, solides: dict[int, int], horizon: int, mul
             if poisson:
                 futur = np.maximum(attendu - obs, 0)
                 increments = np.diff(np.concatenate([[0.0], futur]))
-                attendu = obs + np.cumsum(rng.poisson(np.maximum(increments, 0)))
+                attendu = obs + np.cumsum(tirage_poisson(rng, increments))
             out[y] = (ages, attendu / e * multiplier, "chain-ladder" if (obs > 0 and g >= 0.3) else "BF")
         return out
 
@@ -387,7 +400,7 @@ def projections_iqle(returns: pd.DataFrame, exposition: pd.DataFrame, ref: pd.Pe
         # retours des cohortes à venir : volume du scénario × taux habituel × amélioration éventuelle
         coef = sum(vols.get(c, 0.0) * mult(c) * (G(fin - c) - G(debut - 1 - c)) for c in range(ref_idx + 1, fin + 1))
         nouveaux = coef * hab / multiplier
-        tir = rng.poisson(np.maximum(coef * rng.choice(taux, size=400) / multiplier, 0))
+        tir = tirage_poisson(rng, coef * rng.choice(taux, size=400) / multiplier)
         n_lo, n_hi = np.percentile(tir, [5, 95]) if coef > 0 else (0.0, 0.0)
         centre = exist[0] + nouveaux
         bas = centre - np.hypot(exist[0] - exist[1], nouveaux - n_lo)
@@ -509,7 +522,7 @@ def simuler_cohorte(volume: float, taux: float, taux_tirages, mult: float, G: ca
     t = rng.choice(np.asarray(taux_tirages if len(taux_tirages) else [taux], float), size=n)
     inc = np.diff(np.concatenate([[0.0], g]))
     lam = np.maximum(np.outer(t * mult * volume / multiplier, inc), 0)
-    cum = np.cumsum(rng.poisson(lam), axis=1) / volume * multiplier
+    cum = np.cumsum(tirage_poisson(rng, lam), axis=1) / volume * multiplier
     a_bas, a_haut = (1 - niveau) / 2 * 100, (1 + niveau) / 2 * 100
     return centre, np.percentile(cum, a_bas, axis=0), np.percentile(cum, a_haut, axis=0)
 

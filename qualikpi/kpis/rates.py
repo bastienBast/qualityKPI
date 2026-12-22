@@ -963,6 +963,13 @@ def tev(returns: pd.DataFrame, sales: pd.DataFrame | None = None, production: pd
             warnings.append(f"Projection à {horizon} trimestres, mais l'historique complet ne va que jusqu'à "
                             f"{age_max_connu} : au-delà, la courbe projetée reste plate (pas de facteur connu).")
         curve, resume, infos = projeter_tev(curve, solides, horizon, multiplier=multiplier)
+        obs_max = pd.to_numeric(curve["cum_ppm"], errors="coerce").max()
+        folles = [d["cohort_year"] for d in resume
+                  if pd.notna(obs_max) and obs_max > 0 and d["projected_ppm"] > 20 * obs_max]
+        if folles:
+            warnings.append(f"Projection instable pour {', '.join(map(str, folles))} : plus de 20 fois le ppM "
+                            f"le plus haut observé. Trop peu de retours aux premiers âges pour estimer la "
+                            f"montée des retours ; à lire avec prudence (ou fixer maturity_quarters plus court).")
         params.update(projection=True, maturity_quarters=maturity_quarters if maturity_quarters is not None
                       else "auto")
         if maturity_share != 0.9:

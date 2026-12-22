@@ -207,3 +207,20 @@ def test_maturity_share(q):
     assert n99 > n90
     with pytest.raises(ValueError):
         q.tev(exposure="production", projection=True, maturity_share=1.5)
+
+
+def test_tirage_poisson_ne_plante_pas():
+    import numpy as np
+    from qualikpi.maturite import tirage_poisson
+    r = tirage_poisson(np.random.default_rng(0), [0, 5, 1e12, np.inf, np.nan, -3])
+    assert np.isfinite(r).all() and r[0] == 0 and r[-1] == 0 and r[2] > 1e11
+
+
+def test_facteurs_bootstrap_stables():
+    import numpy as np
+    from qualikpi.maturite import _facteurs
+    cum = {2020: np.array([1.0, 400, 500, 520]), 2021: np.array([50.0, 300, 380, 400])}
+    sol = {2020: 3, 2021: 3}
+    ref = _facteurs(cum, sol, [2020, 2021], 3)
+    boot = _facteurs(cum, sol, [2020, 2020], 3, repli=ref)       # échantillon : 1 retour -> 400
+    assert boot[0] == ref[0] and ref[0] < 20

@@ -572,3 +572,16 @@ def test_simulation_loi_l_et_funnel():
     d = f.table[f.table["family"] == "D"].iloc[0]
     assert d["improved"] and d["ppm"] == pytest.approx(d["ppm_before"] * 0.6)
     f.plot()
+
+
+def test_chain_ladder_cohortes_finies_au_dessus_en_orange():
+    from qualikpi import QualityKPI
+    from qualikpi.datasets import make_synthetic
+    q = QualityKPI(**make_synthetic(seed=0))
+    r = q.chain_ladder(exposure="production")
+    assert "finished_above" in r.table.columns and "finished_above" in r.meta
+    t = r.table.copy()
+    t.loc[t["status"] == "mûre", "finished_above"] = True
+    from qualikpi.figures import chain_ladder_figure, ORANGE
+    d = chain_ladder_figure(t, r.plot_defaults, {"xaxis": {}, "yaxis": {}, "margin": {}, "height": 500})
+    assert ORANGE in d["data"][0]["marker"]["color"]

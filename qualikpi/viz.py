@@ -111,8 +111,11 @@ def _tev_lines(df: pd.DataFrame, y: str, complete: str, colors: dict, xaxis: str
                 "legendgroup": f"{group}{int(year)}", "showlegend": showlegend and i == 0,
                 "line": {"color": c, "width": width, "dash": dash}, "marker": {"color": c, "size": 5},
                 "opacity": opacity, "xaxis": xaxis, "yaxis": yaxis,
-                "hovertemplate": f"{int(year)}{suffix}<br>âge %{{x}} trim.<br>%{{y:.0f}} ppM"
-                                 + (" (incomplet)" if dash == "dash" else "") + "<extra></extra>",
+                # le 1er point du pointillé est le dernier point complet (jonction) : pas « incomplet »
+                "customdata": ["" if (dash == "solid" or bool(cpl)) else " (incomplet)"
+                               for cpl in part[complete].astype(bool)],
+                "hovertemplate": f"{int(year)}{suffix}<br>âge %{{x}} trim.<br>%{{y:.0f}} ppM%{{customdata}}"
+                                 "<extra></extra>",
             })
     return traces
 

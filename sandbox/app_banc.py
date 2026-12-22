@@ -10,6 +10,8 @@ Aussi disponible dans l'appli globale (banc + données de test) : streamlit run 
 """
 from __future__ import annotations
 
+import hashlib
+import re
 import json
 import pathlib
 import sys
@@ -532,7 +534,7 @@ def grille_coloree(pivot: pd.DataFrame, couleurs: dict, maille: str, suffixes: d
         cb = couleurs["blocs"][bloc]
         # classes CSS nommées d'après le bloc ET sa couleur : un changement (ventes -> production)
         # crée de nouvelles classes au lieu de réutiliser l'ancienne couleur restée dans la grille
-        classe_bloc = f"hb-{bloc}-{cb['fond'][1:]}".lower()
+        classe_bloc = f"hb-{re.sub(r'[^a-z0-9]+', '-', bloc.lower())}-{cb['fond'][1:]}"
         css[f".{classe_bloc}"] = {"background-color": f"{cb['fond']} !important",
                                   "color": f"{cb['texte']} !important"}
         enfants = []
@@ -566,8 +568,12 @@ def grille_coloree(pivot: pd.DataFrame, couleurs: dict, maille: str, suffixes: d
         "onGridSizeChanged": JsCode("function(p){ p.api.sizeColumnsToFit(); }"),
         "suppressMovableColumns": True,
     }
+    # AgGrid n'injecte custom_css qu'à la création de la grille : si les couleurs ou les colonnes changent
+    # (prévision, autre paramètre), une nouvelle clé force une grille neuve, sinon les nouvelles classes
+    # d'en-tête n'ont pas de règle CSS et restent blanches
+    empreinte = hashlib.md5(json.dumps(css, sort_keys=True).encode()).hexdigest()[:10]
     AgGrid(corps, gridOptions=options, allow_unsafe_jscode=True, custom_css=css, theme="streamlit",
-           height=min(120 + 32 * (len(corps) + len(total)), 600), key=cle)
+           height=min(120 + 32 * (len(corps) + len(total)), 600), key=f"{cle}_{empreinte}")
 
 
 def bloc_recap_tev(retours: pd.DataFrame, res_compare=None) -> None:
@@ -713,7 +719,7 @@ def bloc_resultat(nom: str, q: QualityKPI, params: dict, cai: str, tables: dict,
     st.code(f"res = q.compute({nom!r}{', ' + arguments if arguments else ''})", language="python")
     utilisees = calcul[2] if calcul is not None and len(calcul) > 2 else None
     noms = tables_de_l_appel(nom, tables, utilisees)
-    with st.expander(expanded=True, label=f"Code complet : chargement de {', '.join(VARIABLES[t] for t in noms)} → q → calcul"):
+    with st.expander(expanded=False, label=f"Code complet : chargement de {', '.join(VARIABLES[t] for t in noms)} → q → calcul"):
         st.code(code_appel_complet(nom, params, tables, utilisees, cai, globals().get("population", True),
                                    globals().get("sql_executes", {})), language="python")
 
