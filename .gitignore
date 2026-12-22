@@ -19,3 +19,5 @@ sandbox/journal/
 
 # sorties de comparaison / d'essai (données de la base)
 comparaison/
+rejeu_*/
+diag_*.csv

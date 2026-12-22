@@ -38,6 +38,38 @@ complète la section « Non publié » ; elle prend un numéro de version au mom
   `improvement_from` — uniquement sur ce qui sera vendu ou fabriqué, jamais sur l'existant. `tev(forecast_years=n)`
   ajoute les années de fabrication futures en tirets (« 2027 (scénario) »). Intervalle : dispersion réelle du ppM
   final des années mûres + aléa de Poisson. Donner un scénario active la projection.
+- `qualikpi.alerting` v2 : Delta N en **méthode STAT par défaut** (3 écarts-types, 3 retours le dernier mois) ; reprise du paramétrage v1 en STAT (seuil v1 gardé dans THRESHOLD), CSBO+ reste FIXE.
+- `qualikpi.alerting` v2 : algorithmes **COHORTE** (trimestre de fabrication anormal, retours seuls), **FUNNEL**
+  (taux de retour / ventes contre le cluster, limites selon le volume) et **PROJECTION** (cohortes récentes contre le
+  cluster au même âge, ppM projeté à maturité avec la courbe du cluster) ; lecture des ventes
+  (`sql/v2/ventes_alertes_v2.sql`) ; colonnes FUNNEL, PROJECTION, COHORTE dans la synthèse ; un algorithme coupé
+  partout ne lit pas ses données. Ménage : options `--methode-defaut`, `--z`, `--seuil`, `--min-retours` retirées
+  (les seuils se règlent dans alert_param_v2).
+- `qualikpi.alerting` rejeu : `--base v1-recalcul` (comparer à la v1 recalculée le même jour), `--sans-historique`, colonne `RULES_BASE` (algorithmes v1 de chaque alerte).
+- `qualikpi.alerting` v2 : **maille CAI × zone comme la v1** (le pays est retiré), **référence Delta N = le cluster
+  sans le CAI** (sinon la catégorie TB × ligne produit sans le CAI), filtres `CAI` et `RD_DAMAGE_GROUP_C` dans les paramètres (à la place de
+  `COUNTRY_C`), `*` = toutes les valeurs, une ligne sur un CAI précis l'emporte toujours (niveau produit le plus
+  fin d'abord). Tables v2 sans COUNTRY_C ni COUNTRIES : relancer creer_tables_v2.sql / --initialiser-tables-v2.
+- `qualikpi.alerting` v2 : `--forcer-methode` (même méthode Delta N partout, sans modifier les paramètres), `--diagnostic FICHIER.csv` (toutes les cases Delta N avec leurs z), CUSUM et EMERGENCE disent pourquoi ils ne trouvent rien.
+- `qualikpi.alerting.stockage` : tables v2 **en CSV hors d'Oracle** (dossier local ou Azure Data Lake Gen2), retours
+  toujours lus dans Oracle ; `--tables-v2`, `--clusters`, `--initialiser-tables-v2`, `--effacer-jour` ; mêmes
+  briques pour les datasets Dataiku.
+- `qualikpi.alerting.dataiku_dss` : run v2 **dans Dataiku** (lecture Oracle par le nom de la connexion Dataiku,
+  entrées lisibles dans des datasets, résultats écrits en historique dans des datasets du projet), rejeu et
+  comparaison à la production, reprise du paramétrage v1 ; recettes d'exemple `examples/dataiku_alerting_v2.py`.
+- `qualikpi.alerting` v2 : algorithmes **CUSUM** (hausse durable de la part d'un groupe de dommage contre le
+  passé du CAI) et **EMERGENCE** (groupe de dommage qui émerge sur 3 mois contre les 12 précédents, ou nouveau),
+  maille CAI × zone × RD × vie ; **choix des algorithmes par périmètre** (`BI1_R_ALERT_SCOPE_V2`, aucune ligne =
+  tous) ; une ligne par algorithme déclenché (`BI1_F_ALERT_RULE_V2`) et **synthèse** (`BI1_F_ALERT_BOARD_V2` :
+  `RULES_TRIGGERED`, `NB_RULES`, pays, valeur de chaque algorithme). `calculer_alertes(version="v2")` renvoie
+  désormais (détail, synthèse, règles). Colonne de réglage vide : défaut propre à l'algorithme.
+- `qualikpi.alerting` **v2** (`run_alert --version v2`, la v1 reste par défaut) : maille pays, paramétrage
+  `BI1_R_ALERT_PARAM_V2` (filtres cumulables ligne produit / catégorie / sculpture / cluster / zone / pays / ARD /
+  vie, la ligne la plus précise s'applique, exclusion par ACTIVE = 0), référence Delta N sans le CAI, méthode
+  **STAT** (z avec surdispersion, 6 trimestres et dernier mois) ou FIXE, tables `_V2`, script de création
+  `sql/v2/creer_tables_v2.sql`. Rejeu de plusieurs semaines, v2 comparée à la production v1.
+- `qualikpi.alerting` : **rejeu** d'un run passé et comparaison avec les alertes écrites en base ce jour-là
+  (`run_alert --rejouer JJ/MM/AAAA [--sortie dossier]`, `rejouer`, `rejouer_et_comparer`, `SourceAuJour`).
 - **`qualikpi.alerting`** : reprise du run d'alerte de bibeye (`run_alert`, branche master) — règles Delta N
   et CSBO+, contexte des retours, écriture dans `BI1_F_ALERT_DELTA_N` et `BI1_F_ALERT_BOARD`. Noms de colonnes
   Oracle, requêtes dans `qualikpi/alerting/sql/`, connexion oracledb sans identifiant dans le repo, une

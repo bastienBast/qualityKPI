@@ -23,6 +23,10 @@ Format du fichier (celui de bibeye) ::
     [ALERTING]         ; facultatif
     schema = BI1_DM
     langue = FRFR
+    table_clusters = BI1_R_CAI_CLUSTER   ; v2 : table Oracle CAI -> CLUSTER_RESULT (nom à adapter)
+    tables_v2 = azure://COMPTE/CONTENEUR/dossier/alerting_v2   ; v2 : tables v2 en CSV (ou un dossier local)
+    clusters = azure://COMPTE/CONTENEUR/dossier/clusters.csv  ; v2 : clusters en CSV (fichier ou dossier)
+    azure_tenant = …                     ; facultatif : tenant Azure
 
 Le fichier contient un mot de passe : il reste dans ``~/.config`` (droits 600), jamais dans le repo.
 """
@@ -59,7 +63,8 @@ def fichier_configuration() -> pathlib.Path | None:
 
 def configuration() -> dict:
     """{user, dsn, password (ou None), schema, langue, fichier}."""
-    conf = {"schema": "BI1_DM", "langue": "FRFR", "fichier": None, "user": None, "dsn": None, "password": None}
+    conf = {"schema": "BI1_DM", "langue": "FRFR", "fichier": None, "user": None, "dsn": None, "password": None,
+            "table_clusters": None, "tables_v2": None, "clusters": None}
     chemin = fichier_configuration()
     if chemin is not None:
         lecteur = configparser.ConfigParser()
@@ -77,6 +82,11 @@ def configuration() -> dict:
         if lecteur.has_section("ALERTING"):
             conf["schema"] = lecteur["ALERTING"].get("schema", conf["schema"])
             conf["langue"] = lecteur["ALERTING"].get("langue", conf["langue"])
+            conf["table_clusters"] = lecteur["ALERTING"].get("table_clusters") or None
+            conf["tables_v2"] = lecteur["ALERTING"].get("tables_v2") or None
+            conf["clusters"] = lecteur["ALERTING"].get("clusters") or None
+            if lecteur["ALERTING"].get("azure_tenant"):
+                os.environ.setdefault("QUALIKPI_AZURE_TENANT", lecteur["ALERTING"]["azure_tenant"])
         elif lecteur.has_section("TABLE") and lecteur["TABLE"].get("@db_scheme"):
             conf["schema"] = lecteur["TABLE"]["@db_scheme"]
         if lecteur.has_section("SPEC") and lecteur["SPEC"].get("@deflang"):
@@ -95,6 +105,9 @@ def configuration() -> dict:
     conf["dsn"] = os.environ.get("QUALIKPI_ORACLE_DSN") or conf["dsn"]
     conf["password"] = os.environ.get("QUALIKPI_ORACLE_PASSWORD") or conf["password"]
     conf["schema"] = os.environ.get("QUALIKPI_ORACLE_SCHEMA") or conf["schema"]
+    conf["table_clusters"] = os.environ.get("QUALIKPI_TABLE_CLUSTERS") or conf["table_clusters"]
+    conf["tables_v2"] = os.environ.get("QUALIKPI_TABLES_V2") or conf["tables_v2"]
+    conf["clusters"] = os.environ.get("QUALIKPI_CLUSTERS") or conf["clusters"]
     return conf
 
 

@@ -10,8 +10,15 @@ Règles (même trame que le registre des KPI : nom -> description, fonction) :
 - ``csbo``    : :func:`qualikpi.alerting.csbo.executer_csbo`
 
 Enchaînement complet : :func:`qualikpi.alerting.run.run_alert` (commande ``run_alert``).
+Rejeu à une date passée et comparaison avec la base : :func:`qualikpi.alerting.rejeu.rejouer_et_comparer`
+(``run_alert --rejouer JJ/MM/AAAA``).
 Sources de données : :class:`SourceOracle` (requêtes du dossier ``sql/``) ou :class:`SourceMemoire`.
 Noms de colonnes : ceux d'Oracle, sans renommage.
+
+Deux versions : « v1 » (bibeye, validée en recette le 22/12/2026, tables de production) et « v2 » (maille
+pays, paramétrage BI1_R_ALERT_PARAM_V2 avec méthode FIXE ou STAT, algorithmes CUSUM et EMERGENCE en plus,
+choix des algorithmes par périmètre, synthèse par CAI × zone × groupe de dommage × vie, tables _V2) : voir
+:mod:`.v2` et :mod:`.historique`.
 """
 from __future__ import annotations
 
@@ -21,7 +28,10 @@ from typing import Callable
 from .csbo import executer_csbo
 from .delta_n import executer_delta_n
 from .run import calculer_alertes, run_alert
-from .sources import SourceMemoire, SourceOracle
+from .rejeu import rejouer, rejouer_et_comparer
+from .sources import SourceAuJour, SourceMemoire, SourceOracle
+from .historique import executer_cusum, executer_emergence
+from .v2 import calculer_alertes_v2
 
 
 @dataclass(frozen=True)
@@ -38,7 +48,14 @@ REGLES = {
                      "les 6 derniers trimestres ET au moins autant sur le dernier mois.", executer_delta_n),
     "csbo": Regle("csbo", "CSBO+ (retours Q / L / Z)",
                   "Trop de retours Q, L ou Z (ARD 3, 4, 9) chargés sur le dernier mois.", executer_csbo),
+    "cusum": Regle("cusum", "CUSUM (v2, hausse durable de la part d'un groupe de dommage)",
+                   "La part d'un groupe de dommage dans les retours du CAI (zone × vie) monte depuis plusieurs mois "
+                   "par rapport à son propre passé (mois 6 à 23).", executer_cusum),
+    "emergence": Regle("emergence", "EMERGENCE (v2, groupe de dommage qui émerge)",
+                       "La part d'un groupe de dommage dans les retours du CAI sur 3 mois a nettement augmenté par "
+                       "rapport aux 12 mois précédents, ou le groupe est nouveau.", executer_emergence),
 }
 
-__all__ = ["REGLES", "Regle", "SourceMemoire", "SourceOracle", "calculer_alertes", "executer_csbo",
-           "executer_delta_n", "run_alert"]
+__all__ = ["REGLES", "Regle", "SourceAuJour", "SourceMemoire", "SourceOracle", "calculer_alertes",
+           "calculer_alertes_v2",
+           "executer_csbo", "executer_cusum", "executer_delta_n", "executer_emergence", "rejouer", "rejouer_et_comparer", "run_alert"]
