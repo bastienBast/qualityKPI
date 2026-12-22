@@ -804,7 +804,8 @@ def chain_ladder(returns, production=None, sales=None, ref_quarter=None, exposur
         ``cohort`` (« 2024Q3 »), ``exposure``, ``age_observed`` (trimestres de recul), ``observed_returns``,
         ``observed_ppm``, ``projected_ppm``, ``lower_ppm`` / ``upper_ppm`` (intervalle 90 %), ``maturity_pct``
         (part déjà observée), ``status`` (« mûre », « projetée », « trop récente »), ``sigma`` (écart au niveau
-        habituel), ``above_reference`` (borne basse au-dessus du niveau habituel).
+        habituel), ``above_reference`` (cohorte en cours dont la borne basse est au-dessus du niveau habituel),
+        ``finished_above`` (cohorte mûre, borne basse au-dessus : finie au-dessus).
         ``value`` = nombre de cohortes nettement au-dessus. ``meta`` : ``reference_ppm``, ``factors``, ``above``,
         ``headline``.
     """
@@ -885,7 +886,10 @@ def chain_ladder(returns, production=None, sales=None, ref_quarter=None, exposur
     with np.errstate(divide="ignore", invalid="ignore"):
         t["sigma"] = np.where(sd > 0, (t["projected_ppm"] - reference) / sd, np.nan)
     t["above_reference"] = (t["lower_ppm"] > reference) & (t["status"] == "projetée")
+    # cohortes mûres finies au-dessus : même règle (borne basse au-dessus), signalées à part (orange)
+    t["finished_above"] = (t["lower_ppm"] > reference) & (t["status"] == "mûre")
     above = t[t["above_reference"]]
+    finies = t[t["finished_above"]]
     if len(above):
         lst = ", ".join(f"{c} ({fr(p, 0)} ppM)" for c, p in above[["cohort", "projected_ppm"]].head(4).values)
         head = (f"{len(above)} cohorte(s) finiraient nettement au-dessus du niveau habituel "
@@ -893,12 +897,15 @@ def chain_ladder(returns, production=None, sales=None, ref_quarter=None, exposur
     else:
         head = f"Aucune cohorte récente ne se projette nettement au-dessus du niveau habituel " \
                f"({fr(reference, 0)} ppM à {horizon} trimestres)."
+    if len(finies):
+        head += (f" {len(finies)} cohorte(s) mûre(s) ont fini au-dessus : "
+                 + ", ".join(str(c) for c in finies["cohort"].head(6)) + ("…" if len(finies) > 6 else "") + ".")
     return KPIResult(
         "chain_ladder", t, float(len(above)), "cohortes", f"Projection chain-ladder à {horizon} trimestres — "
                                                          f"réf. {ref}", "",
         dict(ref_quarter=str(ref), exposure=exposure, horizon=horizon, min_age=min_age, n_boot=n_boot),
         meta={"reference_ppm": reference, "factors": [None if np.isnan(f) else float(f) for f in factors],
-              "above": above["cohort"].tolist(), "headline": head},
+              "above": above["cohort"].tolist(), "finished_above": finies["cohort"].tolist(), "headline": head},
         plot_defaults={"kind": "chain_ladder", "reference_ppm": reference, "horizon": horizon}, warnings=warnings)
 
 

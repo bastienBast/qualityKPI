@@ -294,7 +294,9 @@ def chain_ladder_figure(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
     horizon = spec.get("horizon", 12)
     above = df["above_reference"].astype(bool).to_numpy()
     recent = (df["status"] == "trop récente").to_numpy()
-    obs_col = [RED if a else (GREY if r else BLUE) for a, r in zip(above, recent)]
+    finies = df["finished_above"].astype(bool).to_numpy() if "finished_above" in df.columns \
+        else np.zeros(len(df), bool)
+    obs_col = [RED if a else (ORANGE if f else (GREY if r else BLUE)) for a, f, r in zip(above, finies, recent)]
     remaining = (df["projected_ppm"] - df["observed_ppm"]).clip(lower=0)
     err_up = (df["upper_ppm"] - df["projected_ppm"]).clip(lower=0)
     err_dn = (df["projected_ppm"] - df["lower_ppm"]).clip(lower=0)
@@ -327,11 +329,13 @@ def chain_ladder_figure(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
     layout["xaxis"].update({"title": {"text": "Trimestre de fabrication"}, "type": "category"})
     layout["yaxis"].update({"title": {"text": f"ppM cumulé à {horizon} trimestres"}})
     layout["shapes"] = shapes
-    layout["annotations"] = notes + [_note("Le profil de développement des cohortes anciennes est appliqué aux récentes "
-                                           "(sans hypothèse de loi). Rouge : cohorte qui finira nettement au-dessus du "
-                                           "niveau habituel ; gris : trop récente pour projeter.", -0.3)]
+    layout["annotations"] = notes + [_note(
+        "Le profil de développement des cohortes anciennes est appliqué aux récentes (sans hypothèse de loi).<br>"
+        "Rouge : cohorte en cours qui finira nettement au-dessus du niveau habituel (bas de l'intervalle au-dessus "
+        "de la ligne).<br>Orange : cohorte terminée au-dessus (même règle) ; gris : trop récente pour projeter.",
+        -0.2)]
     layout["legend"] = {"orientation": "h", "y": 1.1}
-    layout["margin"].update({"b": 110, "t": 80})
+    layout["margin"].update({"b": 140, "t": 80})
     return {"data": traces, "layout": layout}
 
 

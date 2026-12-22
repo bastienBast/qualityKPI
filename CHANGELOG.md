@@ -38,6 +38,9 @@ complète la section « Non publié » ; elle prend un numéro de version au mom
   `improvement_from` — uniquement sur ce qui sera vendu ou fabriqué, jamais sur l'existant. `tev(forecast_years=n)`
   ajoute les années de fabrication futures en tirets (« 2027 (scénario) »). Intervalle : dispersion réelle du ppM
   final des années mûres + aléa de Poisson. Donner un scénario active la projection.
+- `chain_ladder` : les cohortes mûres finies au-dessus du niveau habituel (même règle : borne basse de
+  l'intervalle au-dessus) sont signalées en orange (colonne `finished_above`, `meta["finished_above"]`, phrase
+  de synthèse). La valeur clé compte toujours les cohortes en cours (rouges).
 - Correction : une colonne de mois AAAAMM numérique contenant une valeur d'une autre forme (0, 9999…) était lue
   comme un temps Unix (toutes les dates en 1970-01). Ces valeurs deviennent des dates inconnues ; AAAAMMJJ est
   aussi reconnu.
