@@ -30,6 +30,8 @@ COULEURS = {
     "RETURNS": "#1E8A3E",     # vert
     "IQLE": "#1565C0",        # bleu
     "IQLP": "#1565C0",        # bleu
+    "IQLE À MATURITÉ": "#5B2C83",  # violet (projection)
+    "IQLP À MATURITÉ": "#5B2C83",
 }
 
 #: Teinte de la colonne la plus ancienne (0 = blanc) et de la plus récente (1 = couleur pleine)
@@ -53,7 +55,8 @@ def _table_et_params(result_or_table, by=None, exposure=None):
 
 
 def iqle_pivot(result_or_table, by=None, exposure: str | None = None, include_total: bool = True,
-               sort: str | None = "ppm", maille: str | None = None, recent_first: bool = False) -> pd.DataFrame:
+               sort: str | None = "ppm", maille: str | None = None, recent_first: bool = False,
+               projection: bool = True) -> pd.DataFrame:
     """Tableau IQLE / IQLP « large », comme dans la webapp ATB.
 
     result_or_table : résultat de ``q.iqle(...)`` (ou son tableau long, en précisant ``by`` et ``exposure``).
@@ -66,11 +69,23 @@ def iqle_pivot(result_or_table, by=None, exposure: str | None = None, include_to
     ou à gauche (True).
     Colonnes : (bloc, année glissante) avec bloc = SALES ou PRODUCTION, RETURNS, IQLE ou IQLP. Les volumes
     affichés sont ceux de chaque année glissante (le taux, lui, divise par la moyenne des 3 dernières).
+    projection : si le résultat vient de ``iqle(projection=...)`` —
+    ``"maturity"`` : bloc « IQLE À MATURITÉ » en plus (valeur centrale ; l'intervalle est dans ``res.table``) ;
+    ``"next_year"`` : colonnes « … (prévision) » ajoutées après l'année la plus récente dans chaque bloc
+    (volume supposé, retours attendus, IQLE prévu). ``projection=False`` les masque.
     """
     table, by, exposure = _table_et_params(result_or_table, by, exposure)
     bloc_volume = "SALES" if exposure == "sales" else "PRODUCTION"
     bloc_taux = "IQLE" if exposure == "sales" else "IQLP"
     t = table.copy()
+    a_maturite = projection and "ppm_proj" in t.columns and (t["window"] >= 0).any() \
+        and t.loc[t["window"] >= 0, "ppm_proj"].notna().any()
+    if "window" in t.columns:
+        prevision = t["window"] < 0
+        if projection and prevision.any() and "ppm_proj" in t.columns:
+            t.loc[prevision, "ppm"] = t.loc[prevision, "ppm_proj"]       # IQLE prévu dans le bloc IQLE
+        elif prevision.any():
+            t = t[~prevision]
     if by:
         t["_maille"] = t[by].astype(str).agg(" / ".join, axis=1)
         t.loc[(t[by] == TOTAL_LABEL).all(axis=1), "_maille"] = TOTAL_LABEL
@@ -83,15 +98,19 @@ def iqle_pivot(result_or_table, by=None, exposure: str | None = None, include_to
     fenetres = t[["window", "label"]].drop_duplicates().sort_values("window", ascending=recent_first)
     labels = fenetres["label"].tolist()
     blocs = {bloc_volume: "sales", "RETURNS": "returns", bloc_taux: "ppm"}
+    if a_maturite:
+        blocs[f"{bloc_taux} À MATURITÉ"] = "ppm_proj"
     parts = []
     for bloc, col in blocs.items():
         p = t.pivot_table(index="_maille", columns="label", values=col, aggfunc="first", dropna=False)
-        p = p.reindex(columns=labels)
+        p = p.reindex(columns=labels if col != "ppm_proj" else
+                      [lab for lab, w in zip(labels, fenetres["window"]) if w >= 0])
         p.columns = pd.MultiIndex.from_product([[bloc], p.columns])
         parts.append(p)
     large = pd.concat(parts, axis=1)
 
-    plus_recent = fenetres.sort_values("window")["label"].iloc[0] if len(fenetres) else None
+    observees = fenetres[fenetres["window"] >= 0]
+    plus_recent = observees.sort_values("window")["label"].iloc[0] if len(observees) else None
     detail = [m for m in large.index if m != TOTAL_LABEL]
     if sort == "ppm" and plus_recent is not None:
         recent = large[(bloc_taux, plus_recent)].reindex(detail)
@@ -114,7 +133,8 @@ def iqle_pivot(result_or_table, by=None, exposure: str | None = None, include_to
 def _melange(couleur: str, t: float) -> str:
     """Couleur entre le blanc (t = 0) et ``couleur`` (t = 1)."""
     r, g, b = (int(couleur[i:i + 2], 16) for i in (1, 3, 5))
-    m = lambda c: round(255 + (c - 255) * t)  # noqa: E731
+    t = min(max(float(t), 0.0), 1.0)          # au-delà, la couleur sortirait de 00–FF (CSS invalide = blanc)
+    m = lambda c: min(max(round(255 + (c - 255) * t), 0), 255)  # noqa: E731
     return f"#{m(r):02x}{m(g):02x}{m(b):02x}"
 
 
@@ -126,11 +146,11 @@ def _texte_lisible(couleur: str) -> str:
 def _teintes(pivot: pd.DataFrame, couleurs: dict) -> dict:
     """Couleur de fond de chaque colonne : couleur du bloc, plus foncée pour les années récentes."""
     recence = pivot.attrs.get("recence") or {}
-    n = max(len(recence), 1)
+    n = max(sum(1 for r in recence.values() if r >= 0), 1)
     teintes = {}
     for col in pivot.columns:
         bloc, label = col
-        rang = recence.get(label, 0)               # 0 = la plus récente
+        rang = max(recence.get(label, 0), 0)       # 0 = la plus récente ; prévision = teinte pleine
         t = TEINTE_MAX if n == 1 else TEINTE_MAX - (TEINTE_MAX - TEINTE_MIN) * rang / (n - 1)
         teintes[col] = _melange(couleurs.get(bloc, "#777777"), t)
     return teintes
@@ -175,7 +195,7 @@ def iqle_style(pivot: pd.DataFrame, couleurs: dict | None = None, decimales_taux
     def ppm(v):
         return "" if pd.isna(v) else f"{v:,.{decimales_taux}f} ppM".replace(",", " ")
 
-    formats = {c: (ppm if c[0] == taux else entier) for c in pivot.columns}
+    formats = {c: (ppm if str(c[0]).startswith(taux) else entier) for c in pivot.columns}
     sty = pivot.style.apply(lambda _: styles, axis=None).format(formats)
 
     colonnes = list(pivot.columns)
@@ -278,10 +298,15 @@ def tev_compare_recap(result, returns: pd.DataFrame, freq: str = "M") -> pd.Data
     """
     from .kpis.tev_compare import split_ab
 
+    from .noms import colonnes_canoniques, vers_canonique
+
     p = result.params
     if result.name != "tev_compare" or "by" not in p:
         raise TypeError("tev_compare_recap : attend le résultat du KPI tev_compare (q.tev_compare(...)).")
-    in_a, in_b = split_ab(returns, p["by"], p["a"], p.get("b_by"), p.get("b"))
+    noms = getattr(result, "noms", {}) or {}
+    returns = colonnes_canoniques(returns, noms)             # q.tables["returns"] ou la table brute
+    by, b_by = vers_canonique(p["by"], noms), vers_canonique(p.get("b_by"), noms)
+    in_a, in_b = split_ab(returns, by, p["a"], b_by, p.get("b"))
     la, lb = p.get("labels") or ["A", "B"]
     bornes = pd.concat([pd.to_datetime(returns.loc[in_a | in_b, c], errors="coerce")
                         for c in ("return_date", "prod_date") if c in returns.columns]).dropna()

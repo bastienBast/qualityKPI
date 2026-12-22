@@ -39,6 +39,14 @@ On recommence en reculant de 12 mois pour chaque année glissante précédente.
 
 **Lecture** : le tableau ATB donne une colonne par année glissante (la plus récente à droite). Un IQLE qui monte
 d'une année sur l'autre = la qualité perçue se dégrade.
+
+Option `projection` : `'maturity'` (défaut si `True`) = l'IQLE une fois arrivés **tous** les retours des ventes du
+dénominateur (◆ sur le graphe) ; `'next_year'` = prévision des années glissantes suivantes (barres hachurées,
+`forecast_years` = 1 à 5). Les deux avec un intervalle à 90 %.
+
+**Scénario** (prévision) : `future_volume` (volume à venir) et `improvement_pct` (% de retours en moins sur ce qui
+sera vendu à partir de `improvement_from`, jamais sur l'existant).
+> −20 % dès 2027Q1 : ≈ 480 puis 420 puis 390 ppM, au rythme du renouvellement des 3 ans de ventes.
 """,
 
     "law_l": """
@@ -56,6 +64,9 @@ en **nombre de retours** et en **taux** (ppM). Un élément n'est pas suspect ju
 
 **Lecture** : les bulles (taille = ventes, numéro = rang) au-dessus de la droite rouge **+3σ** sont nettement
 anormales ; FctL > 2 mérite un regard. Graphe en échelle log.
+
+**Simulation** : `improve='753125: 30'` (ou `improve='753125, 552938'` + `improvement_pct=30`) = « et si ce CAI
+avait 30 % de retours en moins ? » : flèche de sa position actuelle vers la nouvelle, rangs recalculés.
 """,
 
     "tev": """
@@ -69,6 +80,14 @@ ppM cumulé = retours cumulés jusqu'à cet âge ÷ volume de l'année × 1 000 
 
 Trait plein = âges où tous les retours sont connus ; pointillé = année encore incomplète (des retours peuvent
 encore arriver).
+
+Option `projection=True` : chaque année incomplète est prolongée (pointillés fins) jusqu'à la maturité, avec une
+bande d'incertitude à 90 %. La maturité (`maturity_quarters`, `'auto'` par défaut) est l'âge auquel 90 % des
+retours sont arrivés sur les années anciennes (`maturity_share=0.99` : presque tous).
+> 2025 est à 225 ppM après 3 trimestres ; d'habitude, à cet âge, la moitié des retours est arrivée → environ
+> **450 ppM** à maturité, entre 400 et 480 selon l'incertitude.
+
+Scénario (`future_volume`, `improvement_pct`…) : années futures en tirets = niveau habituel × (1 − amélioration).
 
 **Lecture** : une courbe plus haute qu'une autre au même âge = cette année de fabrication retourne plus.
 Option `drift` : signale automatiquement une année qui décroche des autres.
@@ -154,6 +173,8 @@ un gros écart pour être signalé.
 > 500 000 pneus en sort largement.
 
 **Lecture** : les points au-dessus de la limite 99,8 % sont à traiter en priorité.
+
+**Simulation** : `improve` + `improvement_pct` (comme la loi L) : flèche vers la position avec l'amélioration.
 """,
 
     "mix_rate": """
@@ -176,10 +197,11 @@ cause, donc pas d'effet mix : on donne la **contribution** de chaque cause à l'
 **À quoi ça sert** : trouver **à partir de quel mois de fabrication** le taux de retour a changé, pour chercher
 la cause côté usine (mélange, machine, fournisseur…).
 
-**Calcul** : pour chaque mois de fabrication, ppM des retours survenus dans les N premiers mois d'âge (`age_months`),
+**Calcul** : pour chaque mois de fabrication, ppM des retours survenus dans les N premiers trimestres d'âge
+(`age_quarters`),
 donc tous comparés au même âge. On cherche ensuite la date qui sépare le mieux un niveau « avant » et un niveau
 « après », et on teste si la différence est significative.
-> Avant mars 2024 : 200 ppM à 6 mois ; à partir de mars 2024 : 450 ppM → rupture en **mars 2024**.
+> Avant mars 2024 : 200 ppM à 2 trimestres ; à partir de mars 2024 : 450 ppM → rupture en **mars 2024**.
 """,
 
     "seasonality": """
@@ -279,16 +301,18 @@ sur-représentées (×1,5 et plus) sont mises en évidence, ainsi que le chemin 
     "cohort_curves": """
 **À quoi ça sert** : comparer les lots de production (cohortes) entre eux selon leur âge.
 
-**Calcul** : pour chaque cohorte (trimestre de fabrication), ppM cumulé mois après mois depuis la fabrication.
-> À 6 mois, les cohortes habituelles sont à 100 ppM ; la dernière est à 250 ppM → dérive précoce.
+**Calcul** : pour chaque cohorte (trimestre de fabrication), ppM cumulé trimestre après trimestre depuis la
+fabrication.
+> À 2 trimestres, les cohortes habituelles sont à 100 ppM ; la dernière est à 250 ppM → dérive précoce.
 """,
 
     "maturity_projection": """
 **À quoi ça sert** : estimer le ppM final d'une cohorte jeune pour la comparer à une cohorte ancienne.
 
 **Calcul** : la courbe des délais de retour (loi de Weibull) est ajustée sur l'historique ; elle dit quelle part
-des retours est déjà arrivée à l'âge actuel. ppM projeté = ppM observé ÷ cette part (à 36 mois par défaut).
-> 50 ppM observés à 6 mois ; à cet âge on a d'habitude 25 % des retours → **200 ppM** projetés.
+des retours est déjà arrivée à l'âge actuel. ppM projeté = ppM observé ÷ cette part, à la maturité
+(`maturity_quarters`, 12 trimestres par défaut, ou `'auto'` : âge auquel 90 % des retours sont arrivés).
+> 50 ppM observés à 2 trimestres ; à cet âge on a d'habitude 25 % des retours → **200 ppM** projetés.
 """,
 
     "latent_exposure": """

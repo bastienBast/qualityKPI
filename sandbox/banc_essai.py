@@ -33,7 +33,7 @@ if SOURCE == "synthetique":
     tables = make_synthetic()
     mapping = {}
     reglages = {"BY": "family", "COMPARE_A": "D", "DIVEIN_BY": "site", "DIVEIN_TARGET": "FR-CLF",
-                "PERIMETRE": {"family": "D"}, "WITHIN": None}
+                "PERIMETRE": {"family": "D"}, "WITHIN": None, "PAYS": "market"}
 else:
     import donnees_sql  # requêtes dans sandbox/sql/, paramètres dans donnees_sql.PARAMS
     importlib.reload(donnees_sql)
@@ -45,6 +45,7 @@ DIVEIN_BY = reglages["DIVEIN_BY"]      # colonne de la cible du dive-in
 DIVEIN_TARGET = reglages["DIVEIN_TARGET"]
 PERIMETRE = reglages["PERIMETRE"]      # périmètre du bilan analyse_package
 WITHIN = reglages["WITHIN"]
+PAYS = reglages["PAYS"]                # colonne pays (COUNTRY_C en Oracle)
 
 q = QualityKPI(**tables, mapping=mapping)
 print("Réglages :", reglages)
@@ -151,7 +152,7 @@ res = tester(q, "production_changepoint")
 res = tester(q, "cusum", by=BY)
 
 # %% Matrice d'anomalies
-res = tester(q, "anomaly_matrix", rows=BY, cols="market")
+res = tester(q, "anomaly_matrix", rows=BY, cols=PAYS)
 
 # %% Chain-ladder
 res = tester(q, "chain_ladder")

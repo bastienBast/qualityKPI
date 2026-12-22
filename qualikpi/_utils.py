@@ -84,3 +84,34 @@ def safe_div(a, b):
 
 def first_x(by: list[str], fallback: str | None = None) -> str | None:
     return by[0] if by else fallback
+
+
+def lire_amelioration(improve, improvement_pct=None) -> dict[str, float]:
+    """Éléments à améliorer -> {code (texte): % de retours en moins}.
+
+    ``improve`` : un code (``"753125"``), une liste (``["753125", "552938"]`` ou ``"753125, 552938"``) — chacun
+    reçoit ``improvement_pct`` — ou un dict / texte avec un % par élément (``{"753125": 30}``,
+    ``"753125: 30; 552938: 50"``).
+    """
+    if improve is None or (isinstance(improve, str) and not improve.strip()):
+        return {}
+    if isinstance(improve, str) and ":" in improve:
+        out = {}
+        for morceau in improve.replace("\n", ";").split(";"):
+            if ":" in morceau:
+                k, v = morceau.rsplit(":", 1)
+                out[k.strip().strip("'\"")] = float(v.strip().rstrip("%").replace(",", "."))
+        improve = out
+    if isinstance(improve, dict):
+        res = {str(k).strip(): float(v) for k, v in improve.items()}
+    else:
+        if isinstance(improve, str):
+            improve = [v for v in improve.split(",") if v.strip()]
+        if improvement_pct is None:
+            raise ValueError("improvement_pct : % de retours en moins à appliquer aux éléments de improve "
+                             "(ou donner un % par élément : '753125: 30; 552938: 50').")
+        res = {str(k).strip(): float(improvement_pct) for k in as_list(improve)}
+    for k, v in res.items():
+        if not -100 < v <= 100:
+            raise ValueError(f"amélioration de {k} : {v} % (attendu entre -100 et 100).")
+    return res

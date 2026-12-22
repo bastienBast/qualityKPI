@@ -17,6 +17,10 @@ class QualityKPI:
     >>> q.ppm(by="family", parent=None).plot()
     >>> q.compute("latent_exposure", level=["site", "machine"]).to_frame()
     >>> q.dashboard()            # tous les KPI calculables avec les tables fournies
+
+    Avec un mapping, on travaille avec ses propres noms de colonnes : ``mapping={"returns": {"reference": "CAI"}}``
+    puis ``q.law_l(by="CAI")`` ; les résultats affichent ``CAI`` (voir :mod:`qualikpi.noms`). ``q.tables`` garde
+    les noms internes (canoniques), utilisés par les fonctions de :mod:`qualikpi.presentation`.
     """
 
     def __init__(self, returns: pd.DataFrame | None = None, production: pd.DataFrame | None = None,
@@ -54,12 +58,25 @@ class QualityKPI:
             raise ValueError(f"KPI '{name}' : tables manquantes {missing}. Fournies : {list(self.tables)}")
         sig = inspect.signature(spec.func).parameters
         args = {t: self.tables[t] for t in (*spec.requires, *spec.optional) if t in self.tables and t in sig}
+        from .noms import traduire_params, traduire_resultat
+
         merged = {**self.defaults.get(name, {}), **params}
         unknown = [p for p in merged if p not in sig]
         if unknown:
             raise TypeError(f"KPI '{name}' : paramètres inconnus {unknown}. Acceptés : "
                             f"{[p for p in sig if p not in TABLES]}")
-        return spec.func(**args, **merged)
+        noms = self.mapping.noms_utilisateur()
+        try:
+            res = spec.func(**args, **traduire_params(merged, self.mapping.noms_canoniques()))
+        except (ValueError, KeyError, TypeError) as exc:
+            if not noms:
+                raise
+            from .noms import _motif, _traduire_texte, noms_affiches
+
+            na = noms_affiches(noms)
+            texte = exc.args[0] if exc.args and isinstance(exc.args[0], str) else str(exc)
+            raise type(exc)(_traduire_texte(texte, na, _motif(na))) from exc
+        return traduire_resultat(res, noms)
 
     def __getattr__(self, item: str):
         if item in REGISTRY:

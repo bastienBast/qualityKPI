@@ -88,7 +88,7 @@ Les dates sont converties automatiquement. Les booléens acceptent `1/0`, `OUI/N
 | `detection_delay` | Temps entre la fabrication et la détection d'un lot | `q.detection_delay(by="site", min_returns=2)` |
 | `latent_exposure` | Unités encore sur le terrain issues de groupes **statistiquement** suspects (test de Poisson), retours futurs attendus et coût à risque | `q.latent_exposure(level=["site","machine"], weibull="auto", unit_cost=120)` |
 | `cohort_curves` | PPM cumulé selon l'âge, par cohorte de production | `q.cohort_curves(cohort_freq="Q", last_n_cohorts=8)` |
-| `maturity_projection` | PPM final projeté de chaque cohorte (loi de Weibull) | `q.maturity_projection(maturity=36)` |
+| `maturity_projection` | PPM final projeté de chaque cohorte (loi de Weibull) | `q.maturity_projection(maturity_quarters="auto")` |
 | `causal_resolution_rate` | Part des retours rattachés à chaque niveau de traçabilité | `q.causal_resolution_rate(levels=["step","machine","lot_id"])` |
 | `nff_rate` | Taux « sans défaut constaté » | `q.nff_rate(by="market")` |
 | `recurrence_rate` | Récidive d'une cause sur des pièces fabriquées **après** l'action corrective | `q.recurrence_rate(window_days=180)` |
@@ -103,7 +103,7 @@ Les dates sont converties automatiquement. Les booléens acceptent `1/0`, `OUI/N
 | `tev_compare` | Compare le TEV d'un périmètre A à celui d'une référence B (par défaut le reste) et signale les années où A est nettement plus haut | `q.tev_compare(by="reference", a="123456")` |
 | `funnel` | Funnel plot : ppM de chaque groupe selon son volume, avec les limites 95 % / 99,8 % ; signale les vrais écarts sans fausse alerte sur les petits volumes | `q.funnel(by="reference")` |
 | `mix_rate` | Décompose l'évolution du ppM global en effet mix (répartition des ventes) et effets taux par segment | `q.mix_rate(by="family")` |
-| `production_changepoint` | Mois de fabrication à partir duquel le taux de retour (à âge égal) a changé | `q.production_changepoint(age_months=6)` |
+| `production_changepoint` | Mois de fabrication à partir duquel le taux de retour (à âge égal) a changé | `q.production_changepoint(age_quarters=2)` |
 | `cusum` | Détection précoce d'une hausse durable du taux (CUSUM de Poisson, seuil calibré par simulation) | `q.cusum(reference_ppm=95)` |
 | `anomaly_matrix` | Cases ligne × colonne (CAI × zone) qui retournent plus que prévu par le niveau du CAI et de la zone | `q.anomaly_matrix(rows="reference", cols="market")` |
 | `chain_ladder` | Projection du ppM final des cohortes récentes (triangle de développement, intervalle 90 %) | `q.chain_ladder(horizon=12)` |

@@ -55,6 +55,8 @@ class KPIResult:
     meta: dict = field(default_factory=dict)
     plot_defaults: dict = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
+    #: ``{nom canonique: nom de l'utilisateur}`` quand le calcul a été fait avec un mapping (sinon vide)
+    noms: dict = field(default_factory=dict, repr=False)
 
     # ------------------------------------------------------------------ données
     def to_frame(self) -> pd.DataFrame:

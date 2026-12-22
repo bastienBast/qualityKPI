@@ -247,6 +247,41 @@ def _sig(x) -> float | None:
 def analyse_package(engine: QualityKPI, perimeter: dict | None = None, within: str | None = None,
                     ref_quarter=None, exposure: str = "sales", analyses=None, sigma_red: float = 3.0,
                     sigma_orange: float = 2.0, market: str = "market") -> AnalysisReport:
+    """Bilan d'un périmètre ; voir :func:`_analyse_package`. Avec un mapping, le périmètre se donne avec ses
+    propres noms (``{"CAI": "753125"}``, ``within="PCP"``) et le bilan les affiche."""
+    from dataclasses import replace
+
+    from .noms import _motif, _traduire_texte, noms_affiches, traduire_resultat
+    from .schema import ColumnMapping
+
+    vers_canon = engine.mapping.noms_canoniques()
+    vers_user = engine.mapping.noms_utilisateur()
+    if not vers_canon:
+        return _analyse_package(engine, perimeter, within, ref_quarter, exposure, analyses, sigma_red,
+                                sigma_orange, market)
+    brut = QualityKPI.__new__(QualityKPI)          # mêmes tables, calcul avec les noms internes
+    brut.mapping, brut.tables, brut.defaults = ColumnMapping({}), engine.tables, engine.defaults
+    rapport = _analyse_package(
+        brut, {vers_canon.get(k, k): v for k, v in (perimeter or {}).items()} or None,
+        vers_canon.get(within, within), ref_quarter, exposure, analyses, sigma_red, sigma_orange,
+        vers_canon.get(market, market))
+    noms = noms_affiches(vers_user)
+    motif = _motif(noms)
+
+    def t(x):
+        return _traduire_texte(x, noms, motif) if isinstance(x, str) else x
+
+    sections = [replace(sec, title=t(sec.title),
+                        results=[(traduire_resultat(r, vers_user), k) for r, k in sec.results],
+                        insights=[replace(i, title=t(i.title), text=t(i.text)) for i in sec.insights])
+                for sec in rapport.sections]
+    return replace(rapport, perimeter_label=t(rapport.perimeter_label),
+                   reference_label=t(rapport.reference_label), sections=sections)
+
+
+def _analyse_package(engine: QualityKPI, perimeter: dict | None = None, within: str | None = None,
+                     ref_quarter=None, exposure: str = "sales", analyses=None, sigma_red: float = 3.0,
+                     sigma_orange: float = 2.0, market: str = "market") -> AnalysisReport:
     """Lance un ensemble d'analyses sur un périmètre et le compare à sa famille ; renvoie un :class:`AnalysisReport`.
 
     Entrées

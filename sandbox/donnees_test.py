@@ -1,8 +1,11 @@
 """Génération et modification de données de test dans la base de recette Oracle.
 
 Trois opérations, toutes réversibles :
-    - generer_volumes()  : lignes fictives de ventes (BI1_F_SALES) ou de production (BI1_F_PRODUCTION)
-    - generer_retours()  : retours fictifs (BI1_F_CLIENT_RETURN), copiés d'un vrai retour « modèle »
+    - generer_volumes() / generer_volumes_cais() : ventes (BI1_F_SALES) ou production (BI1_F_PRODUCTION)
+      fictives, pour un CAI, une liste de CAI ou tous les CAI d'une ou plusieurs sculptures
+    - generer_retours() / generer_retours_cais() : retours fictifs (BI1_F_CLIENT_RETURN), copiés d'un vrai
+      retour « modèle » du même CAI ; toutes les colonnes de date dérivées (MANUFACT_YEAR_WEEK,
+      RETURN_YEAR_MONTH…) sont recalculées (completer_dates)
     - modifier()         : UPDATE libre (WHERE + SET écrits en SQL) sur n'importe laquelle des 3 tables
 
 Sécurité :
@@ -245,6 +248,118 @@ def metadonnees(table: str) -> dict:
             "cle_partition": part["COLUMN_NAME"].tolist() if not part.empty else []}
 
 
+# ============================================================================ cibles : CAI, listes, sculptures
+def lire_liste(texte: str) -> list[str]:
+    """'753125;600809, 552938' -> ['753125', '600809', '552938'] (séparateurs : , ; espace, retour à la ligne)."""
+    import re
+
+    vus = []
+    for v in re.split(r"[,;\s]+", texte or ""):
+        v = v.strip()
+        if v and v not in vus:
+            vus.append(v)
+    return vus
+
+
+def _filtre_liste(colonne: str, valeurs: list[str], nom: str = "liste") -> tuple[str, dict]:
+    """Condition SQL « colonne dans la liste » avec une seule variable liée (pas de SQL construit à la main)."""
+    return (f"INSTR(',' || :{nom} || ',', ',' || TRIM({colonne}) || ',') > 0", {nom: ",".join(valeurs)})
+
+
+def cais_des_sculptures(sculptures: list[str]) -> pd.DataFrame:
+    """CAI des sculptures (référentiel BI1_R_CAI) : colonnes CAI, SCULPTURE_C, PCP."""
+    if not sculptures:
+        return pd.DataFrame(columns=["CAI", "SCULPTURE_C", "PCP"])
+    cond, params = _filtre_liste("SCULPTURE_C", sculptures)
+    return oracle.read_sql(
+        f"SELECT TRIM(CAI) AS CAI, MAX(TRIM(SCULPTURE_C)) AS SCULPTURE_C, MAX(TRIM(PCP)) AS PCP "
+        f"FROM {oracle.SCHEMA}.BI1_R_CAI WHERE {cond} GROUP BY TRIM(CAI) ORDER BY 1", params)
+
+
+def facteurs_cai(cais: list[str], ecart_pct: float, seed: int = 0) -> dict[str, float]:
+    """Facteur multiplicatif par CAI (médiane 1) pour que les CAI n'aient pas tous le même volume / ppm.
+
+    ecart_pct : dispersion typique entre CAI (30 = la plupart des CAI entre ×0,7 et ×1,3 environ).
+    Même graine = mêmes facteurs. Un seul CAI ou écart nul : facteur 1.
+    """
+    if len(cais) <= 1 or ecart_pct <= 0:
+        return {c: 1.0 for c in cais}
+    rng = np.random.default_rng(seed + 7919)
+    sigma = np.log1p(ecart_pct / 100)
+    return {c: float(f) for c, f in zip(cais, np.exp(rng.normal(0, sigma, len(cais))))}
+
+
+# ============================================================================ dates dérivées des retours
+#: Préfixe -> colonne de la date de référence dans les lignes générées
+PREFIXES_DATES = {"MANUFACT_": "_FAB_DT", "RETURN_": "RETURN_DT"}
+
+
+def _valeur_date(suffixe: str, d: pd.Timestamp):
+    """Valeur d'une colonne dérivée d'une date, selon la fin de son nom ; None si le suffixe est inconnu."""
+    iso = d.isocalendar()
+    return {
+        "YEAR_MONTH": d.year * 100 + d.month,
+        "YEAR_WEEK": iso[0] * 100 + iso[1],
+        "YEAR_QUARTER": d.year * 10 + (d.month - 1) // 3 + 1,
+        "YEAR": d.year,
+        "MONTH": d.month,
+        "WEEK": iso[1],
+        "QUARTER": (d.month - 1) // 3 + 1,
+        "DT": d.to_pydatetime(),
+        "DATE": d.to_pydatetime(),
+    }.get(suffixe)
+
+
+def colonnes_dates_derivees(meta: dict) -> dict[str, list[str]]:
+    """Colonnes MANUFACT_… / RETURN_… de la table : celles recalculées et celles laissées au modèle."""
+    recalculees, copiees = [], []
+    for col in meta["colonnes"]["COLUMN_NAME"]:
+        for prefixe in PREFIXES_DATES:
+            if col.startswith(prefixe) and col not in COLONNES_GEREES:
+                suffixe = col[len(prefixe):]
+                ok = _valeur_date(suffixe, pd.Timestamp("2024-01-15")) is not None or suffixe.startswith("AGE_")
+                (recalculees if ok else copiees).append(col)
+    return {"recalculees": recalculees, "copiees": copiees}
+
+
+def completer_dates(lignes: pd.DataFrame, meta: dict, deja_fournies: set | None = None) -> pd.DataFrame:
+    """Recalcule toutes les colonnes de date dérivées présentes dans la table (semaine, trimestre, année…
+    de fabrication et de retour, âges), pour qu'aucune ne reste figée à la valeur du retour modèle.
+
+    Les colonnes que l'utilisateur a décrites lui-même (deja_fournies) ne sont pas touchées.
+    Retire la colonne interne _FAB_DT.
+    """
+    out = lignes.copy()
+    infos = meta["colonnes"].set_index("COLUMN_NAME")
+    deja = set(deja_fournies or ())
+    fab = pd.to_datetime(out["_FAB_DT"]) if "_FAB_DT" in out.columns else None
+    ret = pd.to_datetime(out["RETURN_DT"])
+    for col in colonnes_dates_derivees(meta)["recalculees"]:
+        if col in deja:
+            continue
+        prefixe = next(p for p in PREFIXES_DATES if col.startswith(p))
+        suffixe = col[len(prefixe):]
+        if suffixe.startswith("AGE_"):
+            if fab is None:
+                continue
+            jours = (ret - fab).dt.days.clip(lower=0)
+            mois = (ret.dt.year - fab.dt.year) * 12 + ret.dt.month - fab.dt.month
+            valeurs = {"AGE_DAY": jours, "AGE_WEEK": jours // 7, "AGE_MONTH": mois, "AGE_QUARTER": mois // 3,
+                       "AGE_YEAR": mois // 12}.get(suffixe)
+            if valeurs is None:
+                continue
+            out[col] = valeurs.astype(int).to_numpy()
+            continue
+        base = fab if prefixe == "MANUFACT_" else ret
+        if base is None:
+            continue
+        valeurs = [_valeur_date(suffixe, d) for d in base]
+        if str(infos.loc[col, "DATA_TYPE"]).startswith("VARCHAR") and suffixe not in ("DT", "DATE"):
+            valeurs = [str(v) for v in valeurs]
+        out[col] = valeurs
+    return out.drop(columns=["_FAB_DT"], errors="ignore")
+
+
 # ============================================================================ génération (sans base)
 def generer_volumes(type_: str, cai: str, cles: dict[str, float], ym_debut: int, ym_fin: int,
                     volume_mensuel: float, tendance_pct_an: float = 0.0, saisonnalite_pct: float = 0.0,
@@ -280,6 +395,58 @@ def generer_volumes(type_: str, cai: str, cles: dict[str, float], ym_debut: int,
                 reste -= ligne[c] if j < len(colonnes) - 1 else 0
             lignes.append(ligne)
     return pd.DataFrame(lignes)
+
+
+def generer_volumes_cais(type_: str, cais: list[str], cles: dict[str, float], ym_debut: int, ym_fin: int,
+                         volume_mensuel: float, tendance_pct_an: float = 0.0, saisonnalite_pct: float = 0.0,
+                         bruit_pct: float = 10.0, repartition: dict[str, float] | None = None, seed: int = 0,
+                         ecart_cai_pct: float = 0.0) -> pd.DataFrame:
+    """generer_volumes pour plusieurs CAI. volume_mensuel : volume de CHAQUE CAI, multiplié par un facteur
+    propre au CAI (ecart_cai_pct, voir facteurs_cai) pour que les CAI ne se ressemblent pas tous."""
+    facteurs = facteurs_cai(cais, ecart_cai_pct, seed)
+    parts = [generer_volumes(type_, cai, cles, ym_debut, ym_fin, volume_mensuel * facteurs[cai], tendance_pct_an,
+                             saisonnalite_pct, bruit_pct, repartition, seed + i)
+             for i, cai in enumerate(cais)]
+    return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
+
+
+def generer_retours_cais(cais: list[str], production: pd.DataFrame, pays: dict[str, float],
+                         causes: dict[str, float], n_par_cai: int | None = None, ppm: float | None = None,
+                         ecart_cai_pct: float = 0.0, derive: dict[str, float] | None = None,
+                         delai_moyen_mois: float = 12.0, forme_weibull: float = 1.5,
+                         autres_colonnes: dict[str, dict] | None = None, repartition_exacte: bool = True,
+                         seed: int = 0, progression=None) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Retours fictifs pour plusieurs CAI. Renvoie (retours, résumé par CAI).
+
+    Quantité par CAI : n_par_cai retours, ou ppm × production du CAI ; multipliée par un facteur propre au CAI
+    (ecart_cai_pct) et, pour les CAI de ``derive`` ({CAI: ×facteur}), par leur facteur de dérive (ex. un CAI
+    ×4 pour tester la loi L ou le funnel). Les CAI sans production sont listés dans le résumé, sans retours.
+    """
+    facteurs = facteurs_cai(cais, ecart_cai_pct, seed)
+    derive = derive or {}
+    qte = [c for c in ("QT", *COLONNES_PRODUCTION) if c in production.columns]
+    parts, resume = [], []
+    for i, cai in enumerate(cais):
+        _signaler(progression, i, len(cais), f"Génération des retours : CAI {cai}")
+        prod = production[production["CAI"].astype(str).str.strip() == cai]
+        vol = float(prod[qte].sum().sum()) if not prod.empty else 0.0
+        f = facteurs[cai] * derive.get(cai, 1.0)
+        if vol <= 0:
+            resume.append({"CAI": cai, "production": 0, "retours": 0, "ppm": None,
+                           "remarque": "pas de production : génère-la d'abord"})
+            continue
+        n = int(round((n_par_cai if n_par_cai else ppm * vol / 1e6) * f))
+        if n <= 0:
+            resume.append({"CAI": cai, "production": vol, "retours": 0, "ppm": 0.0, "remarque": "0 retour"})
+            continue
+        df = generer_retours(cai, n, prod, pays, causes, delai_moyen_mois, forme_weibull,
+                             autres_colonnes=autres_colonnes, repartition_exacte=repartition_exacte, seed=seed + i)
+        parts.append(df)
+        resume.append({"CAI": cai, "production": vol, "retours": len(df), "ppm": len(df) / vol * 1e6,
+                       "remarque": f"dérive ×{derive[cai]:g}" if cai in derive else ""})
+    _signaler(progression, len(cais), len(cais), "Génération des retours terminée")
+    retours = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
+    return retours, pd.DataFrame(resume)
 
 
 def generer_retours(cai: str, n: int, production: pd.DataFrame, pays: dict[str, float],
@@ -336,6 +503,7 @@ def generer_retours(cai: str, n: int, production: pd.DataFrame, pays: dict[str, 
                 "MANUFACT_AGE_MONTH": age,
                 "MANUFACT_AGE_QUARTER": age // 3,
                 "MANUFACT_AGE_YEAR": age // 12,
+                "_FAB_DT": fab,                   # interne : sert à recalculer les dates dérivées
             })
             if len(lignes) == n:
                 break
@@ -355,19 +523,24 @@ def generer_retours(cai: str, n: int, production: pd.DataFrame, pays: dict[str, 
 
 
 # ============================================================================ lectures utiles
-def production_du_cai(cai: str) -> pd.DataFrame:
-    """Production existante du CAI, par usine et mois (sert de base aux retours fictifs)."""
+def production_du_cai(cai: str | list[str]) -> pd.DataFrame:
+    """Production existante d'un ou plusieurs CAI, par usine et mois (sert de base aux retours fictifs)."""
+    cais = [cai] if isinstance(cai, str) else list(cai)
+    cond, params = _filtre_liste("CAI", cais, "cais")
     return oracle.read_sql(
         f"SELECT TRIM(CAI) AS CAI, PLANT_C, YEAR_MONTH, SUM(NVL(RUNNING_PROD_QT, 0) + NVL(INDUS_TESTING_PROD_QT, 0)) AS QT "
-        f"FROM {nom_complet('production')} WHERE TRIM(CAI) = :cai GROUP BY TRIM(CAI), PLANT_C, YEAR_MONTH "
-        f"ORDER BY YEAR_MONTH", {"cai": cai})
+        f"FROM {nom_complet('production')} WHERE {cond} GROUP BY TRIM(CAI), PLANT_C, YEAR_MONTH "
+        f"ORDER BY 1, YEAR_MONTH", params)
 
 
-def lignes_existantes(type_: str, cai: str) -> pd.DataFrame:
+def lignes_existantes(type_: str, cai: str | list[str]) -> pd.DataFrame:
+    """Lignes déjà en base (CAI × code × mois) pour un ou plusieurs CAI."""
     cle = "COUNTRY_C" if type_ == "ventes" else "PLANT_C"
+    cais = [cai] if isinstance(cai, str) else list(cai)
+    cond, params = _filtre_liste("CAI", cais, "cais")
     return oracle.read_sql(
         f"SELECT TRIM(CAI) AS CAI, {cle}, YEAR_MONTH, COUNT(*) AS N FROM {nom_complet(type_)} "
-        f"WHERE TRIM(CAI) = :cai GROUP BY TRIM(CAI), {cle}, YEAR_MONTH", {"cai": cai})
+        f"WHERE {cond} GROUP BY TRIM(CAI), {cle}, YEAR_MONTH", params)
 
 
 def valeurs_existantes(colonne: str, cai: str | None = None, top: int = 15) -> pd.DataFrame:
@@ -450,6 +623,62 @@ def _python(v):
     return v
 
 
+#: lignes envoyées à Oracle par aller-retour (au lieu d'une par une)
+TAILLE_PAQUET = 1000
+
+
+def _signaler(progression, fait: int, total: int, texte: str) -> None:
+    """Appelle la fonction de progression (fait, total, texte) si elle est fournie."""
+    if progression is not None:
+        progression(fait, total, texte)
+
+
+def _executer_par_paquets(cur, sql: str, lignes: list[list], progression=None, texte: str = "",
+                          taille: int = TAILLE_PAQUET) -> None:
+    """executemany par paquets, avec progression. Reste dans la transaction de l'appelant."""
+    total = len(lignes)
+    for debut in range(0, total, taille):
+        cur.executemany(sql, lignes[debut:debut + taille])
+        _signaler(progression, min(debut + taille, total), total, texte)
+
+
+def _inserer_par_paquets(cur, sql: str, valeurs: list[list], progression=None,
+                         taille: int = TAILLE_PAQUET) -> list[str]:
+    """INSERT par paquets en récupérant le ROWID de chaque ligne (RETURNING ROWID), pour le journal.
+
+    Si le premier paquet est refusé, repli ligne par ligne (lent mais sûr) : un INSERT en échec n'insère
+    aucune ligne, donc rien n'est inséré en double. Une vraie erreur de données ressortira alors ligne par ligne.
+    """
+    import oracledb
+
+    n_cols = len(valeurs[0]) if valeurs else 0
+    sql_ret = sql + f" RETURNING ROWIDTOCHAR(ROWID) INTO :{n_cols + 1}"
+    rowids, total = [], len(valeurs)
+    for debut in range(0, total, taille):
+        paquet = valeurs[debut:debut + taille]
+        try:
+            sortie = cur.var(str, 40, arraysize=len(paquet))
+            cur.setinputsizes(*([None] * n_cols), sortie)
+            cur.executemany(sql_ret, paquet)
+            for i in range(len(paquet)):
+                v = sortie.getvalue(i)
+                rowids.append(v[0] if isinstance(v, list) else v)
+        except oracledb.DatabaseError:
+            # premier paquet refusé (RETURNING en lot non accepté par la base / le pilote) : un INSERT en
+            # échec n'insère aucune ligne, on reprend donc tout ligne par ligne. Plus tard : vraie erreur.
+            if debut:
+                raise
+            cur.setinputsizes()
+            for j, ligne in enumerate(valeurs):
+                cur.execute(sql, ligne)
+                rowids.append(cur.lastrowid)
+                if (j + 1) % taille == 0 or j + 1 == total:
+                    _signaler(progression, j + 1, total, "Insertion (ligne par ligne)")
+            return rowids
+        _signaler(progression, min(debut + taille, total), total, "Insertion")
+    return rowids
+
+
 #: augmente à chaque écriture en base : dans l'appli globale, le banc recharge ses données quand il change
 VERSION_DONNEES = 0
 
@@ -471,15 +700,20 @@ def _ecrire_journal(entree: dict) -> pathlib.Path:
     return fichier
 
 
-def inserer(table: str, lignes: pd.DataFrame, description: str) -> pathlib.Path:
+def inserer(table: str, lignes: pd.DataFrame, description: str, progression=None) -> pathlib.Path:
     """Insère les lignes, en une transaction, et renvoie le fichier journal (qui permet d'annuler).
 
     Retours : chaque ligne complète une copie d'un vrai retour « modèle » (toutes les colonnes non
     fournies), et les colonnes de clé primaire / unique reçoivent des valeurs neuves.
+    Envoi par paquets de TAILLE_PAQUET lignes ; ``progression(fait, total, texte)`` est appelée au fur et à
+    mesure. Tout est validé à la fin seulement : une interruption (Ctrl+C) n'insère rien.
     """
     meta = metadonnees(table)
     colonnes_table = meta["colonnes"]["COLUMN_NAME"].tolist()
     lignes = lignes.copy()
+    if table == "retours" and "_FAB_DT" in lignes.columns:      # dates dérivées pas encore calculées
+        lignes = completer_dates(lignes, meta)
+    lignes = lignes.drop(columns=[c for c in lignes.columns if c.startswith("_")])
     fournies = set(lignes.columns)
     maintenant = dt.datetime.now()
     for col in ("CREATION_DT", "UPDATE_DT"):
@@ -493,12 +727,17 @@ def inserer(table: str, lignes: pd.DataFrame, description: str) -> pathlib.Path:
 
     modele_rowid = None
     if table == "retours":
-        modele = retour_modele(str(lignes["CAI"].iloc[0]))
-        if modele.empty:
-            raise ValueError("Aucun retour modèle trouvé dans la partition.")
-        modele_rowid = modele["ROWID_"].iloc[0]
-        base = modele.drop(columns=["ROWID_"]).iloc[0].to_dict()
-        complet = pd.DataFrame([base] * len(lignes))
+        # un retour modèle par CAI (du même CAI si possible) : les colonnes non générées en sont copiées
+        modeles = {}
+        cais = lignes["CAI"].astype(str).unique()
+        for k, cai in enumerate(cais):
+            m = retour_modele(cai)
+            if m.empty:
+                raise ValueError("Aucun retour modèle trouvé dans la partition.")
+            modeles[cai] = m
+            _signaler(progression, k + 1, len(cais), "Lecture des retours modèles (un par CAI)")
+        modele_rowid = {cai: m["ROWID_"].iloc[0] for cai, m in modeles.items()}
+        complet = pd.DataFrame([modeles[str(c)].drop(columns=["ROWID_"]).iloc[0].to_dict() for c in lignes["CAI"]])
         for col in lignes.columns:
             complet[col] = lignes[col].to_numpy()
         lignes = complet
@@ -514,15 +753,16 @@ def inserer(table: str, lignes: pd.DataFrame, description: str) -> pathlib.Path:
         cols = list(lignes.columns)
         sql = (f"INSERT INTO {nom_complet(table)} ({', '.join(cols)}) "
                f"VALUES ({', '.join(':' + str(i + 1) for i in range(len(cols)))})")
+        valeurs = [[_python(v) for v in ligne] for ligne in lignes.itertuples(index=False, name=None)]
         try:
             with conn.cursor() as cur:
-                for ligne in lignes.itertuples(index=False, name=None):
-                    cur.execute(sql, [_python(v) for v in ligne])
-                    rowids.append(cur.lastrowid)
+                rowids = _inserer_par_paquets(cur, sql, valeurs, progression)
+            _signaler(progression, len(valeurs), len(valeurs), "Validation (commit)")
             conn.commit()
-        except Exception:
+        except BaseException:          # y compris Ctrl+C : rien n'est gardé
             conn.rollback()
             raise
+        _signaler(progression, 0, 1, "Contrôle de la partition")
         visibles = _compter_dans_partition(table, rowids, conn)
     _vider_cache()
     return _ecrire_journal({"action": "insertion", "table": table, "description": description,
@@ -553,7 +793,8 @@ def apercu_modification(table: str, where: str, set_lignes: str) -> tuple[pd.Dat
     return oracle.read_sql(sql), affectations
 
 
-def appliquer_modification(table: str, where: str, set_lignes: str, description: str) -> pathlib.Path:
+def appliquer_modification(table: str, where: str, set_lignes: str, description: str,
+                           progression=None) -> pathlib.Path:
     """Sauvegarde les anciennes valeurs puis fait l'UPDATE, ligne par ligne (par ROWID), en une transaction."""
     avant, affectations = apercu_modification(table, where, set_lignes)
     if avant.empty:
@@ -562,10 +803,11 @@ def appliquer_modification(table: str, where: str, set_lignes: str, description:
     with oracle.connect() as conn:
         try:
             with conn.cursor() as cur:
-                cur.executemany(f"UPDATE {nom_complet(table)} t SET {set_sql} WHERE t.ROWID = CHARTOROWID(:1)",
-                                [[r] for r in avant["ROWID_"]])
+                _executer_par_paquets(cur, f"UPDATE {nom_complet(table)} t SET {set_sql} "
+                                           f"WHERE t.ROWID = CHARTOROWID(:1)",
+                                      [[r] for r in avant["ROWID_"]], progression, "Modification")
             conn.commit()
-        except Exception:
+        except BaseException:
             conn.rollback()
             raise
     _vider_cache()
@@ -586,7 +828,7 @@ def lire_journal() -> list[dict]:
     return entrees
 
 
-def annuler(nom_fichier: str) -> int:
+def annuler(nom_fichier: str, progression=None) -> int:
     """Annule une écriture : supprime les lignes insérées, ou remet les anciennes valeurs. Renvoie le nb de lignes."""
     fichier = JOURNAL / nom_fichier
     with open(fichier, "rb") as fh:
@@ -598,8 +840,8 @@ def annuler(nom_fichier: str) -> int:
         try:
             with conn.cursor() as cur:
                 if entree["action"] == "insertion":
-                    cur.executemany(f"DELETE FROM {nom_complet(table)} WHERE ROWID = CHARTOROWID(:1)",
-                                    [[r] for r in entree["rowids"]])
+                    _executer_par_paquets(cur, f"DELETE FROM {nom_complet(table)} WHERE ROWID = CHARTOROWID(:1)",
+                                          [[r] for r in entree["rowids"]], progression, "Suppression")
                     n = len(entree["rowids"])
                 else:
                     anc = entree["anciennes_valeurs"]
@@ -608,10 +850,10 @@ def annuler(nom_fichier: str) -> int:
                            + ", ".join(f"{c} = :{i + 1}" for i, c in enumerate(cols))
                            + f" WHERE ROWID = CHARTOROWID(:{len(cols) + 1})")
                     lignes = [[_python(v) for v in r[cols]] + [r["ROWID_"]] for _, r in anc.iterrows()]
-                    cur.executemany(sql, lignes)
+                    _executer_par_paquets(cur, sql, lignes, progression, "Remise des anciennes valeurs")
                     n = len(lignes)
             conn.commit()
-        except Exception:
+        except BaseException:
             conn.rollback()
             raise
     entree["annule"] = True
