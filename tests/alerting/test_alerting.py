@@ -76,7 +76,7 @@ def test_lignes_ecrites_et_registre(base):
     lignes = lignes_a_ecrire(tableau, COLONNES_TABLEAU)
     assert lignes and lignes[0][0].year == 2026 and lignes[0][0].month == 12 and lignes[0][0].day == 15
     assert all(not isinstance(v, (np.generic,)) for v in lignes[0])
-    assert set(REGLES) == {"delta_n", "csbo"}
+    assert set(REGLES) == {"delta_n", "csbo", "cusum", "emergence"}
 
 
 def test_import_qualikpi_ne_charge_pas_alerting():
@@ -102,3 +102,47 @@ def test_connexion_depuis_oracle_py(tmp_path, monkeypatch):
     monkeypatch.setenv("QUALIKPI_ORACLE_PY", str(tmp_path / "absent.py"))
     with pytest.raises(FileNotFoundError):
         connexion.configuration()
+
+
+# --------------------------------------------------------------------------- rejeu
+def test_rejeu_voit_la_base_telle_qu_elle_etait(base):
+    """Rejouer au jour J = lancer le run sur les seuls retours chargés à J, avec les alertes d'avant J."""
+    from qualikpi.alerting import SourceAuJour, rejouer
+    from qualikpi.alerting.rejeu import lire_jour
+    source = _source(base)
+    jour = lire_jour(pd.Timestamp.today() - pd.Timedelta(days=12))
+    r = base["retours"]
+    tronquee = SourceMemoire(r[pd.to_datetime(r["CREATION_DT"]).dt.normalize() <= jour], base["cais"],
+                             base["parametres"],
+                             base["tableau_alertes"][base["tableau_alertes"]["ALERT_DATE"] < jour])
+    attendu = calculer_alertes(tronquee, date_alerte=f"{jour:%d/%m/%Y}")
+    obtenu = rejouer(source, f"{jour:%d/%m/%Y}")
+    pd.testing.assert_frame_equal(obtenu[1].reset_index(drop=True), attendu[1].reset_index(drop=True))
+    pd.testing.assert_frame_equal(obtenu[0].reset_index(drop=True), attendu[0].reset_index(drop=True))
+    vue = SourceAuJour(source, jour)
+    assert vue.derniere_date_chargement() <= jour + pd.Timedelta(days=1)
+    assert (pd.to_datetime(vue.tableau_alertes()["ALERT_DATE"]) < jour).all()
+
+
+def test_comparaison_avec_la_base(base, tmp_path):
+    from qualikpi.alerting.rejeu import comparer, rejouer_et_comparer, resume
+    detail, tableau = calculer_alertes(_source(base, tableau=False), date_alerte="15/12/2026")
+    identique = comparer(detail, tableau, detail, tableau)
+    assert (identique["tableau"]["ECART"] == "identique").all() and "IDENTIQUE" in resume(identique)
+
+    base_modifiee = tableau.copy()
+    base_modifiee.loc[base_modifiee.index[0], "DELTA_N"] += 1          # valeur différente
+    base_modifiee = base_modifiee.drop(base_modifiee.index[1])          # alerte perdue en base
+    ecarts = comparer(detail, base_modifiee, detail, tableau)
+    compte = ecarts["tableau"]["ECART"].value_counts()
+    assert compte["valeurs différentes"] == 1 and compte["seulement au rejeu"] == 1
+    assert "DIFFÉRENCES" in resume(ecarts)
+
+    # bout en bout : alertes « écrites » un jour = celles du tableau de la source à ce jour
+    jour = pd.Timestamp.today().normalize()
+    ecrites = tableau.assign(ALERT_DATE=jour, TEV_PERCENTAGE=None, TEV_ESP=None)
+    source = SourceMemoire(base["retours"], base["cais"], base["parametres"], ecrites)
+    res = rejouer_et_comparer(source, jour, sortie=tmp_path)
+    assert (res[jour]["ecarts_tableau"]["ECART"] == "identique").all()
+    assert any(f.name.startswith("ecarts_tableau") for f in tmp_path.iterdir())
+    assert (tmp_path / "synthese.csv").exists()

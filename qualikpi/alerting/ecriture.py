@@ -18,8 +18,18 @@ from .sources import texte_sql
 COLONNES_DELTA_N = ["ALERT_DATE", "CAI", "GEOGRAPHIC_AREA_C", "RD_DAMAGE_GROUP_C", "FAMILY_AGE", "DELTA_N"]
 COLONNES_TABLEAU = ["ALERT_DATE", "CAI", "GEOGRAPHIC_AREA_C", "RD_DAMAGE_GROUP_C", "LIFE_TYPE", "DELTA_N", "CS",
                     "RETURN_NB", "QLZ_PERCENTAGE"]
+COLONNES_DELTA_N_V2 = ["ALERT_DATE", "CAI", "GEOGRAPHIC_AREA_C", "RD_DAMAGE_GROUP_C", "LIFE_TYPE",
+                      "FAMILY_AGE", "OBSERVED", "EXPECTED", "DELTA_N"]
+COLONNES_TABLEAU_V2 = ["ALERT_DATE", "CAI", "GEOGRAPHIC_AREA_C", "RD_DAMAGE_GROUP_C", "LIFE_TYPE", "RULES_TRIGGERED",
+                       "NB_RULES", "DELTA_N", "Z_6Q", "CS", "CUSUM", "EMERGENCE", "FUNNEL", "PROJECTION", "COHORTE",
+                       "RETURN_NB", "QLZ_PERCENTAGE"]
+COLONNES_REGLES_V2 = ["ALERT_DATE", "RULE", "CAI", "GEOGRAPHIC_AREA_C", "RD_DAMAGE_GROUP_C", "LIFE_TYPE",
+                      "VALUE", "SCORE", "THRESHOLD", "RETURNS_MONTH", "METHOD", "PARAM_ID", "INFO"]
 TABLES = {"delta_n": ("BI1_F_ALERT_DELTA_N", "ecrire_alertes_delta_n.sql", COLONNES_DELTA_N),
           "tableau": ("BI1_F_ALERT_BOARD", "ecrire_tableau_alertes.sql", COLONNES_TABLEAU)}
+TABLES_V2 = {"delta_n": ("BI1_F_ALERT_DELTA_N_V2", "v2/ecrire_alertes_delta_n_v2.sql", COLONNES_DELTA_N_V2),
+             "regles": ("BI1_F_ALERT_RULE_V2", "v2/ecrire_alertes_regles_v2.sql", COLONNES_REGLES_V2),
+             "tableau": ("BI1_F_ALERT_BOARD_V2", "v2/ecrire_tableau_alertes_v2.sql", COLONNES_TABLEAU_V2)}
 JOURNAL = pathlib.Path("~/.qualikpi/journal_alerting").expanduser()
 
 
@@ -38,18 +48,25 @@ def _valeur(v):
 
 def lignes_a_ecrire(table: pd.DataFrame, colonnes: list[str]) -> list[list]:
     """Lignes de la table, dans l'ordre des colonnes de l'INSERT ; ALERT_DATE (JJ/MM/AAAA) -> date."""
-    d = table[colonnes].copy()
+    d = table.reindex(columns=colonnes).copy()
     d["ALERT_DATE"] = pd.to_datetime(d["ALERT_DATE"], dayfirst=True)
     return [[_valeur(v) for v in ligne] for ligne in d.itertuples(index=False, name=None)]
 
 
 def ecrire_alertes(connexion, schema: str, detail_delta_n: pd.DataFrame, tableau: pd.DataFrame,
-                   journal: pathlib.Path | None = None) -> pathlib.Path | None:
+                   journal: pathlib.Path | None = None, version: str = "v1",
+                   regles: pd.DataFrame | None = None) -> pathlib.Path | None:
     """Insère le détail Delta N et le tableau des alertes (tables vides : rien), en une transaction.
 
+    ``version`` : « v1 » (tables de bibeye) ou « v2 » (tables _V2 ; ``tableau`` = synthèse, ``regles`` = une
+    ligne par algorithme déclenché).
     Renvoie le fichier journal (None si rien n'a été écrit). En cas d'erreur : rollback, rien n'est écrit.
     """
-    a_ecrire = {nom: df for nom, df in (("delta_n", detail_delta_n), ("tableau", tableau)) if not df.empty}
+    tables = TABLES_V2 if version == "v2" else TABLES
+    tables_a_ecrire = [("delta_n", detail_delta_n), ("tableau", tableau)]
+    if version == "v2":
+        tables_a_ecrire.insert(1, ("regles", regles if regles is not None else pd.DataFrame()))
+    a_ecrire = {nom: df for nom, df in tables_a_ecrire if not df.empty}
     if not a_ecrire:
         print("# Aucune alerte à écrire")
         return None
@@ -57,7 +74,7 @@ def ecrire_alertes(connexion, schema: str, detail_delta_n: pd.DataFrame, tableau
     try:
         with connexion.cursor() as cur:
             for nom, df in a_ecrire.items():
-                table, fichier, colonnes = TABLES[nom]
+                table, fichier, colonnes = tables[nom]
                 sql = texte_sql(fichier, schema=schema)
                 sql_ret = sql + f" RETURNING ROWIDTOCHAR(ROWID) INTO :{len(colonnes) + 1}"
                 rowids = []

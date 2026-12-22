@@ -48,11 +48,16 @@ def controler(retours: pd.DataFrame) -> pd.DataFrame:
     return retours
 
 
-def preparer_retours(retours: pd.DataFrame, type_de_vie: str) -> pd.DataFrame:
-    """Enchaîne les étapes de bibeye après la requête des retours (dans le même ordre)."""
+def preparer_retours(retours: pd.DataFrame, type_de_vie: str, garder_chargement: bool = False) -> pd.DataFrame:
+    """Enchaîne les étapes de bibeye après la requête des retours (dans le même ordre).
+
+    ``garder_chargement`` (v2) : garde CREATION_DT (CUSUM et EMERGENCE rangent les retours par mois de
+    chargement) ; bibeye la retirait.
+    """
     retours = retours.copy()
     retours.columns = retours.columns.str.upper()
-    retours = retours.drop(columns="CREATION_DT")
+    if not garder_chargement:
+        retours = retours.drop(columns="CREATION_DT")
     retours = ajouter_type_de_vie(retours, type_de_vie)
     retours = zone_diese_av_ag_gc(retours)
     return controler(retours)
