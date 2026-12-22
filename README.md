@@ -306,3 +306,9 @@ q = QualityKPI(**make_synthetic())
 ```
 
 Trois signaux sont injectés : une machine `FR-CLF/M3` qui dérive, le marché `LATAM` qui sous-déclare ses retours, et une cause `SOUDURE` qui récidive. Les tests vérifient que les KPI les retrouvent.
+
+
+## Alerting (run hebdomadaire)
+
+`qualikpi.alerting` reprend le run d'alerte de bibeye (règles Delta N et CSBO+) : commande `run_alert`,
+installation `pip install -e ".[alerting]"`. Voir [docs/ALERTING.md](docs/ALERTING.md).

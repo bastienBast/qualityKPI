@@ -38,6 +38,15 @@ complète la section « Non publié » ; elle prend un numéro de version au mom
   `improvement_from` — uniquement sur ce qui sera vendu ou fabriqué, jamais sur l'existant. `tev(forecast_years=n)`
   ajoute les années de fabrication futures en tirets (« 2027 (scénario) »). Intervalle : dispersion réelle du ppM
   final des années mûres + aléa de Poisson. Donner un scénario active la projection.
+- **`qualikpi.alerting`** : reprise du run d'alerte de bibeye (`run_alert`, branche master) — règles Delta N
+  et CSBO+, contexte des retours, écriture dans `BI1_F_ALERT_DELTA_N` et `BI1_F_ALERT_BOARD`. Noms de colonnes
+  Oracle, requêtes dans `qualikpi/alerting/sql/`, connexion oracledb sans identifiant dans le repo, une
+  transaction + journal pour annuler. Commande `run_alert`, extra `pip install -e ".[alerting]"`. Validée sur la
+  recette (mêmes alertes que bibeye master, requêtes comprises). Détails : `docs/ALERTING.md`.
+- Banc : table des clusters (CSV sur Azure Data Lake Gen2, `CAI` -> `CLUSTER_RESULT`) ajoutée aux retours,
+  ventes et production (`sandbox/donnees_azure.py`, configuration `sandbox/azure_config.py` non versionnée,
+  connexion par le compte Azure). Niveau d'analyse `CLUSTER_RESULT`, champ « Clusters chargés », code complet
+  de l'appel. Extra `pip install -e .[azure]`.
 - `chain_ladder` : les cohortes mûres finies au-dessus du niveau habituel (même règle : borne basse de
   l'intervalle au-dessus) sont signalées en orange (colonne `finished_above`, `meta["finished_above"]`, phrase
   de synthèse). La valeur clé compte toujours les cohortes en cours (rouges).
