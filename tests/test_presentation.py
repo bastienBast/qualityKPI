@@ -131,3 +131,33 @@ def test_tev_compare_cai_contre_sa_sculpture_sans_lui_et_recap():
     avec = q.tev_compare(by="reference", a=cai, b_by="sculpture", exposure="production", ref_quarter="2025Q4",
                          drift=True)
     assert avec.meta["drift"] is True
+
+
+def test_iqle_pivot_avec_projections():
+    from qualikpi import QualityKPI
+    from qualikpi.datasets import make_synthetic
+    from qualikpi.presentation import iqle_pivot, iqle_style
+    q = QualityKPI(**make_synthetic(seed=0))
+    p = iqle_pivot(q.iqle(by="family", projection=True))
+    assert "IQLE À MATURITÉ" in p.columns.get_level_values(0)
+    assert iqle_pivot(q.iqle(by="family", projection=True), projection=False).columns.get_level_values(0).nunique() == 3
+    r = q.iqle(by="family", projection="next_year", forecast_years=2)
+    p = iqle_pivot(r)
+    prev = [c for c in p.columns if "(prévision)" in c[1]]
+    assert len(prev) == 6 and list(p.columns)[-1][1].endswith("(prévision)")
+    assert "ppM" in iqle_style(p).to_html()
+
+
+def test_couleurs_valides_avec_previsions():
+    import re
+    from qualikpi import QualityKPI
+    from qualikpi.datasets import make_synthetic
+    from qualikpi.presentation import iqle_couleurs, iqle_pivot
+    q = QualityKPI(**make_synthetic(seed=0))
+    for proj in ({"projection": "next_year", "forecast_years": 3}, {"projection": True}):
+        c = iqle_couleurs(iqle_pivot(q.iqle(by="family", **proj)))
+        fonds = [v["fond"] for v in c["colonnes"].values()] + [v["fond"] for v in c["blocs"].values()]
+        assert all(re.fullmatch(r"#[0-9a-f]{6}", f) for f in fonds), fonds
+        recents = {k[0]: v["fond"] for k, v in c["colonnes"].items() if "2025-Q4" in k[1]}
+        prev = {k: v["fond"] for k, v in c["colonnes"].items() if "(prévision)" in k[1]}
+        assert all(f == recents[k[0]] for k, f in prev.items())   # prévision = teinte de l'année la plus récente

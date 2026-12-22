@@ -42,23 +42,59 @@ KPI_COMPARAISON = {"iqle", "law_l", "tev_compare", "funnel", "mix_rate", "cusum"
                    "risk_priority", "anomaly_matrix", "criteria_screening", "influential_strata",
                    "criteria_correlation", "returns_flow", "concentration"}
 
-COLONNES_DATE = {"returns": "return_date", "sales": "period", "production": "prod_date"}
+#: Rôle de la date principale de chaque table
+ROLE_DATE = {"returns": "return_date", "sales": "period", "production": "prod_date"}
 
-#: Nom affiché des colonnes canoniques (alias des requêtes SQL) dans les tableaux métier
-NOMS_AFFICHES = {"reference": "CAI", "pcp": "PCP", "sculpture": "Sculpture", "family": "Famille", "site": "Usine",
-                 "market": "Pays", "country_l": "Pays (libellé)", "region": "Région", "region_l": "Région (libellé)"}
+#: Les colonnes gardent leur nom (Oracle ou données synthétiques) : aucun renommage à l'affichage
+NOMS_AFFICHES: dict = {}
 
-#: Niveaux auxquels on peut choisir l'élément analysé (s'ils existent dans les retours chargés)
-NIVEAUX = ["reference", "pcp", "sculpture", "family"]
+#: Rôles des colonnes de la source choisie (donnees_sql.ROLES pour Oracle, vide pour le synthétique) — fixé plus bas
+ROLES: dict = {}
+
+#: Niveaux auxquels on peut choisir l'élément analysé, en plus de la colonne du rôle « reference » (CAI)
+NIVEAUX_EN_PLUS = ["PCP", "SCULPTURE_C", "SCULPTURE_L", "CATEGORY_TB", "BUSINESS_LINE_TB", "PRODUCT_LINE_TB",
+                   "family"]
 
 #: Niveau choisi dans la barre latérale (colonne des données) — fixé plus bas, avant tout calcul
-NIVEAU = "reference"
+NIVEAU = "CAI"
 
 
 def lib(niveau: str | None = None) -> str:
-    """Libellé du niveau : CAI, PCP, Sculpture…"""
-    n = niveau or NIVEAU
-    return NOMS_AFFICHES.get(n, n)
+    """Nom du niveau tel quel (CAI, PCP, SCULPTURE_C…)."""
+    return niveau or NIVEAU
+
+
+def role(table: str, canon: str) -> str:
+    """Nom de la colonne qui joue ce rôle dans la table (ex. returns / reference -> CAI)."""
+    v = ROLES.get(table, {}).get(canon, canon)
+    return v if isinstance(v, str) else canon
+
+
+def quantite(table: str, df: pd.DataFrame) -> pd.Series:
+    """Quantité selon les rôles (somme des colonnes quand il y en a plusieurs, 1 par ligne sinon)."""
+    v = ROLES.get(table, {}).get("quantity", "quantity")
+    cols = [c for c in ([v] if isinstance(v, str) else v) if c in df.columns]
+    if not cols:
+        return pd.Series(1.0, index=df.index)
+    return df[cols].apply(pd.to_numeric, errors="coerce").fillna(0).sum(axis=1)
+
+
+def date_de(table: str, df: pd.DataFrame, canon: str | None = None) -> pd.Series | None:
+    """Date d'un rôle (AAAAMM converti comme dans qualikpi), ou None si la colonne manque."""
+    from qualikpi.schema import to_date
+
+    col = role(table, canon or ROLE_DATE[table])
+    return to_date(df[col]) if col in df.columns else None
+
+
+def colonnes_techniques() -> set:
+    """Dates, quantités et identifiants : jamais proposés comme maille."""
+    out = set(COLONNES_TECHNIQUES)
+    for table in ROLES.values():
+        for canon, user in table.items():
+            if canon in ("return_date", "prod_date", "period", "quantity", "closed_date", "detection_date"):
+                out |= {user} if isinstance(user, str) else set(user)
+    return out
 NOMS_TABLES = {"returns": "Retours", "sales": "Ventes", "production": "Production"}
 
 
@@ -253,11 +289,12 @@ def colonnes_maille(nom: str, tables: dict) -> list[str]:
     utilisees = [tables[t] for t in (*spec.requires, *spec.optional) if t in tables]
     if not utilisees:
         return []
-    communes = set.intersection(*(set(t.columns) for t in utilisees)) - COLONNES_TECHNIQUES
+    techniques = colonnes_techniques()
+    communes = set.intersection(*(set(t.columns) for t in utilisees)) - techniques
     if nom == "mix_rate" and "returns" in tables:
-        # mix_rate accepte aussi une colonne des retours seuls (ex. root_cause) : contribution par valeur
-        communes |= set(tables["returns"].columns) - COLONNES_TECHNIQUES
-    return sorted(communes, key=lambda c: (c != NIVEAU, c != "reference", c))
+        # mix_rate accepte aussi une colonne des retours seuls (ex. cause) : contribution par valeur
+        communes |= set(tables["returns"].columns) - techniques
+    return sorted(communes, key=lambda c: (c != NIVEAU, c != role("returns", "reference"), c))
 
 
 def pre_remplissage(nom: str, cai: str, population: bool, tables: dict) -> dict:
@@ -281,9 +318,10 @@ def pre_remplissage(nom: str, cai: str, population: bool, tables: dict) -> dict:
             pre.update(by=col, target=valeur)
         if "a" in spec.params:
             pre.update(by=col, a=valeur)
-        if "b_by" in spec.params and col == "reference" and "sculpture" in r.columns \
-                and r.loc[r["reference"] == valeur, "sculpture"].notna().any():
-            pre["b_by"] = "sculpture"   # usage courant : le CAI contre sa sculpture, sans lui
+        sculpture = next((c for c in ("SCULPTURE_C", "sculpture") if c in r.columns), None)
+        if "b_by" in spec.params and col == role("returns", "reference") and sculpture \
+                and r.loc[r[col] == valeur, sculpture].notna().any():
+            pre["b_by"] = sculpture   # usage courant : le CAI contre sa sculpture, sans lui
         if "rows" in spec.params:
             pre["rows"] = col
         if "by" in spec.params and "by" not in pre and nom not in ("silence_index", "concentration"):
@@ -305,10 +343,10 @@ def resume_table(nom: str, df: pd.DataFrame) -> None:
     """Indicateurs d'une table d'entrée : lignes, quantité, période, vides."""
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Lignes", f"{len(df):,}".replace(",", " "))
-    c2.metric("Quantité totale", f"{df['quantity'].sum():,.0f}".replace(",", " ") if "quantity" in df else "—")
-    col = COLONNES_DATE.get(nom)
-    if col in df.columns and df[col].notna().any():
-        c3.metric("Période", f"{df[col].min():%Y-%m} → {df[col].max():%Y-%m}")
+    c2.metric("Quantité totale", f"{quantite(nom, df).sum():,.0f}".replace(",", " "))
+    d = date_de(nom, df)
+    if d is not None and d.notna().any():
+        c3.metric("Période", f"{d.min():%Y-%m} → {d.max():%Y-%m}")
     else:
         c3.metric("Période", "—")
     vides = int(df.isna().sum().sum())
@@ -317,26 +355,77 @@ def resume_table(nom: str, df: pd.DataFrame) -> None:
 
 def courbe_mensuelle(nom: str, df: pd.DataFrame) -> None:
     """Quantité par mois : permet de voir d'un coup d'œil les trous de données."""
+    q_ = quantite(nom, df)
     if nom == "returns":
         series = {}
-        for col, lib in (("return_date", "par mois de retour"), ("prod_date", "par mois de fabrication")):
-            if col in df.columns and df[col].notna().any():
-                series[lib] = df.groupby(df[col].dt.to_period("M"))["quantity"].sum()
+        for canon, libelle in (("return_date", "par mois de retour"), ("prod_date", "par mois de fabrication")):
+            d = date_de(nom, df, canon)
+            if d is not None and d.notna().any():
+                series[libelle] = q_.groupby(d.dt.to_period("M")).sum()
         if series:
             courbes = pd.DataFrame(series).fillna(0)
             courbes.index = courbes.index.to_timestamp()
             st.line_chart(courbes, height=220)
         return
-    col = COLONNES_DATE[nom]
-    if col in df.columns and df[col].notna().any():
-        mensuel = df.groupby(df[col].dt.to_period("M"))["quantity"].sum()
+    d = date_de(nom, df)
+    if d is not None and d.notna().any():
+        mensuel = q_.groupby(d.dt.to_period("M")).sum()
         mensuel.index = mensuel.index.to_timestamp()
         st.bar_chart(mensuel, height=220)
 
 
-def bloc_entrees(tables: dict, tables_calcul: dict, cai: str, population: bool, sql_executes: dict) -> None:
+def tableau_colonnes_utilisees(df: pd.DataFrame, utilisees: list[str], hauteur: int, cle: str) -> None:
+    """Tableau avec les colonnes lues par le KPI en tête et marquées 🔴 (en-tête renommé à l'affichage seulement)."""
+    if not utilisees:
+        st.dataframe(df, width="stretch", height=hauteur, key=cle)
+        return
+    ordre = [c for c in utilisees if c in df.columns] + [c for c in df.columns if c not in utilisees]
+    config = {c: st.column_config.Column(label=f"🔴 {c}", help="Colonne lue par le KPI pour ce calcul")
+              for c in utilisees if c in df.columns}
+    st.dataframe(df[ordre], width="stretch", height=hauteur, column_config=config, key=cle)
+
+
+def bandeau_colonnes_utilisees(nom_table: str, df: pd.DataFrame, utilisees: list[str] | None) -> None:
+    """Liste des colonnes lues par le KPI (en rouge) et nombre de colonnes non utilisées."""
+    if utilisees is None:
+        return
+    if not utilisees:
+        st.caption(f"Le KPI ne lit **aucune colonne** de {nom_table} pour ce calcul.")
+        return
+    inutiles = len([c for c in df.columns if c not in utilisees])
+    st.markdown(f"**Colonnes lues par le KPI** ({len(utilisees)}) : "
+                + " · ".join(f":red[**{c}**]" for c in utilisees)
+                + f"  \n_{inutiles} autre(s) colonne(s) chargée(s), non utilisée(s) pour ce calcul._")
+
+
+def nom_kpi_courant() -> str:
+    return st.session_state.get("kpi_courant", "law_l")
+
+
+def calcul_trace(nom: str, q, params: dict):
+    """Calcule le KPI une seule fois en notant les colonnes lues : (résultat ou exception, trace, colonnes)."""
+    from qualikpi.traceur import colonnes_utilisees
+
+    spec = REGISTRY[nom]
+    manquantes = [t for t in spec.requires if t not in q.tables]
+    if nom in DENOMINATEUR_OBLIGATOIRE and not any(t in q.tables for t in ("sales", "production")):
+        manquantes.append("sales ou production")
+    if manquantes:
+        return None, None, None
+    res, utilisees = colonnes_utilisees(q, nom, **params)
+    trace = "".join(traceback.format_exception(res)) if isinstance(res, BaseException) else None
+    return res, trace, utilisees
+
+
+def bloc_entrees(tables: dict, tables_calcul: dict, cai: str, population: bool, sql_executes: dict,
+                 utilisees: dict | None = None) -> None:
     st.header("1. Données d'entrée")
     st.caption(f"Ce que le KPI reçoit : {'tout le périmètre chargé (' + lib() + ' ' + cai + ' surligné)' if population else 'uniquement ' + lib() + ' ' + cai}.")
+    if utilisees is not None:
+        st.caption("🔴 = colonne lue par le KPI pour ce calcul, avec ces paramètres (relevé pendant le calcul : "
+                   "change avec by, within, code… ; mise en tête de chaque tableau).  \n"
+                   "Code : `from qualikpi.traceur import colonnes_utilisees` puis "
+                   f"`res, colonnes = colonnes_utilisees(q, {nom_kpi_courant()!r}, ...)`")
     onglets = st.tabs([f"{NOMS_TABLES[n]} ({'✅' if n in tables else '⛔ absente'})" for n in NOMS_TABLES])
     for onglet, nom in zip(onglets, NOMS_TABLES):
         with onglet:
@@ -348,17 +437,22 @@ def bloc_entrees(tables: dict, tables_calcul: dict, cai: str, population: bool, 
             if NIVEAU not in complet.columns:
                 st.info(f"Cette table n'a pas de colonne {NIVEAU} : elle n'est pas filtrée sur {lib()} {cai}.")
             st.subheader(f"{lib()} {cai}")
+            cols_lues = (utilisees or {}).get(nom) if utilisees is not None else None
+            bandeau_colonnes_utilisees(nom, complet, cols_lues)
             resume_table(nom, du_cai)
             if du_cai.empty:
                 st.error(f"Aucune ligne pour {lib()} {cai} dans {nom} : ses taux seront vides.")
             else:
                 courbe_mensuelle(nom, du_cai)
-                st.dataframe(du_cai, width="stretch", height=280)
+                tableau_colonnes_utilisees(du_cai, cols_lues or [], 280, f"entree_{nom}")
             if population and nom in tables_calcul:
                 with st.expander(f"Toute la table telle que reçue par le KPI ({len(tables_calcul[nom]):,} lignes)"
                                  .replace(",", " ")):
                     resume_table(nom, complet)
-                    st.dataframe(surligner_cai(complet.head(5000), cai), width="stretch", height=300)
+                    if cols_lues:
+                        tableau_colonnes_utilisees(complet.head(5000), cols_lues, 300, f"entree_complet_{nom}")
+                    else:
+                        st.dataframe(surligner_cai(complet.head(5000), cai), width="stretch", height=300)
             if nom in sql_executes:
                 with st.expander("Requête SQL exécutée"):
                     texte, params = sql_executes[nom]
@@ -370,11 +464,11 @@ def bloc_controle(nom: str, tables: dict, res) -> None:
     """Recalcul à la main de la valeur clé, quand c'est simple à faire."""
     if nom != "ppm" or res.params.get("by"):
         return
-    retours = tables["returns"]["quantity"].sum()
+    retours = quantite("returns", tables["returns"]).sum()
     denom_nom = res.params.get("denominator") or ("production" if "production" in tables else "sales")
     if denom_nom not in tables:
         return
-    denom = tables[denom_nom]["quantity"].sum()
+    denom = quantite(denom_nom, tables[denom_nom]).sum()
     attendu = retours / denom * 1e6 if denom else None
     st.subheader("Contrôle à la main")
     c1, c2, c3 = st.columns(3)
@@ -531,7 +625,15 @@ def bloc_tableau_iqle(res, params: dict) -> None:
     pivot = iqle_pivot(res, include_total=inc, sort="ppm", maille=maille,
                        recent_first=sens == "à gauche")
     taux = pivot.attrs.get("taux", "IQLE")
-    grille_coloree(pivot, iqle_couleurs(pivot), maille, suffixes={taux: " ppM"}, cle=f"iqle_{taux}_{sens}")
+    if res.params.get("projection") == "next_year":
+        st.caption("Colonnes « (prévision) » : volume supposé du scénario, retours attendus et IQLE prévu "
+                   "(intervalle 90 % dans le Tableau et le Graphe).")
+    elif res.params.get("projection") == "maturity":
+        st.caption(f"Bloc {taux} À MATURITÉ : valeur une fois tous les retours arrivés (intervalle 90 % dans le "
+                   "Tableau et le Graphe).")
+    grille_coloree(pivot, iqle_couleurs(pivot), maille,
+                   suffixes={taux: " ppM", f"{taux} À MATURITÉ": " ppM"},
+                   cle=f"iqle_{taux}_{sens}_{res.params.get('projection')}")
     st.download_button("⬇️ Télécharger le tableau (HTML coloré, pour un mail ou un rapport)",
                        iqle_style(pivot).to_html(), file_name="tableau_iqle.html", mime="text/html")
 
@@ -541,10 +643,79 @@ def appel_affichage(code: str) -> None:
     st.code(code, language="python")
 
 
-def bloc_resultat(nom: str, q: QualityKPI, params: dict, cai: str, tables: dict) -> None:
+VARIABLES = {"returns": "retours", "sales": "ventes", "production": "production"}
+
+
+def tables_de_l_appel(nom: str, tables: dict, utilisees: dict | None) -> list[str]:
+    """Tables réellement lues par le calcul (relevé du traceur), sinon celles que le KPI accepte."""
+    if utilisees:
+        lues = [t for t in VARIABLES if t in tables and utilisees.get(t)]
+        if lues:
+            return lues
+    spec = REGISTRY[nom]
+    return [t for t in VARIABLES if t in tables and (t in spec.requires or t in spec.optional)]
+
+
+def code_appel_complet(nom: str, params: dict, tables: dict, utilisees: dict | None, cai: str,
+                       population: bool, sql_executes: dict) -> str:
+    """Code autonome de bout en bout : chargement des tables utiles, rôles, QualityKPI, calcul."""
+    noms = tables_de_l_appel(nom, tables, utilisees)
+    arguments = ", ".join(f"{k}={v!r}" for k, v in params.items())
+    appel = f"res = q.compute({nom!r}{', ' + arguments if arguments else ''})"
+    if not ROLES:     # données synthétiques
+        return ("from qualikpi import QualityKPI\nfrom qualikpi.datasets import make_synthetic\n\n"
+                "# 1. Données (déjà aux noms de qualikpi : pas de rôles à déclarer)\n"
+                "tables = make_synthetic()\n"
+                + ("" if population else f"tables = {{n: t[t[{NIVEAU!r}] == {cai!r}] if {NIVEAU!r} in t.columns "
+                                         "else t for n, t in tables.items()}\n")
+                + f"q = QualityKPI({', '.join(f'{t}=tables[{t!r}]' for t in noms)})\n\n# 2. Calcul\n{appel}")
+    lignes = [
+        "import re",
+        "import oracledb",
+        "import pandas as pd",
+        "from qualikpi import QualityKPI",
+        "",
+        "con = oracledb.connect(user=USER, password=MOT_DE_PASSE, dsn=DSN)   # identifiants : sandbox/oracle.py",
+        "",
+        "def lire(fichier, **params):",
+        "    \"\"\"Requête du dossier sql/ -> DataFrame aux noms Oracle (« # », « * », « ? » = vide).\"\"\"",
+        "    sql = open(f\"sql/{fichier}\", encoding=\"utf-8\").read()",
+        "    sql = \"\\n\".join(re.sub(r\"--.*$\", \"\", l) for l in sql.splitlines())   # sans commentaires",
+        "    df = pd.read_sql(sql, con, params=params)",
+        "    df.columns = df.columns.str.upper()",
+        "    return df.replace([\"#\", \"*\", \"?\", \"\"], pd.NA)",
+        "",
+        "# 1. Données du périmètre (seulement les tables utilisées par ce KPI)",
+    ]
+    import donnees_sql
+    for t in noms:
+        fichier = donnees_sql.REQUETES[t]
+        p = sql_executes.get(t, (None, {}))[1]
+        args = ", ".join(f"{k}={v!r}" for k, v in sorted(p.items()))
+        lignes.append(f"{VARIABLES[t]} = lire({fichier!r}{', ' + args if args else ''})")
+    if not population:
+        lignes.append(f"# « {lib()} {cai} seul » : on ne garde que cet élément")
+        for t in noms:
+            if NIVEAU in tables[t].columns:
+                lignes.append(f"{VARIABLES[t]} = {VARIABLES[t]}[{VARIABLES[t]}[{NIVEAU!r}] == {cai!r}]")
+    roles = {t: ROLES[t] for t in noms if t in ROLES}
+    lignes += ["", "# 2. Rôle des colonnes pour qualikpi (les noms Oracle ne sont pas renommés)",
+               "ROLES = " + json.dumps(roles, indent=4, ensure_ascii=False),
+               "",
+               f"q = QualityKPI({', '.join(f'{t}={VARIABLES[t]}' for t in noms)}, mapping=ROLES)",
+               "", "# 3. Calcul", appel]
+    return "\n".join(lignes)
+
+
+def bloc_resultat(nom: str, q: QualityKPI, params: dict, cai: str, tables: dict, calcul=None) -> None:
     st.header("2. Appel")
     arguments = ", ".join(f"{k}={v!r}" for k, v in params.items())
     st.code(f"res = q.compute({nom!r}{', ' + arguments if arguments else ''})", language="python")
+    utilisees = calcul[2] if calcul is not None and len(calcul) > 2 else None
+    noms = tables_de_l_appel(nom, tables, utilisees)
+    with st.expander(expanded=True, label=f"Code complet : chargement de {', '.join(VARIABLES[t] for t in noms)} → q → calcul"):
+        st.code(code_appel_complet(nom, params, tables, utilisees, cai, globals().get("population", True),
+                                   globals().get("sql_executes", {})), language="python")
 
     st.header("3. Résultat")
     spec = REGISTRY[nom]
@@ -555,17 +726,22 @@ def bloc_resultat(nom: str, q: QualityKPI, params: dict, cai: str, tables: dict)
         st.info(f"⏸ Calcul impossible : table(s) absente(s) : {', '.join(manquantes)}. "
                 "Ce n'est pas un bug : il manque des données.")
         return
-    try:
-        res = q.compute(nom, **params)
-    except Exception as exc:  # noqa: BLE001
-        texte = str(exc)
+    if calcul is not None and calcul[0] is not None:      # déjà calculé (avec relevé des colonnes)
+        res, trace, _ = calcul
+    else:
+        try:
+            res, trace = q.compute(nom, **params), None
+        except Exception as exc:  # noqa: BLE001
+            res, trace = exc, traceback.format_exc()
+    if isinstance(res, BaseException):
+        exc, texte = res, str(res)
         if isinstance(exc, KeyError) and any(m in texte for m in ("requise", "absente")):
             st.info(f"⏸ Calcul impossible : colonne absente des données ({texte}). "
                     "Ce n'est pas un bug : il faut l'ajouter dans la requête SQL si elle existe.")
         else:
             st.error(f"**{type(exc).__name__}** : {texte}")
         with st.expander("Trace complète"):
-            st.code(traceback.format_exc())
+            st.code(trace or "")
         return
 
     appel_affichage("res.label, res.value, res.unit   # valeur clé\nres.warnings                    # alertes")
@@ -639,6 +815,7 @@ with st.sidebar:
     if source.startswith("Oracle"):
         import donnees_sql
 
+        ROLES = donnees_sql.ROLES     # noms Oracle : rôle de chaque colonne pour qualikpi
         defauts = donnees_sql.PARAMS
         date_debut = st.text_input("Retours depuis (AAAA-MM-JJ)", defauts.get("date_debut") or "2015-01-01")
         date_fin = st.text_input("Retours jusqu'au (AAAA-MM-JJ)", defauts.get("date_fin") or "2099-12-31")
@@ -669,6 +846,7 @@ with st.sidebar:
             st.error(f"Erreur de chargement : {type(exc).__name__} : {exc}")
             st.stop()
     else:
+        ROLES = {}                    # données synthétiques : déjà aux noms de qualikpi
         tables = charger_synthetique()
 
     if "returns" not in tables or tables["returns"].empty:
@@ -676,11 +854,13 @@ with st.sidebar:
         st.stop()
 
     st.header("Analyse")
-    niveaux = [n for n in NIVEAUX if n in tables["returns"].columns and tables["returns"][n].notna().any()]
+    candidats = list(dict.fromkeys([role("returns", "reference"), *NIVEAUX_EN_PLUS]))
+    niveaux = [n for n in candidats if n in tables["returns"].columns and tables["returns"][n].notna().any()]
     NIVEAU = st.radio("Niveau d'analyse", niveaux, horizontal=True, format_func=lib, key="niveau",
-                      help="Niveau de l'élément analysé et de la maille proposée (by). PCP et sculpture viennent "
+                      help="Niveau de l'élément analysé et de la maille proposée (by). PCP et SCULPTURE_C viennent "
                            "du référentiel BI1_R_CAI.")
-    volumes = tables["returns"].groupby(NIVEAU)["quantity"].sum().sort_values(ascending=False)
+    volumes = quantite("returns", tables["returns"]).groupby(tables["returns"][NIVEAU]).sum() \
+        .sort_values(ascending=False)
     cai = st.selectbox(lib(), volumes.index.tolist(), key=f"element_{NIVEAU}",
                        format_func=lambda c: f"{c}  —  {volumes[c]:,.0f} retours".replace(",", " "))
 
@@ -715,11 +895,13 @@ if not population and nom in KPI_COMPARAISON:
     st.info(f"Ce KPI compare {lib()} {cai} aux autres : choisis « Tout le périmètre chargé » dans la barre latérale.")
 
 tables_calcul = {n: t for n, t in tables_calcul.items() if not t.empty}
-bloc_entrees(tables, tables_calcul, cai, population, sql_executes)
-
 try:
-    q = QualityKPI(**tables_calcul)
+    q = QualityKPI(**tables_calcul, mapping=ROLES)
 except Exception as exc:  # noqa: BLE001
+    bloc_entrees(tables, tables_calcul, cai, population, sql_executes)
     st.error(f"Impossible de construire QualityKPI : {type(exc).__name__} : {exc}")
     st.stop()
-bloc_resultat(nom, q, params, cai, tables_calcul)
+st.session_state.kpi_courant = nom
+calcul = calcul_trace(nom, q, params)          # un seul calcul, en notant les colonnes lues
+bloc_entrees(tables, tables_calcul, cai, population, sql_executes, utilisees=calcul[2])
+bloc_resultat(nom, q, params, cai, tables_calcul, calcul)

@@ -64,6 +64,51 @@ def apercu_poids(texte: str) -> None:
         st.caption(f"⚠️ {exc}")
 
 
+def barre(titre: str):
+    """Barre de progression Streamlit ; renvoie la fonction progression(fait, total, texte) à passer au module."""
+    import time
+
+    zone = st.progress(0.0, text=titre)
+    debut = time.time()
+
+    def maj(fait: int, total: int, texte: str) -> None:
+        part = fait / total if total else 1.0
+        ecoule = time.time() - debut
+        reste = f" — reste ~{ecoule / part - ecoule:,.0f} s".replace(",", " ") if 0.02 < part < 1 else ""
+        zone.progress(min(part, 1.0), text=f"{texte} : {fait:,} / {total:,}{reste}".replace(",", " "))
+
+    return maj
+
+
+def choisir_cible(cle: str) -> list[str]:
+    """Cible de la génération : un ou plusieurs CAI, ou tous les CAI d'une ou plusieurs sculptures."""
+    c1, c2 = st.columns([1, 3])
+    mode = c1.radio("Cible", ["CAI", "Sculpture(s)"], horizontal=True, key=f"mode_{cle}",
+                    help="Sculpture(s) : tous les CAI de la sculpture (référentiel BI1_R_CAI) reçoivent des données.")
+    if mode == "CAI":
+        texte = c2.text_input("CAI — un ou plusieurs (séparés par , ; ou espace)", "753125", key=f"cai_{cle}")
+        cais = dtst.lire_liste(texte)
+    else:
+        texte = c2.text_input("Sculpture(s) — SCULPTURE_C, une ou plusieurs", "", key=f"sculpt_{cle}")
+        sculptures = dtst.lire_liste(texte)
+        cle_cache = f"sculpt_cache_{','.join(sculptures)}"
+        if sculptures and cle_cache not in st.session_state:
+            try:
+                st.session_state[cle_cache] = dtst.cais_des_sculptures(sculptures)
+            except Exception as exc:  # noqa: BLE001
+                erreur(exc)
+                return []
+        ref = st.session_state.get(cle_cache, pd.DataFrame(columns=["CAI", "SCULPTURE_C"]))
+        cais = ref["CAI"].astype(str).tolist()
+        absentes = [x for x in sculptures if x not in set(ref["SCULPTURE_C"].astype(str))]
+        if absentes:
+            st.warning(f"Sculpture(s) sans CAI dans BI1_R_CAI : {', '.join(absentes)}")
+    if cais:
+        apercu = ", ".join(cais[:15]) + (f"… (+{len(cais) - 15})" if len(cais) > 15 else "")
+        st.caption(f"→ **{len(cais)} CAI** : {apercu}")
+    return cais
+
+
 def total_mensuel(df: pd.DataFrame, colonnes: list[str]) -> pd.Series:
     s = df.groupby("YEAR_MONTH")[colonnes].sum().sum(axis=1)
     s.index = pd.to_datetime(s.index.astype(str), format="%Y%m")
@@ -96,18 +141,22 @@ o_vol, o_ret, o_mod, o_jou, o_str, o_exp = st.tabs(
 # ============================================================================ volumes
 with o_vol:
     st.subheader("Générer des ventes ou de la production fictives")
-    c1, c2, c3 = st.columns(3)
+    cais_v = choisir_cible("v")
+    c1, c2 = st.columns([1, 2])
     type_ = c1.radio("Table", ["production", "ventes"], horizontal=True)
-    cai_v = c2.text_input("CAI", "753125", key="cai_v")
-    with c3:
+    with c2:
         cles_txt = st.text_input("Usines (production) ou pays (ventes), avec poids",
                                  "CLB:2, GRV:1" if type_ == "production" else "400:3, 042:1", help=FORMAT_POIDS)
         apercu_poids(cles_txt)
-    c1, c2, c3, c4 = st.columns(4)
+    c1, c2, c3, c4, c5 = st.columns(5)
     ym_debut = c1.number_input("Mois de début (AAAAMM)", value=202201, step=1, format="%d")
     ym_fin = c2.number_input("Mois de fin (AAAAMM)", value=202412, step=1, format="%d")
-    volume = c3.number_input("Volume mensuel total du CAI", value=10000, step=1000, min_value=0)
-    seed_v = c4.number_input("Graine aléatoire", value=0, step=1, key="seed_v",
+    volume = c3.number_input("Volume mensuel par CAI", value=10000, step=1000, min_value=0)
+    ecart_v = c4.number_input("Écart de volume entre CAI (%)", value=30.0 if len(cais_v) > 1 else 0.0,
+                              step=10.0, min_value=0.0, key="ecart_v",
+                              help="0 : tous les CAI ont le même volume. 30 : la plupart entre ×0,7 et ×1,3. "
+                                   "Utile pour la loi L (bulles de tailles différentes).")
+    seed_v = c5.number_input("Graine aléatoire", value=0, step=1, key="seed_v",
                              help="Même graine = mêmes données : utile pour rejouer un test.")
     c1, c2, c3 = st.columns(3)
     tendance = c1.number_input("Tendance (% par an)", value=0.0, step=5.0)
@@ -118,23 +167,25 @@ with o_vol:
     cols = st.columns(len(colonnes_qte))
     repartition = {c: col.number_input(c, value=1.0 if i == 0 else 0.0, step=0.1, min_value=0.0, key=f"rep_{c}")
                    for i, (c, col) in enumerate(zip(colonnes_qte, cols))}
-    ignorer = st.checkbox("Ne pas créer les mois déjà présents en base pour ce CAI et ce code", value=True)
+    ignorer = st.checkbox("Ne pas créer les mois déjà présents en base pour ces CAI et ces codes", value=True)
 
-    if st.button("👁️ Prévisualiser", key="prev_v"):
+    if st.button("👁️ Prévisualiser", key="prev_v", disabled=not cais_v):
         try:
-            lignes = dtst.generer_volumes(type_, cai_v.strip(), dtst.lire_poids(cles_txt), int(ym_debut), int(ym_fin),
-                                          volume, tendance, saison, bruit, repartition, int(seed_v))
-            existantes = dtst.lignes_existantes(type_, cai_v.strip())
+            lignes = dtst.generer_volumes_cais(type_, cais_v, dtst.lire_poids(cles_txt), int(ym_debut), int(ym_fin),
+                                               volume, tendance, saison, bruit, repartition, int(seed_v), ecart_v)
+            existantes = dtst.lignes_existantes(type_, cais_v)
             cle = "COUNTRY_C" if type_ == "ventes" else "PLANT_C"
             if not existantes.empty:
-                deja = lignes.merge(existantes[[cle, "YEAR_MONTH"]], on=[cle, "YEAR_MONTH"], how="left", indicator=True)
+                existantes["CAI"] = existantes["CAI"].astype(str)
+                deja = lignes.merge(existantes[["CAI", cle, "YEAR_MONTH"]].drop_duplicates(),
+                                    on=["CAI", cle, "YEAR_MONTH"], how="left", indicator=True)
                 conflits = int((deja["_merge"] == "both").sum())
                 if ignorer:
                     lignes = deja[deja["_merge"] == "left_only"].drop(columns="_merge").reset_index(drop=True)
             else:
                 conflits = 0
             st.session_state.vol = {"type": type_, "lignes": lignes, "conflits": conflits,
-                                    "existantes": existantes, "ignorer": ignorer}
+                                    "existantes": existantes, "ignorer": ignorer, "cais": cais_v}
         except Exception as exc:  # noqa: BLE001
             erreur(exc)
 
@@ -144,18 +195,24 @@ with o_vol:
         st.markdown(f"**{len(lignes)} lignes à insérer** dans `{dtst.nom_complet(type_)}` "
                     f"— quantité totale : **{lignes[colonnes_qte].sum().sum():,.0f}**".replace(",", " "))
         if v["conflits"]:
-            msg = f"{v['conflits']} mois existent déjà en base pour ce CAI et ce code"
+            msg = f"{v['conflits']} mois existent déjà en base pour ces CAI et ces codes"
             st.warning(msg + (" : ils sont ignorés." if v["ignorer"] else " : ils seront ajoutés en double !"))
+        if not lignes.empty and lignes["CAI"].nunique() > 1:
+            par_cai = lignes.groupby("CAI")[colonnes_qte].sum().sum(axis=1).rename("quantité").to_frame()
+            st.markdown(f"**Volume par CAI** ({len(par_cai)} CAI)")
+            st.dataframe(par_cai.T, width="stretch")
         c1, c2 = st.columns([2, 3])
         c1.dataframe(lignes, height=320, width="stretch")
         if not lignes.empty:
             c2.bar_chart(total_mensuel(lignes, colonnes_qte), height=320)
-        with st.expander(f"Lignes déjà en base pour ce CAI ({len(v['existantes'])})"):
+        with st.expander(f"Lignes déjà en base pour ces CAI ({len(v['existantes'])})"):
             st.dataframe(v["existantes"], width="stretch")
         if not lignes.empty and bloc_confirmation(
                 "vol", f"Je confirme l'insertion de {len(lignes)} lignes dans {dtst.nom_complet(type_)}"):
             try:
-                f = dtst.inserer(type_, lignes, f"{type_} fictives CAI {cai_v} {ym_debut}-{ym_fin}")
+                cible = v["cais"][0] if len(v["cais"]) == 1 else f"{len(v['cais'])} CAI ({', '.join(v['cais'][:5])}…)"
+                f = dtst.inserer(type_, lignes, f"{type_} fictives {cible} {ym_debut}-{ym_fin}",
+                                 progression=barre("Insertion"))
                 st.success(f"Insertion faite ✅ — journal : {f.name}")
                 st.session_state.prod_generee = lignes if type_ == "production" else st.session_state.get("prod_generee")
                 del st.session_state["vol"]
@@ -166,17 +223,32 @@ with o_vol:
 with o_ret:
     st.subheader("Générer des retours fictifs")
     st.caption("Chaque retour est une copie d'un vrai retour « modèle » (du même CAI si possible), dont on "
-               "remplace : CAI, dates, mois et usine de fabrication, pays, cause, âge, ITEM_NB = 1. "
+               "remplace : CAI, dates de retour et de fabrication, usine, pays, cause, âges, ITEM_NB = 1, et toutes "
+               "les colonnes de date dérivées (semaine, trimestre, année… de fabrication et de retour). "
+               "Le mois de fabrication est tiré selon la production du CAI. "
                "Les colonnes de clé (identifiants) reçoivent des valeurs neuves.")
+    cais_r = choisir_cible("r")
     c1, c2, c3 = st.columns(3)
-    cai_r = c1.text_input("CAI", "753125", key="cai_r")
-    mode = c2.radio("Quantité", ["Nombre de retours", "ppm cible (sur la production)"], horizontal=True)
+    mode = c1.radio("Quantité", ["Nombre de retours par CAI", "ppm cible par CAI (sur la production)"],
+                    horizontal=True)
     if mode.startswith("Nombre"):
-        n_ret = c3.number_input("Nombre de retours", value=50, step=10, min_value=1)
+        n_ret = c2.number_input("Nombre de retours par CAI", value=50, step=10, min_value=1)
         ppm = None
     else:
-        ppm = c3.number_input("ppm cible", value=500.0, step=50.0, min_value=0.0)
+        ppm = c2.number_input("ppm cible par CAI", value=500.0, step=50.0, min_value=0.0)
         n_ret = None
+    ecart_r = c3.number_input("Écart entre CAI (%)", value=30.0 if len(cais_r) > 1 else 0.0, step=10.0,
+                              min_value=0.0, key="ecart_r",
+                              help="0 : même quantité (ou même ppm) pour tous les CAI. 30 : la plupart entre "
+                                   "×0,7 et ×1,3. Donne des CAI différents, utile pour la loi L et le funnel.")
+    derive = {}
+    if len(cais_r) > 1:
+        c1, c2 = st.columns([3, 1])
+        en_derive = c1.multiselect("CAI en dérive (optionnel)", cais_r, key="derive_r",
+                                   help="Ces CAI reçoivent nettement plus de retours que les autres : ils doivent "
+                                        "ressortir dans la loi L, le funnel, la comparaison TEV…")
+        facteur = c2.number_input("Facteur de dérive", value=4.0, step=0.5, min_value=1.0, key="facteur_r")
+        derive = {c: facteur for c in en_derive}
     c1, c2, c3 = st.columns(3)
     with c1:
         pays_txt = st.text_input("Pays (COUNTRY_C), avec poids", "001:1, 400:2, 700:3, 042:4", key="pays_r",
@@ -252,7 +324,7 @@ with o_ret:
         with c3:
             if st.button("Valeurs existantes", key=f"vx_{col}"):
                 try:
-                    st.session_state[f"vxdata_{col}"] = (dtst.valeurs_existantes(col, cai_r.strip()),
+                    st.session_state[f"vxdata_{col}"] = (dtst.valeurs_existantes(col, cais_r[0] if cais_r else None),
                                                           dtst.valeurs_existantes(col))
                 except Exception as exc:  # noqa: BLE001
                     erreur(exc)
@@ -260,7 +332,7 @@ with o_ret:
             du_cai, tout = st.session_state[f"vxdata_{col}"]
             with st.expander(f"Valeurs existantes de {col}", expanded=True):
                 e1, e2 = st.columns(2)
-                e1.caption(f"Pour le CAI {cai_r}")
+                e1.caption(f"Pour le CAI {cais_r[0] if cais_r else '—'}")
                 e1.dataframe(du_cai, width="stretch", hide_index=True)
                 e2.caption("Toute la partition (15 plus fréquentes)")
                 e2.dataframe(tout, width="stretch", hide_index=True)
@@ -268,30 +340,47 @@ with o_ret:
     if manquantes:
         st.info(f"Sans valeur saisie, ces colonnes seront copiées du modèle : {', '.join(manquantes)}.")
 
-    if st.button("👁️ Prévisualiser", key="prev_r", disabled=bool(erreurs_specs)):
+    if st.button("👁️ Prévisualiser", key="prev_r", disabled=bool(erreurs_specs) or not cais_r):
         try:
-            production = dtst.production_du_cai(cai_r.strip())
-            if production.empty:
-                st.warning("Aucune production en base pour ce CAI : génère-la d'abord (onglet précédent).")
+            production = dtst.production_du_cai(cais_r)
+            production["CAI"] = production["CAI"].astype(str)
+            lignes, resume = dtst.generer_retours_cais(
+                cais_r, production, dtst.lire_poids(pays_txt), dtst.lire_poids(causes_txt),
+                n_par_cai=int(n_ret) if n_ret else None, ppm=ppm, ecart_cai_pct=ecart_r, derive=derive,
+                delai_moyen_mois=delai, forme_weibull=forme, autres_colonnes=specs,
+                repartition_exacte=exacte, seed=int(seed_r), progression=barre("Génération des retours"))
+            if lignes.empty:
+                st.warning("Aucun retour généré : aucun de ces CAI n'a de production en base. Génère-la d'abord "
+                           "(onglet Ventes / production).")
+                st.dataframe(resume, width="stretch", hide_index=True)
             else:
-                n = n_ret if n_ret else max(1, int(round(ppm * production["QT"].sum() / 1e6)))
-                lignes = dtst.generer_retours(cai_r.strip(), int(n), production, dtst.lire_poids(pays_txt),
-                                              dtst.lire_poids(causes_txt), delai, forme,
-                                              autres_colonnes=specs,
-                                              repartition_exacte=exacte, seed=int(seed_r))
-                modele = dtst.retour_modele(cai_r.strip())
                 meta = dtst.metadonnees("retours")
-                st.session_state.ret = {"lignes": lignes, "modele": modele, "meta": meta,
-                                        "production": production, "specs": specs}
+                lignes = dtst.completer_dates(lignes, meta, deja_fournies=set(specs))
+                modele = dtst.retour_modele(cais_r[0])
+                st.session_state.ret = {"lignes": lignes, "modele": modele, "meta": meta, "resume": resume,
+                                        "specs": specs, "cais": cais_r,
+                                        "dates": dtst.colonnes_dates_derivees(meta)}
         except Exception as exc:  # noqa: BLE001
             erreur(exc)
 
     if "ret" in st.session_state:
         r = st.session_state.ret
-        lignes, prod = r["lignes"], r["production"]
-        ppm_obtenu = len(lignes) / prod["QT"].sum() * 1e6
-        st.markdown(f"**{len(lignes)} retours à insérer** dans `{dtst.nom_complet('retours')}` — production "
-                    f"du CAI : {prod['QT'].sum():,.0f} → **{ppm_obtenu:,.0f} ppm** ajoutés".replace(",", " "))
+        lignes, resume = r["lignes"], r["resume"]
+        st.markdown(f"**{len(lignes)} retours à insérer** dans `{dtst.nom_complet('retours')}` pour "
+                    f"{(resume['retours'] > 0).sum()} CAI".replace(",", " "))
+        st.markdown("**Par CAI** (ppm ajoutés = retours générés ÷ production du CAI) :")
+        st.dataframe(resume.style.format({"production": "{:,.0f}", "ppm": "{:,.0f}"}, na_rep="—"),
+                     width="stretch", hide_index=True)
+        sans_prod = resume.loc[resume["production"] == 0, "CAI"].tolist()
+        if sans_prod:
+            st.warning(f"{len(sans_prod)} CAI sans production, donc sans retours : {', '.join(sans_prod[:10])}"
+                       f"{'…' if len(sans_prod) > 10 else ''}. Génère d'abord leur production.")
+        d = r["dates"]
+        st.caption("Dates recalculées pour chaque retour : RETURN_DT, VERIFICATION_DT, MANUFACT_YEAR_MONTH"
+                   + (", " + ", ".join(d["recalculees"]) if d["recalculees"] else "") + ".")
+        if d["copiees"]:
+            st.info("Colonnes MANUFACT_… / RETURN_… non reconnues, copiées du modèle (choisis-les dans « Autres "
+                    f"colonnes » pour les simuler) : {', '.join(d['copiees'])}.")
         conflit = set(r["meta"]["cle_partition"]) & set(lignes.columns)
         if conflit:
             st.warning(f"Les colonnes {sorted(conflit)} forment la clé de partition : selon leurs valeurs, "
@@ -316,11 +405,14 @@ with o_ret:
         mensuel.index = mensuel.index.to_timestamp()
         c2.markdown("**Retours par mois de retour**")
         c2.bar_chart(mensuel, height=300)
-        with st.expander("Retour modèle (les colonnes non générées seront copiées de cette ligne)"):
+        with st.expander(f"Retour modèle du CAI {r['cais'][0]} (chaque CAI a le sien : un de ses vrais retours "
+                         "si possible ; les colonnes non générées en sont copiées)"):
             st.dataframe(r["modele"].T.rename(columns={0: "valeur"}), width="stretch", height=400)
         if bloc_confirmation("ret", f"Je confirme l'insertion de {len(lignes)} retours"):
             try:
-                f = dtst.inserer("retours", lignes, f"retours fictifs CAI {cai_r} ({len(lignes)})")
+                cible = r["cais"][0] if len(r["cais"]) == 1 else f"{len(r['cais'])} CAI ({', '.join(r['cais'][:5])}…)"
+                f = dtst.inserer("retours", lignes, f"retours fictifs {cible} ({len(lignes)})",
+                                 progression=barre("Insertion des retours"))
                 entree = next(e for e in dtst.lire_journal() if e["fichier"] == f.name)
                 st.success(f"Insertion faite ✅ — {entree['visibles']}/{len(lignes)} visibles dans la partition "
                            f"— journal : {f.name}")
@@ -356,7 +448,8 @@ with o_mod:
             if not m["avant"].empty and bloc_confirmation(
                     "mod", f"Je confirme la modification de {len(m['avant'])} ligne(s) de {dtst.nom_complet(table_m)}"):
                 try:
-                    f = dtst.appliquer_modification(table_m, where, set_txt, description_m)
+                    f = dtst.appliquer_modification(table_m, where, set_txt, description_m,
+                                                    progression=barre("Modification"))
                     st.success(f"Modification faite ✅ — journal : {f.name}")
                     del st.session_state["mod"]
                 except Exception as exc:  # noqa: BLE001
@@ -381,7 +474,7 @@ with o_jou:
             st.dataframe(e["apercu"], width="stretch", height=250)
             if not e["annule"] and bloc_confirmation(f"ann_{e['fichier']}", "Je confirme l'annulation"):
                 try:
-                    k = dtst.annuler(e["fichier"])
+                    k = dtst.annuler(e["fichier"], progression=barre("Annulation"))
                     st.success(f"Annulation faite ✅ ({k} ligne(s))")
                     st.rerun()
                 except Exception as exc:  # noqa: BLE001

@@ -119,7 +119,7 @@ def test_mix_rate_pure_mix():
 def test_changepoint_finds_the_month():
     rng = np.random.default_rng(7)
     ret, prod = cohort_data(rng, defect=lambda m: 2.0 if m >= pd.Timestamp("2024-03-01") else 1.0)
-    res = QualityKPI(returns=ret, production=prod).production_changepoint(ref_quarter="2025Q4", age_months=12)
+    res = QualityKPI(returns=ret, production=prod).production_changepoint(ref_quarter="2025Q4", age_quarters=4)
     m = res.meta
     assert m["detected"] and m["direction"] == "hausse"
     found = pd.Period(m["change_month"], freq="M")
@@ -548,3 +548,27 @@ def test_dive_in_cible_donnee_en_nombre():
     q.influential_strata(by="reference", target=100001)
     from qualikpi._utils import as_list
     assert as_list(753125) == [753125] and as_list("a") == ["a"] and as_list(["a", "b"]) == ["a", "b"]
+
+
+def test_simulation_loi_l_et_funnel():
+    import pytest
+    from qualikpi import QualityKPI
+    from qualikpi.datasets import make_synthetic
+    q = QualityKPI(**make_synthetic(seed=0))
+    base = q.law_l(by="reference")
+    top = base.table["reference"].iloc[0]
+    s = q.law_l(by="reference", improve=f"{top}: 50")
+    ligne = s.table[s.table["reference"] == top].iloc[0]
+    assert ligne["improved"] and ligne["ppm_sim"] <= ligne["ppm"] / 2 + 1 and ligne["rank_sim"] > ligne["rank"]
+    assert "Simulation" in s.meta["headline"] and s.meta["simulation"]["elements"][0]["rank"] == 1
+    assert s.table.loc[s.table["reference"] != top, "ppm_sim"].astype(float).equals(
+        s.table.loc[s.table["reference"] != top, "ppm"].astype(float))
+    fig = s.to_plotly_dict()
+    assert any("Position actuelle" in t.get("name", "") for t in fig["data"])
+    with pytest.raises(ValueError):
+        q.law_l(by="reference", improve=top)                 # % manquant
+    assert "absent" in " ".join(q.law_l(by="reference", improve="XXX", improvement_pct=10).warnings)
+    f = q.funnel(by="family", exposure="production", improve=["D"], improvement_pct=40)
+    d = f.table[f.table["family"] == "D"].iloc[0]
+    assert d["improved"] and d["ppm"] == pytest.approx(d["ppm_before"] * 0.6)
+    f.plot()

@@ -21,6 +21,41 @@ complète la section « Non publié » ; elle prend un numéro de version au mom
   et une note (σ, FctL, rang et +3σ non calculables) au lieu de rester vide.
 - `law_l` ne plante plus quand aucun élément du périmètre n'a de retour sur la dernière année glissante
   (µRet = 0) : tableau sans score, avertissement qui donne la fenêtre et conseille un `ref_quarter` plus ancien.
+- **Maturité en trimestres** (`qualikpi/maturite.py`) : `maturity_projection` et `latent_exposure` prennent
+  `maturity_quarters` (au lieu de `maturity` en mois), `production_changepoint` prend `age_quarters` (au lieu de
+  `age_months`), `cohort_curves` compte l'âge en trimestres. `maturity_quarters="auto"` : âge auquel 90 % des
+  retours sont arrivés, estimé par une loi de Weibull tronquée (corrige le manque de recul).
+- **TEV projetée** : `tev(projection=True)` prolonge chaque année incomplète jusqu'à la maturité (chain-ladder,
+  ou Bornhuetter-Ferguson pour les années jeunes), avec un intervalle à 90 % (bootstrap + aléa de Poisson).
+  Graphe : pointillés, bande transparente, étiquette « année ≈ ppM [bas–haut] », trait de maturité.
+- **IQLE / IQLP projeté** : `iqle(projection=True | "maturity")` ajoute à chaque année glissante l'IQLE une fois
+  arrivés tous les retours des ventes du dénominateur (◆ + intervalle 90 %) ; `projection="next_year"` prévoit les
+  `forecast_years` (1 à 5) années glissantes suivantes (barres hachurées). Profil de délai mesuré sur tout le
+  périmètre, appliqué à chaque groupe ; le tableau ATB (`iqle_pivot`) affiche un bloc « IQLE À MATURITÉ » ou des colonnes « (prévision) »
+  (`projection=False` pour les masquer).
+- **Scénarios** (`iqle` en prévision, `tev`) : `future_volume` (volume annuel, `"+5%"` par an, ou par année /
+  trimestre : `"2027: 1200000; 2028Q1: 300000"`), `improvement_pct` (% de retours en moins) à partir de
+  `improvement_from` — uniquement sur ce qui sera vendu ou fabriqué, jamais sur l'existant. `tev(forecast_years=n)`
+  ajoute les années de fabrication futures en tirets (« 2027 (scénario) »). Intervalle : dispersion réelle du ppM
+  final des années mûres + aléa de Poisson. Donner un scénario active la projection.
+- Correction : une colonne de mois AAAAMM numérique contenant une valeur d'une autre forme (0, 9999…) était lue
+  comme un temps Unix (toutes les dates en 1970-01). Ces valeurs deviennent des dates inconnues ; AAAAMMJJ est
+  aussi reconnu.
+- **Simulation d'amélioration sur la loi L et le funnel plot** : `improve` (un ou plusieurs éléments de `by` : CAI,
+  sculpture…) et `improvement_pct`, ou un % par élément (`improve="753125: 30; 552938: 50"`). Retours et ppM des
+  éléments baissés de X %, droites / limites, rangs et statuts recalculés ; colonnes `*_sim` (loi L) ou
+  `ppm_before` / `status_before` (funnel) ; graphe : cercle vide = position actuelle, flèche verte vers la
+  position simulée (bulle jaune).
+- `maturity_share` (0,9 par défaut) sur `iqle`, `tev`, `maturity_projection`, `latent_exposure` : avec
+  `maturity_quarters="auto"`, part des retours arrivés qui définit la maturité (0,99 = presque tous).
+- `qualikpi.traceur.colonnes_utilisees(q, nom, **params)` : calcule le KPI en relevant les colonnes réellement
+  lues, table par table, aux noms de l'utilisateur (suit les paramètres : by, within, code…). Le banc les marque
+  🔴 et les met en tête des tableaux d'entrée.
+- **Noms de colonnes de l'utilisateur partout** (`qualikpi/noms.py`) : avec un mapping (ex. `{"returns":
+  {"reference": "CAI"}}`), on appelle `q.law_l(by="CAI")` et les résultats (tableau, paramètres, graphe,
+  libellés, avertissements, erreurs, bilan `analyse_package`) affichent `CAI`. Un rôle peut additionner
+  plusieurs colonnes (quantité vendue = 3 colonnes) ; les mois AAAAMM sont convertis (999912 -> date inconnue).
+- Bac à sable : requêtes SQL sans alias (noms Oracle), rôles déclarés une seule fois dans `donnees_sql.ROLES`.
 - `jinja2` ajouté aux dépendances (tableaux colorés de `presentation`) ; tests des graphes Plotly mis à jour
   pour les KPI dont la maille est désormais obligatoire.
 - Graphes : un code fait de chiffres (CAI `'753125'`, pays `'001'`…) est toujours affiché comme une catégorie

@@ -17,7 +17,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from .._utils import as_list, as_of_date, qty
+from .._utils import lire_amelioration, as_list, as_of_date, qty
 from ..registry import AS_OF, BY, kpi
 from ..result import KPIResult
 
@@ -215,18 +215,56 @@ def iqle_frame(returns: pd.DataFrame, exposure_df: pd.DataFrame, ref: pd.Period,
                 "description": "inner = groupes présents dans les retours ET le dénominateur."},
         "multiplier": {"type": "number", "default": 1_000_000, "description": "1e6 = ppM."},
         "include_total": {"type": "boolean", "default": True},
+        "projection": {"type": ["boolean", "string"], "enum": [False, True, "maturity", "next_year"],
+                       "default": False,
+                       "description": "Valeur projetée : 'maturity' (ou True) = IQLE une fois tous les retours "
+                                      "des ventes du dénominateur arrivés ; 'next_year' = prévision de l'année "
+                                      "glissante suivante."},
+        "maturity_quarters": {"type": ["integer", "string", "null"], "default": None,
+                              "description": "Âge de maturité des retours, en trimestres, ou 'auto' (défaut)."},
+        "maturity_share": {"type": "number", "default": 0.9,
+                           "description": "Avec maturity_quarters='auto' : part des retours arrivés qui définit la "
+                                          "maturité (0.9 = 90 %, 0.99 = presque tous)."},
+        "future_volume": {"type": ["number", "string", "object", "null"], "default": None,
+                          "description": "Scénario : volume à venir. Vide = celui des 12 derniers mois ; un nombre "
+                                         "= volume annuel ; '+5%' = évolution par an ; {'2027': 1200000, "
+                                         "'2028Q1': 300000} = par année ou trimestre."},
+        "improvement_pct": {"type": ["number", "null"], "default": None,
+                            "description": "Scénario : % de retours en moins (20 = −20 %) sur ce qui sera fabriqué "
+                                           "ou vendu à partir de improvement_from (jamais sur l'existant)."},
+        "improvement_from": {"type": ["string", "null"], "default": None,
+                             "description": "Trimestre de début de l'amélioration (ex. '2027Q1'). Défaut : le "
+                                            "trimestre qui suit la référence."},
+        "forecast_years": {"type": "integer", "default": 1,
+                           "description": "Avec projection='next_year' : nombre d'années glissantes prévues (1 à 3)."},
         "as_of": AS_OF,
     },
 )
 def iqle(returns: pd.DataFrame, sales: pd.DataFrame | None = None, production: pd.DataFrame | None = None,
          by=None, ref_quarter=None, exposure: str = "sales", n_windows: int = 4, how: str = "outer",
-         multiplier: float = 1e6, include_total: bool = True, as_of=None) -> KPIResult:
+         multiplier: float = 1e6, include_total: bool = True, projection=False, maturity_quarters=None,
+         maturity_share: float = 0.9, future_volume=None, improvement_pct=None, improvement_from=None,
+         forecast_years: int = 1, as_of=None) -> KPIResult:
     """IQLE (ventes) ou IQLP (production).
 
     Pour la fenêtre k (0 = la plus récente), qui couvre les 12 mois finissant au trimestre
     ``ref_quarter - 4k`` : ``ppm_k = retours_k × 1e6 / moyenne(ventes_k, ventes_k+1, ventes_k+2)``.
     Une moyenne nulle donne un ppM vide. Si les colonnes ``by`` n'existent pas dans le dénominateur,
     l'exposition totale est utilisée pour chaque groupe (règle ATB).
+
+    ``projection`` (voir :func:`qualikpi.maturite.projections_iqle`) :
+
+    - ``"maturity"`` ou ``True`` : colonnes ``ppm_proj``, ``ppm_proj_low``, ``ppm_proj_high`` (intervalle 90 %) et
+      ``share_projected`` sur chaque année glissante : IQLE une fois arrivés tous les retours (jusqu'à
+      ``maturity_quarters``) des ventes du dénominateur ;
+    - ``"next_year"`` : lignes ``window = -1, -2…`` (``forecast = True``) par groupe : prévision des
+      ``forecast_years`` années glissantes suivantes, avec leur intervalle.
+
+    Scénario (prévision seulement) : ``future_volume`` (volume à venir) et ``improvement_pct`` (% de retours en
+    moins sur ce qui sera vendu ou fabriqué à partir de ``improvement_from``, jamais sur l'existant). Donner un
+    scénario sans ``projection`` active la prévision.
+
+    Les facteurs de développement sont mesurés sur tout le périmètre et appliqués à chaque groupe.
     """
     by = as_list(by)
     exp_df, _ = _exposure_frame(exposure, sales, production, "iqle")
@@ -238,10 +276,157 @@ def iqle(returns: pd.DataFrame, sales: pd.DataFrame | None = None, production: p
     plot = ({"kind": "bar", "x": "label", "y": "ppm", "color": by[0], "barmode": "group"} if by
             else {"kind": "bar", "x": "label", "y": "ppm"})
     name = "IQLE" if exposure == "sales" else "IQLP"
+    params = dict(by=by, ref_quarter=str(ref), exposure=exposure, n_windows=n_windows, how=how)
+    meta = {"ref_quarter": str(ref), "indicator": name}
+    scenario = future_volume is not None or bool(improvement_pct)
+    if scenario and not projection:
+        projection = "next_year"
+    if projection:
+        mode = "maturity" if projection is True else str(projection)
+        if mode not in ("maturity", "next_year"):
+            raise ValueError("iqle : projection vaut 'maturity' (ou True) ou 'next_year'.")
+        if scenario and mode == "maturity":
+            warnings.append("future_volume / improvement_pct ne s'appliquent qu'à la prévision "
+                            "(projection='next_year') : la valeur à maturité ne porte que sur l'existant.")
+        if not 1 <= int(forecast_years) <= 5:
+            raise ValueError("iqle : forecast_years entre 1 et 5.")
+        t, info_proj, avert = _iqle_projection(
+            t, returns, exp_df, ref, by, n_windows, mode, multiplier, maturity_quarters, name,
+            maturity_share=maturity_share, future_volume=future_volume, improvement_pct=improvement_pct,
+            improvement_from=improvement_from, forecast_years=int(forecast_years))
+        warnings += avert
+        params.update(projection=mode, maturity_quarters=maturity_quarters if maturity_quarters is not None
+                      else "auto")
+        if maturity_share != 0.9:
+            params["maturity_share"] = maturity_share
+        if mode == "next_year":
+            params.update(forecast_years=int(forecast_years))
+            if scenario:
+                params.update(future_volume=future_volume, improvement_pct=improvement_pct,
+                              improvement_from=improvement_from)
+        meta.update(projection=info_proj)
+        plot = {"kind": "iqle_projection", "by": by[0] if by else None, "mode": mode, "indicator": name,
+                "title": f"{name} {ref} — {'à maturité' if mode == 'maturity' else 'prévision'}"}
+        meta["headline"] = info_proj.get("headline", "")
     return KPIResult("iqle", t, value, "ppM", f"{name} {ref} (ppM 12 mois glissants)", "",
-                     dict(by=by, ref_quarter=str(ref), exposure=exposure, n_windows=n_windows, how=how),
-                     meta={"ref_quarter": str(ref), "indicator": name},
-                     plot_defaults=plot, warnings=warnings)
+                     params, meta=meta, plot_defaults=plot, warnings=warnings)
+
+
+def _iqle_projection(t: pd.DataFrame, returns: pd.DataFrame, exp_df: pd.DataFrame, ref, by: list[str],
+                     n_windows: int, mode: str, multiplier: float, maturity_quarters, name: str = "IQLE",
+                     maturity_share: float = 0.9, future_volume=None, improvement_pct=None, improvement_from=None,
+                     forecast_years: int = 1):
+    """Ajoute à la table IQLE la valeur projetée (voir :func:`iqle`) pour le total et chaque groupe."""
+    from ..maturite import (_indice, decrire_scenario, facteur_amelioration, projections_iqle, resoudre_maturite,
+                            volumes_futurs)
+
+    horizon, info_mat, avert = resoudre_maturite("auto" if maturity_quarters is None else maturity_quarters,
+                                                 returns, ref, part=maturity_share)
+    ref_idx = _indice(ref)
+    e = exp_df.dropna(subset=["_date"])
+    q_idx = e["_date"].dt.year * 4 + (e["_date"].dt.month - 1) // 3
+    passe_tot = e["_qty"].groupby(q_idx).sum()
+    vols_tot = volumes_futurs(future_volume, ref, 4 * forecast_years, passe_tot)
+    m, debut, av = facteur_amelioration(improvement_pct, improvement_from, ref)
+    avert += av
+    mult = (lambda c: m if c >= debut else 1.0)
+    dernier_an = float(passe_tot.reindex(range(ref_idx - 3, ref_idx + 1)).fillna(0).sum())
+    # les retours sont rattachés au trimestre de fabrication : il doit exister dans le dénominateur
+    rr = returns[(returns["return_date"] <= ref.end_time) & (returns["return_date"] > (ref - 12).end_time)]
+    qr = pd.to_numeric(rr["quantity"], errors="coerce").fillna(1.0) if "quantity" in rr.columns \
+        else pd.Series(1.0, index=rr.index)
+    pq = rr["prod_date"].dt.year * 4 + (rr["prod_date"].dt.month - 1) // 3
+    connus = set(passe_tot[passe_tot > 0].index)
+    total_r = float(qr.sum())
+    part_rattachee = float(qr[pq.isin(connus)].sum()) / total_r if total_r > 0 else 1.0
+    sans_date = float(qr[rr["prod_date"].isna()].sum()) / total_r if total_r > 0 else 0.0
+    if part_rattachee < 0.5:
+        quoi = "ventes" if name == "IQLE" else "production"
+        debut_expo = pd.Period(year=min(connus) // 4, quarter=min(connus) % 4 + 1, freq="Q") if connus else None
+        avert.append(
+            f"Projection peu fiable : seuls {part_rattachee:.0%} des retours des 3 dernières années ont un trimestre "
+            f"de fabrication présent dans les {quoi} chargées"
+            + (f" (qui commencent en {debut_expo})" if debut_expo else "")
+            + (f" ; leurs dates de fabrication vont de {rr['prod_date'].min():%Y-%m} à {rr['prod_date'].max():%Y-%m}"
+               if rr["prod_date"].notna().any() else "")
+            + (f" ; {sans_date:.0%} n'ont pas de date de fabrication" if sans_date > 0.01 else "")
+            + ". La projection rattache chaque retour au volume de son trimestre de fabrication : charger un "
+              "historique plus long, ou utiliser exposure='production'.")
+    kw = dict(forecast_years=forecast_years, multiplicateur=mult)
+    tot_lignes, infos = projections_iqle(returns, exp_df, ref, horizon, n_windows, mode, multiplier,
+                                         volumes=vols_tot, **kw)
+    groupes: list[tuple[dict, list[dict]]] = [({c: TOTAL_LABEL for c in by} if by else {}, tot_lignes)]
+    if by and infos:
+        expo_par_groupe = all(c in exp_df.columns for c in by)
+        corps = t[(t[by[0]] != TOTAL_LABEL)][by].drop_duplicates()
+        for _, g in corps.iterrows():
+            masque_r = np.logical_and.reduce([returns[c] == g[c] for c in by])
+            masque_e = np.logical_and.reduce([exp_df[c] == g[c] for c in by]) if expo_par_groupe else \
+                np.ones(len(exp_df), bool)
+            vols = vols_tot
+            if expo_par_groupe and dernier_an > 0:
+                eg = e[np.logical_and.reduce([e[c] == g[c] for c in by])]
+                gq = eg["_qty"].groupby(eg["_date"].dt.year * 4 + (eg["_date"].dt.month - 1) // 3).sum()
+                part = float(gq.reindex(range(ref_idx - 3, ref_idx + 1)).fillna(0).sum()) / dernier_an
+                vols = {k: v * part for k, v in vols_tot.items()}
+            lignes, _ = projections_iqle(returns[masque_r], exp_df[masque_e], ref, horizon, n_windows, mode,
+                                         multiplier, facteurs=infos.get("facteurs"),
+                                         ppm_habituel=infos.get("ppm_habituel"), volumes=vols, **kw)
+            groupes.append(({c: g[c] for c in by}, lignes))
+    rows = [{**cle, **ligne} for cle, lignes in groupes for ligne in lignes]
+    proj = pd.DataFrame(rows)
+    if proj.empty:
+        avert.append("Projection IQLE impossible : pas assez de données.")
+        return t, {"mode": mode, "maturity_quarters": horizon, "maturity": info_mat}, avert
+    keys = by + ["window"]
+    if part_rattachee < 0.05:          # rien de rattaché : pas de losange à 0 trompeur
+        for c in ("ppm_proj", "ppm_proj_low", "ppm_proj_high", "share_projected", "returns_proj"):
+            if c in proj.columns:
+                proj[c] = np.nan
+    if mode == "maturity":
+        t = t.merge(proj[keys + ["ppm_proj", "ppm_proj_low", "ppm_proj_high", "share_projected"]], on=keys,
+                    how="left")
+        tot = proj[(proj[by[0]] == TOTAL_LABEL) if by else np.ones(len(proj), bool)]
+        r0 = tot[tot["window"] == 0]
+        headline = ""
+        if len(r0) and pd.notna(r0["ppm_proj"].iloc[0]):
+            obs = t[(t["window"] == 0) & ((t[by[0]] == TOTAL_LABEL) if by else True)]["ppm"]
+            headline = (f"Une fois tous les retours arrivés ({horizon} trimestres d'âge), l'{name} de l'année glissante "
+                        f"la plus récente vaudrait ≈ {_fr(r0['ppm_proj'].iloc[0], 0)} ppM "
+                        f"[{_fr(r0['ppm_proj_low'].iloc[0], 0)}"
+                        f" – {_fr(r0['ppm_proj_high'].iloc[0], 0)}]"
+                        + (f", contre {_fr(obs.iloc[0], 0)} ppM observés" if len(obs) and pd.notna(obs.iloc[0])
+                           else "") + ".")
+    else:
+        prev = proj.copy()
+
+        def lib(r):
+            a, b = pd.Period(r["start"], "Q"), pd.Period(r["end"], "Q")
+            return f"{a.year}-Q{a.quarter} → {b.year}-Q{b.quarter} (prévision)"
+        prev["period_end"] = prev["end"]
+        prev["label"] = prev.apply(lib, axis=1)
+        prev["sales"] = prev.pop("sales_assumed")
+        prev["returns"] = prev.pop("returns_proj")
+        prev["ppm"] = np.nan
+        prev["forecast"] = True
+        prev = prev.drop(columns=[c for c in ("new_cohorts_returns", "start", "end") if c in prev.columns])
+        t = pd.concat([t.assign(forecast=False), prev], ignore_index=True)
+        tot = prev[(prev[by[0]] == TOTAL_LABEL) if by else np.ones(len(prev), bool)].sort_values("window",
+                                                                                               ascending=False)
+        obs = t[(t["window"] == 0) & ((t[by[0]] == TOTAL_LABEL) if by else True)]["ppm"]
+        depart = f" (actuel : {_fr(obs.iloc[0], 0)} ppM)" if len(obs) and pd.notna(obs.iloc[0]) else ""
+        headline = (f"Prévision de l'{name}{depart} : " + " · ".join(
+            f"{r['label'].split(' (')[0]} ≈ {_fr(r['ppm_proj'], 0)} ppM [{_fr(r['ppm_proj_low'], 0)} – "
+            f"{_fr(r['ppm_proj_high'], 0)}]" for _, r in tot.iterrows())
+            + f" — {decrire_scenario(future_volume, improvement_pct, improvement_from, debut)}.") if len(tot) else ""
+    info = {"mode": mode, "maturity_quarters": horizon, "maturity": info_mat, "headline": headline,
+            "facteurs": infos.get("facteurs"), "ppm_habituel": infos.get("ppm_habituel")}
+    if mode == "next_year":
+        info["scenario"] = {"future_volume": future_volume, "improvement_pct": improvement_pct,
+                            "improvement_from": str(pd.Period(year=debut // 4, quarter=debut % 4 + 1, freq="Q")),
+                            "volumes": {str(pd.Period(year=k // 4, quarter=k % 4 + 1, freq="Q")): round(v, 1)
+                                        for k, v in vols_tot.items()}}
+    return t, info, avert
 
 
 # --------------------------------------------------------------------------- loi L
@@ -314,12 +499,18 @@ def law_l_scores(table: pd.DataFrame, sales: str = "sales", returns: str = "retu
         "how": {"type": "string", "enum": ["outer", "inner"], "default": "outer"},
         "highlight": {"type": ["string", "number", "array", "null"], "default": None,
                       "description": "Élément(s) de 'by' mis en évidence (bulle jaune) sur le graphe."},
+        "improve": {"type": ["string", "number", "array", "object", "null"], "default": None,
+                    "description": "Simulation : élément(s) de 'by' à améliorer. '753125' ou '753125, 552938' "
+                                   "(avec improvement_pct), ou un % par élément : '753125: 30; 552938: 50'."},
+        "improvement_pct": {"type": ["number", "null"], "default": None,
+                            "description": "Simulation : % de retours en moins pour les éléments de improve."},
         "as_of": AS_OF,
     },
 )
 def law_l(returns: pd.DataFrame, sales: pd.DataFrame | None = None, production: pd.DataFrame | None = None,
           by=None, ref_quarter=None, exposure: str = "sales", sales_threshold: float = 1000,
-          ddof: int = 1, rank_by_abs: bool = True, how: str = "outer", highlight=None, as_of=None) -> KPIResult:
+          ddof: int = 1, rank_by_abs: bool = True, how: str = "outer", highlight=None, improve=None,
+          improvement_pct=None, as_of=None) -> KPIResult:
     """Loi L sur le tableau IQLE de la dernière année glissante.
 
     Comme dans l'appli ATB, les entrées sont les valeurs IQLE arrondies à l'unité :
@@ -328,6 +519,12 @@ def law_l(returns: pd.DataFrame, sales: pd.DataFrame | None = None, production: 
     Graphe (comme l'appli ATB) : nuage log-log ppM × retours, une bulle par élément (taille ∝ √ventes, numéro =
     rang), droite des moyennes et droite +3σ ; ``highlight`` met un ou plusieurs éléments en jaune (aussi
     possible au moment du tracé : ``res.plot(highlight="123456")``).
+
+    Simulation (``improve`` + ``improvement_pct``) : « où serait cet élément avec X % de retours en moins sur la
+    dernière année glissante ? ». Ses retours et son ppM baissent de X %, la droite des moyennes, σL, FctL et les
+    rangs sont recalculés. Le tableau reçoit ``returns_sim``, ``ppm_sim``, ``fct_l_sim``, ``rank_sim`` ;
+    ``meta["simulation"]`` résume avant → après ; le graphe montre l'ancienne position (cercle vide) et une
+    flèche vers la nouvelle.
     """
     by = as_list(by)
     if not by:
@@ -368,6 +565,11 @@ def law_l(returns: pd.DataFrame, sales: pd.DataFrame | None = None, production: 
                                      high[[by[0], "fct_l"]].head(3).values) + ".")
     else:
         p["headline"] = f"Aucun {by[0]} à plus de 2 σL au-dessus de la droite des moyennes ({p['n_elements']} éléments)."
+    sim = lire_amelioration(improve, improvement_pct)
+    plot_sim = {}
+    if sim and not sans_retour and p["n_elements"] >= 1:
+        out, p, plot_sim, av = _law_l_simulation(out, base, by[0], sim, p, sales_threshold, ddof, rank_by_abs)
+        warnings += av
     if sans_retour:
         warnings.append(sans_retour)
     elif p["n_elements"] == 0:
@@ -376,13 +578,67 @@ def law_l(returns: pd.DataFrame, sales: pd.DataFrame | None = None, production: 
         warnings.append("Un seul groupe dans le périmètre : σL et FctL ne sont pas calculables.")
     return KPIResult("law_l", out, p["mu_ppm"], "ppM", f"Loi L {ref} — ppM moyen de la population", "",
                      dict(by=by, ref_quarter=str(ref), exposure=exposure, sales_threshold=sales_threshold,
-                          ddof=ddof, rank_by_abs=rank_by_abs),
+                          ddof=ddof, rank_by_abs=rank_by_abs,
+                          **({"improve": improve, "improvement_pct": improvement_pct} if sim else {})),
                      meta={"ref_quarter": str(ref), **p},
                      plot_defaults={"kind": "law_l", "by": by[0], "mu_ret": p["mu_ret"], "mu_ppm": p["mu_ppm"],
                                     "sigma_ret": p["sigma_ret"], "sales_threshold": sales_threshold,
                                     "highlight": highlight, "rate_label": "IQLE" if exposure == "sales" else "IQLP",
-                                    "title": f"Loi L — {'ventes' if exposure == 'sales' else 'production'} ({ref})"},
+                                    "title": f"Loi L — {'ventes' if exposure == 'sales' else 'production'} ({ref})",
+                                    **plot_sim},
                      warnings=warnings)
+
+
+def _law_l_simulation(out: pd.DataFrame, base: pd.DataFrame, by: str, sim: dict, p: dict,
+                      sales_threshold, ddof, rank_by_abs):
+    """Loi L recalculée avec X % de retours en moins sur les éléments ``sim`` (voir :func:`law_l`)."""
+    avert = []
+    b = base.copy()
+    cles = b[by].astype(str).str.strip()
+    trouves = [k for k in sim if (cles == k).any()]
+    absents = [k for k in sim if k not in trouves]
+    if absents:
+        avert.append(f"Simulation : {', '.join(absents)} absent(s) de la colonne {by}.")
+    if not trouves:
+        return out, p, {}, avert
+    facteur = cles.map(lambda k: 1 - sim.get(k, 0) / 100)
+    b["returns"] = (pd.to_numeric(b["returns"], errors="coerce") * facteur).round(0)
+    b["ppm"] = (pd.to_numeric(b["ppm"], errors="coerce") * facteur).round(0)
+    s_out, s_p = law_l_scores(b, sales_threshold=sales_threshold, ddof=ddof, rank_by_abs=rank_by_abs)
+    s_out = s_out.assign(_k=cles.values)[["_k", "returns", "ppm", "fct_l", "rank"]].rename(
+        columns={"returns": "returns_sim", "ppm": "ppm_sim", "fct_l": "fct_l_sim", "rank": "rank_sim"})
+    out = out.assign(_k=out[by].astype(str).str.strip()).merge(s_out, on="_k", how="left")
+    out["improved"] = out["_k"].isin(trouves)
+    out["improvement_pct"] = out["_k"].map(sim)
+    out = out.drop(columns="_k")
+    for c in ("returns_sim", "ppm_sim"):
+        out[c] = out[c].astype("Int64")
+    resume = []
+    for _, r in out[out["improved"]].iterrows():
+        resume.append({by: r[by], "improvement_pct": float(r["improvement_pct"]),
+                       "ppm": r["ppm"], "ppm_sim": r["ppm_sim"], "returns": r["returns"],
+                       "returns_sim": r["returns_sim"],
+                       "fct_l": None if pd.isna(r["fct_l"]) else float(r["fct_l"]),
+                       "fct_l_sim": None if pd.isna(r["fct_l_sim"]) else float(r["fct_l_sim"]),
+                       "rank": None if pd.isna(r["rank"]) else int(r["rank"]),
+                       "rank_sim": None if pd.isna(r["rank_sim"]) else int(r["rank_sim"])})
+
+    def phrase(d):
+        txt = f"{d[by]} (−{_fr(d['improvement_pct'], 0)} %) : {_fr(d['ppm'], 0)} → {_fr(d['ppm_sim'], 0)} ppM"
+        if d["rank"] is not None and d["rank_sim"] is not None:
+            txt += f", rang {d['rank']} → {d['rank_sim']}"
+        if d["fct_l"] is not None and d["fct_l_sim"] is not None:
+            txt += f", FctL {_fr(d['fct_l'], 1)} → {_fr(d['fct_l_sim'], 1)}"
+            if s_p.get("sigma_l"):
+                txt += " (sous +3σ)" if d["fct_l_sim"] < 3 else " (encore au-dessus de +3σ)"
+        return txt
+    p = {**p, "simulation": {"elements": resume, "mu_ret": s_p["mu_ret"], "mu_ppm": s_p["mu_ppm"],
+                             "sigma_l": s_p["sigma_l"], "sigma_ret": s_p["sigma_ret"],
+                             "headline": "Simulation — " + " · ".join(phrase(d) for d in resume) + "."}}
+    p["headline"] = p["headline"] + " " + p["simulation"]["headline"]
+    plot = {"simulation": True, "mu_ret": s_p["mu_ret"], "mu_ppm": s_p["mu_ppm"], "sigma_ret": s_p["sigma_ret"],
+            "mu_ret_before": p["mu_ret"], "mu_ppm_before": p["mu_ppm"]}
+    return out, p, plot, avert
 
 
 # --------------------------------------------------------------------------- TEV
@@ -551,13 +807,37 @@ def _bubble_text(b: dict) -> str:
                               "description": "Nombre d'âges consécutifs en dérive avant de signaler."},
         "drift_min_returns": {"type": "number", "default": 5,
                               "description": "Retours cumulés minimum pour qu'un point compte."},
+        "projection": {"type": "boolean", "default": False,
+                       "description": "Prolonge les années incomplètes jusqu'à la maturité (pointillés + bande "
+                                      "d'incertitude à 90 %)."},
+        "maturity_quarters": {"type": ["integer", "string", "null"], "default": None,
+                              "description": "Âge final de la projection, en trimestres, ou 'auto' : âge auquel "
+                                             "90 % des retours sont arrivés. Défaut : 'auto'."},
+        "maturity_share": {"type": "number", "default": 0.9,
+                           "description": "Avec maturity_quarters='auto' : part des retours arrivés qui définit la "
+                                          "maturité (0.9 = 90 %, 0.99 = presque tous)."},
+        "future_volume": {"type": ["number", "string", "object", "null"], "default": None,
+                          "description": "Scénario : volume à venir. Vide = celui des 12 derniers mois ; un nombre "
+                                         "= volume annuel ; '+5%' = évolution par an ; {'2027': 1200000, "
+                                         "'2028Q1': 300000} = par année ou trimestre."},
+        "improvement_pct": {"type": ["number", "null"], "default": None,
+                            "description": "Scénario : % de retours en moins (20 = −20 %) sur ce qui sera fabriqué "
+                                           "ou vendu à partir de improvement_from (jamais sur l'existant)."},
+        "improvement_from": {"type": ["string", "null"], "default": None,
+                             "description": "Trimestre de début de l'amélioration (ex. '2027Q1'). Défaut : le "
+                                            "trimestre qui suit la référence."},
+        "forecast_years": {"type": "integer", "default": 0,
+                           "description": "Années de fabrication futures ajoutées en projection (0 à 3) ; 1 dès "
+                                          "qu'un scénario est donné."},
         "as_of": AS_OF,
     },
 )
 def tev(returns: pd.DataFrame, sales: pd.DataFrame | None = None, production: pd.DataFrame | None = None,
         ref_quarter=None, exposure: str = "sales", extra_age: int = 1, multiplier: float = 1e6,
         drift: bool = False, drift_ratio: float = 1.5, drift_alpha: float = 0.01, drift_persistence: int = 2,
-        drift_min_returns: float = 5, as_of=None) -> KPIResult:
+        drift_min_returns: float = 5, projection: bool = False, maturity_quarters=None,
+        maturity_share: float = 0.9, future_volume=None, improvement_pct=None, improvement_from=None,
+        forecast_years: int = 0, as_of=None) -> KPIResult:
     """TEV.
 
     - âge = trimestre de retour − trimestre de fabrication ;
@@ -571,6 +851,16 @@ def tev(returns: pd.DataFrame, sales: pd.DataFrame | None = None, production: pd
     ``ratio``, ``p_value`` et ``drift`` ; ``meta["drift"]`` liste les années signalées avec un commentaire
     (``comment``), ``meta["drift_headline"]`` donne une phrase de synthèse et :func:`drift_summary` le
     tableau année + commentaire. Le graphe par défaut porte une bulle par année signalée, aucune sinon.
+
+    Avec ``projection=True`` (voir :func:`qualikpi.maturite.projeter_tev`), chaque année incomplète est
+    prolongée jusqu'à ``maturity_quarters`` (``'auto'`` par défaut : âge auquel 90 % des retours sont arrivés) ;
+    le tableau reçoit ``proj_ppm``, ``proj_low``, ``proj_high`` (intervalle à 90 %) et ``projected`` ;
+    ``meta["projection"]`` donne le ppM final projeté par année, ``meta["maturity"]`` le détail de la maturité.
+
+    Scénario : ``forecast_years`` années de fabrication futures (ref.year + 1…) sont ajoutées en projection
+    (colonne ``scenario``), avec le volume ``future_volume`` et le taux habituel des années mûres, réduit de
+    ``improvement_pct`` % pour ce qui est fabriqué à partir de ``improvement_from`` (jamais l'existant).
+    Donner un scénario active la projection.
     """
     if "prod_date" not in returns.columns:
         raise KeyError("tev : colonne 'prod_date' requise dans returns.")
@@ -601,7 +891,7 @@ def tev(returns: pd.DataFrame, sales: pd.DataFrame | None = None, production: pd
         parts.append(pd.DataFrame({"cohort_year": y, "age": ages, "complete": ages <= solid}))
     cols = ["cohort_year", "age", "complete", "returns", "cum_returns", "exposure", "cum_ppm"]
     if not parts:
-        return KPIResult("tev", pd.DataFrame(columns=cols), None, "ppM", "TEV", "",
+        return KPIResult("tev", pd.DataFrame(columns=cols), None, "ppM", f"TEV - ref {ref}", "",
                          dict(ref_quarter=str(ref), exposure=exposure, extra_age=extra_age),
                          plot_defaults={"kind": "tev", "x": "age", "y": "cum_ppm", "color": "cohort_year",
                                         "title": f"TEV - ref {ref}"},
@@ -618,6 +908,15 @@ def tev(returns: pd.DataFrame, sales: pd.DataFrame | None = None, production: pd
     curve["cum_ppm"] = np.where(curve["exposure"].fillna(0) > 0,
                                 curve["cum_returns"] / curve["exposure"] * multiplier, np.nan)
     curve = curve[cols].reset_index(drop=True)
+    sans_expo = sorted(int(y) for y in curve.loc[curve["exposure"].fillna(0) <= 0, "cohort_year"].unique())
+    if sans_expo:
+        quoi = "ventes" if exposure == "sales" else "production"
+        annees_expo = sorted(int(y) for y in expo_year[expo_year > 0].index)
+        warnings.append(
+            f"Années de fabrication sans {quoi} dans les données : {', '.join(map(str, sans_expo))} → pas de ppM "
+            f"(courbe vide). La TEV divise les retours d'une année de fabrication par le volume de cette même "
+            f"année ; {quoi} chargées : "
+            + (f"{annees_expo[0]}–{annees_expo[-1]}." if annees_expo else "aucune."))
 
     # tableau trimestriel : exposition et retours par trimestre de fabrication
     eq = exp_df.groupby(exp_df["_date"].dt.to_period("Q"))["_qty"].sum().rename("exposure")
@@ -647,9 +946,101 @@ def tev(returns: pd.DataFrame, sales: pd.DataFrame | None = None, production: pd
             plot["highlights"] = [{"x": b["age"], "y": b["cum_ppm"], "group": b["cohort_year"],
                                    "text": _bubble_text(b)} for b in bubbles]
             warnings.append(meta["drift_headline"])
+    scenario = future_volume is not None or bool(improvement_pct)
+    if scenario and not forecast_years:
+        forecast_years = 1
+    if forecast_years and not projection:
+        projection = True
+    if projection:
+        from ..maturite import projeter_tev, resoudre_maturite
+
+        horizon, info, avert = resoudre_maturite("auto" if maturity_quarters is None else maturity_quarters,
+                                                 returns, ref, part=maturity_share)
+        warnings += avert
+        solides = {int(y): v["solid"] for y, v in limits.items()}
+        age_max_connu = max(solides.values()) if solides else 0
+        if horizon > age_max_connu:
+            warnings.append(f"Projection à {horizon} trimestres, mais l'historique complet ne va que jusqu'à "
+                            f"{age_max_connu} : au-delà, la courbe projetée reste plate (pas de facteur connu).")
+        curve, resume, infos = projeter_tev(curve, solides, horizon, multiplier=multiplier)
+        params.update(projection=True, maturity_quarters=maturity_quarters if maturity_quarters is not None
+                      else "auto")
+        if maturity_share != 0.9:
+            params["maturity_share"] = maturity_share
+        meta.update(projection=resume, projection_info=infos, maturity=info,
+                    maturity_quarters=horizon)
+        if forecast_years:
+            if not 1 <= int(forecast_years) <= 5:
+                raise ValueError("tev : forecast_years entre 0 et 5.")
+            curve, futur, av = _tev_scenario(curve, exp_df, ref, int(forecast_years), horizon, infos, multiplier,
+                                             future_volume, improvement_pct, improvement_from)
+            warnings += av
+            resume = resume + futur
+            meta["projection"] = resume
+            meta["scenario"] = futur
+            params.update(forecast_years=int(forecast_years))
+            if scenario:
+                params.update(future_volume=future_volume, improvement_pct=improvement_pct,
+                              improvement_from=improvement_from)
+        plot.update(projection=True, horizon=horizon)
+        if resume:
+            r0 = max(resume, key=lambda d: d["cohort_year"])
+            meta["projection_headline"] = (
+                f"Projection à {horizon} trimestres : " + " · ".join(
+                    f"{d['cohort_year']}{' (scénario)' if d.get('scenario') else ''} ≈ {_fr(d['projected_ppm'], 0)} "
+                    f"ppM [{_fr(d['low_ppm'], 0)} – {_fr(d['high_ppm'], 0)}]"
+                    for d in sorted(resume, key=lambda d: d["cohort_year"])))
+            if meta.get("scenario"):
+                meta["projection_headline"] += " — " + meta["scenario"][0]["description"] + "."
+            meta.setdefault("headline", meta["projection_headline"])
     return KPIResult("tev", curve, value, "ppM",
-                     f"TEV {ref} — ppM cumulé de l'année {last} (retours complets)", "",
+                     f"TEV - ref {ref}", "",
                      params, meta=meta, plot_defaults=plot, warnings=warnings)
+
+
+def _tev_scenario(curve: pd.DataFrame, exp_df: pd.DataFrame, ref, n_annees: int, horizon: int, infos: dict,
+                  multiplier: float, future_volume, improvement_pct, improvement_from):
+    """Ajoute à la courbe TEV les années de fabrication futures (ref.year + 1 … + n_annees), en projection."""
+    from ..maturite import (_indice, decrire_scenario, facteur_amelioration, part_developpee, simuler_cohorte,
+                            taux_futurs, volumes_futurs)
+
+    avert: list[str] = []
+    ref_idx = _indice(ref)
+    e = exp_df.dropna(subset=["_date"])
+    passe = e["_qty"].groupby(e["_date"].dt.year * 4 + (e["_date"].dt.month - 1) // 3).sum()
+    dernier = (ref.year + n_annees) * 4 + 3
+    vols = volumes_futurs(future_volume, ref, dernier - ref_idx, passe)
+    m, debut, av = facteur_amelioration(improvement_pct, improvement_from, ref)
+    avert += av
+    if ref.quarter < 4:
+        avert.append(f"Scénario : les trimestres restants de {ref.year} ne sont pas ajoutés à l'année {ref.year} "
+                     f"(projetée avec ce qui est déjà fabriqué ou vendu).")
+    hab = infos.get("ppm_habituel")
+    if hab is None:
+        return curve, [], avert + ["Scénario impossible : pas d'année mûre pour estimer le taux habituel."]
+    G = part_developpee(infos["facteurs"])
+    texte = decrire_scenario(future_volume, improvement_pct, improvement_from, debut)
+    lignes, resume = [], []
+    ages = np.arange(horizon + 1)
+    for k in range(1, n_annees + 1):
+        y = ref.year + k
+        qs = range(y * 4, y * 4 + 4)
+        v = float(sum(vols.get(q, 0.0) for q in qs))
+        if v <= 0:
+            continue
+        m_eff = float(sum(vols.get(q, 0.0) * (m if q >= debut else 1.0) for q in qs)) / v
+        c, lo, hi = simuler_cohorte(v, float(hab), taux_futurs(infos), m_eff, G, ages, multiplier, seed=k)
+        lignes.append(pd.DataFrame({"cohort_year": y, "age": ages, "complete": False, "returns": np.nan,
+                                    "cum_returns": np.nan, "exposure": v, "cum_ppm": np.nan, "proj_ppm": c,
+                                    "proj_low": lo, "proj_high": hi, "projected": True, "scenario": True}))
+        resume.append({"cohort_year": y, "observed_age": 0, "observed_ppm": 0.0, "projected_ppm": float(c[-1]),
+                       "low_ppm": float(lo[-1]), "high_ppm": float(hi[-1]), "method": "scénario",
+                       "scenario": True, "volume": v, "improvement": round((1 - m_eff) * 100, 2),
+                       "description": texte})
+    if lignes:
+        curve = pd.concat([curve.assign(scenario=False), *lignes], ignore_index=True)
+        curve["scenario"] = curve["scenario"].astype(bool)
+    return curve, resume, avert
 
 
 # --------------------------------------------------------------------------- exposition constante

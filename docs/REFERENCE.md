@@ -177,7 +177,7 @@ Exemple :
 | [`alert_precision`](#alert_precision) | alerts | — | Précision des alertes (%) |
 | [`iqle`](#iqle) | returns | sales, production | IQLE 2026Q3 (ppM 12 mois glissants) (ppM) |
 | [`law_l`](#law_l) | returns | sales, production | Loi L 2026Q3 — ppM moyen de la population (ppM) |
-| [`tev`](#tev) | returns | sales, production | TEV 2026Q3 — ppM cumulé de l'année 2025 (retours complets) (ppM) |
+| [`tev`](#tev) | returns | sales, production | TEV - ref 2026Q3 (ppM) |
 | [`constant_exposure`](#constant_exposure) | returns | sales, production | ppM à exposition constante (12 trimestres, dernière cohorte) — réf. 2026Q3 (ppM) |
 | [`tev_compare`](#tev_compare) | returns | sales, production | TEV family = C comparé à autres valeurs de family (référence) — réf. 2026Q3 (×) |
 | [`silence_index`](#silence_index) | returns, sales | — | Indice de silence (groupes silencieux) |
@@ -185,7 +185,7 @@ Exemple :
 | [`concentration`](#concentration) | returns | — | Concentration des causes (Gini) (Gini) |
 | [`funnel`](#funnel) | returns | sales, production | Funnel plot par reference — 10/2025 → 09/2026 (groupes) |
 | [`mix_rate`](#mix_rate) | returns | sales, production | Effet mix / effet taux par family — 10/2025 → 09/2026 contre 10/2024 → 09/2025 (ppM) |
-| [`production_changepoint`](#production_changepoint) | returns | production, sales | Rupture de production — ppM à 6 mois d'âge par mois de fabrication (×) |
+| [`production_changepoint`](#production_changepoint) | returns | production, sales | Rupture de production — ppM à 2 trimestres d'âge par mois de fabrication (×) |
 | [`cusum`](#cusum) | returns | sales, production | CUSUM (détection d'une hausse ×1,5) (groupes en alerte) |
 | [`anomaly_matrix`](#anomaly_matrix) | returns | sales, production | Matrice d'anomalies reference × market — 10/2025 → 09/2026 (cases) |
 | [`chain_ladder`](#chain_ladder) | returns | production, sales | Projection chain-ladder à 12 trimestres — réf. 2026Q3 (cohortes) |
@@ -540,7 +540,8 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 | `unit_cost` | number / null | — | Coût moyen d'un retour pour estimer le coût à risque. |
 | `only_suspect` | boolean | True |  |
 | `weibull` | string / null | — | 'auto' = projection Weibull des retours futurs (recommandé). |
-| `maturity` | number / null | — | Horizon de maturité en mois (défaut 36). |
+| `maturity_quarters` | integer / string / null | 12 | Horizon de maturité en trimestres, ou 'auto' : âge auquel 90 % des retours sont arrivés (mesuré sur les données). |
+| `maturity_share` | number | 0.9 | Avec maturity_quarters='auto' : part des retours arrivés qui définit la maturité (0.9 = 90 %). |
 | `as_of` | string / null | — | Date de référence ISO (défaut : dernière date des données). |
 
 **Appel**
@@ -591,10 +592,12 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
     "min_returns": 2,
     "alpha": 0.01,
     "min_ppm": null,
-    "maturity": 36
+    "maturity_quarters": 12
   },
   "meta": {
     "method": "weibull",
+    "maturity_quarters": 12,
+    "maturity": null,
     "global_projected_ppm": 333.8365778907427,
     "n_groups": 20,
     "n_suspect_groups": 2,
@@ -679,7 +682,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 
 ### cohort_curves
 
-**Courbes de retour par cohorte** : PPM cumulé selon l'âge (mois depuis fabrication) pour chaque cohorte de production. Une cohorte récente qui monte plus vite que les anciennes = dérive précoce.
+**Courbes de retour par cohorte** : PPM cumulé selon l'âge (trimestres depuis la fabrication) pour chaque cohorte de production. Une cohorte récente qui monte plus vite que les anciennes = dérive précoce.
 
 - Tables requises : `returns, production`
 
@@ -689,7 +692,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 |---|---|---|---|
 | `by` | string / array / null | — | Colonne(s) de regroupement, ex. 'family' ou ['site','family']. |
 | `cohort_freq` | string | Q | Taille des cohortes ('M', 'Q', 'Y'). |
-| `max_age` | integer / null | — | Âge maximum affiché (mois). |
+| `max_age` | integer / null | — | Âge maximum affiché (trimestres). |
 | `last_n_cohorts` | integer / null | — | Ne garder que les N dernières cohortes. |
 | `as_of` | string / null | — | Date de référence ISO (défaut : dernière date des données). |
 
@@ -728,7 +731,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
   },
   "meta": {},
   "warnings": [],
-  "n_rows": 100,
+  "n_rows": 36,
   "truncated": true,
   "columns": [
     "cohort",
@@ -743,17 +746,17 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
       "cohort": "2025Q1",
       "produced": 964897,
       "age": 0,
-      "returns": 5,
-      "cum_returns": 5,
-      "cum_ppm": 5.1819
+      "returns": 12,
+      "cum_returns": 12,
+      "cum_ppm": 12.4366
     },
     {
       "cohort": "2025Q1",
       "produced": 964897,
       "age": 1,
-      "returns": 14,
-      "cum_returns": 19,
-      "cum_ppm": 19.6912
+      "returns": 62,
+      "cum_returns": 74,
+      "cum_ppm": 76.6921
     }
   ]
 }
@@ -770,7 +773,8 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 | Paramètre | Type | Défaut | Description |
 |---|---|---|---|
 | `by` | string / array / null | — | Colonne(s) de regroupement, ex. 'family' ou ['site','family']. |
-| `maturity` | number | 36 | Horizon de maturité en mois. |
+| `maturity_quarters` | integer / string / null | 12 | Horizon de maturité en trimestres, ou 'auto' : âge auquel 90 % des retours sont arrivés (mesuré sur les données). |
+| `maturity_share` | number | 0.9 | Avec maturity_quarters='auto' : part des retours arrivés qui définit la maturité (0.9 = 90 %). |
 | `cohort_freq` | string | Q |  |
 | `max_factor` | number | 10 | Facteur d'extrapolation maximum (évite l'explosion des cohortes très jeunes). |
 | `as_of` | string / null | — | Date de référence ISO (défaut : dernière date des données). |
@@ -778,7 +782,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 **Appel**
 
 ```python
-res = q.maturity_projection(cohort_freq='Q', maturity=36)
+res = q.maturity_projection(cohort_freq='Q', maturity_quarters=12)
 ```
 
 **Sortie** : `res.table`
@@ -808,7 +812,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
   "description": "",
   "params": {
     "by": [],
-    "maturity": 36,
+    "maturity_quarters": 12,
     "cohort_freq": "Q",
     "as_of": "2026-11-29"
   },
@@ -817,6 +821,8 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
       "shape": 1.5850528014274048,
       "scale": 10.543946805970144
     },
+    "maturity_quarters": 12,
+    "maturity": null,
     "maturity_months": 36,
     "share_returned_by_12m_pct": 70.76384778083259
   },
@@ -1298,6 +1304,13 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 | `how` | string | outer | inner = groupes présents dans les retours ET le dénominateur. |
 | `multiplier` | number | 1000000 | 1e6 = ppM. |
 | `include_total` | boolean | True |  |
+| `projection` | boolean / string | False | Valeur projetée : 'maturity' (ou True) = IQLE une fois tous les retours des ventes du dénominateur arrivés ; 'next_year' = prévision de l'année glissante suivante. |
+| `maturity_quarters` | integer / string / null | None | Âge de maturité des retours, en trimestres, ou 'auto' (défaut). |
+| `maturity_share` | number | 0.9 | Avec maturity_quarters='auto' : part des retours arrivés qui définit la maturité (0.9 = 90 %, 0.99 = presque tous). |
+| `future_volume` | number / string / object / null | None | Scénario : volume à venir. Vide = celui des 12 derniers mois ; un nombre = volume annuel ; '+5%' = évolution par an ; {'2027': 1200000, '2028Q1': 300000} = par année ou trimestre. |
+| `improvement_pct` | number / null | None | Scénario : % de retours en moins (20 = −20 %) sur ce qui sera fabriqué ou vendu à partir de improvement_from (jamais sur l'existant). |
+| `improvement_from` | string / null | None | Trimestre de début de l'amélioration (ex. '2027Q1'). Défaut : le trimestre qui suit la référence. |
+| `forecast_years` | integer | 1 | Avec projection='next_year' : nombre d'années glissantes prévues (1 à 3). |
 | `as_of` | string / null | — | Date de référence ISO (défaut : dernière date des données). |
 
 **Appel**
@@ -1403,6 +1416,8 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 | `rank_by_abs` | boolean | True | Classer sur |FctL| (True) ou sur FctL (False). |
 | `how` | string | outer |  |
 | `highlight` | string / number / array / null | None | Élément(s) de 'by' mis en évidence (bulle jaune) sur le graphe. |
+| `improve` | string / number / array / object / null | None | Simulation : élément(s) de 'by' à améliorer. '753125' ou '753125, 552938' (avec improvement_pct), ou un % par élément : '753125: 30; 552938: 50'. |
+| `improvement_pct` | number / null | None | Simulation : % de retours en moins pour les éléments de improve. |
 | `as_of` | string / null | — | Date de référence ISO (défaut : dernière date des données). |
 
 **Appel**
@@ -1518,6 +1533,13 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 | `drift_alpha` | number | 0.01 | Seuil de significativité du test statistique. |
 | `drift_persistence` | integer | 2 | Nombre d'âges consécutifs en dérive avant de signaler. |
 | `drift_min_returns` | number | 5 | Retours cumulés minimum pour qu'un point compte. |
+| `projection` | boolean | False | Prolonge les années incomplètes jusqu'à la maturité (pointillés + bande d'incertitude à 90 %). |
+| `maturity_quarters` | integer / string / null | None | Âge final de la projection, en trimestres, ou 'auto' : âge auquel 90 % des retours sont arrivés. Défaut : 'auto'. |
+| `maturity_share` | number | 0.9 | Avec maturity_quarters='auto' : part des retours arrivés qui définit la maturité (0.9 = 90 %, 0.99 = presque tous). |
+| `future_volume` | number / string / object / null | None | Scénario : volume à venir. Vide = celui des 12 derniers mois ; un nombre = volume annuel ; '+5%' = évolution par an ; {'2027': 1200000, '2028Q1': 300000} = par année ou trimestre. |
+| `improvement_pct` | number / null | None | Scénario : % de retours en moins (20 = −20 %) sur ce qui sera fabriqué ou vendu à partir de improvement_from (jamais sur l'existant). |
+| `improvement_from` | string / null | None | Trimestre de début de l'amélioration (ex. '2027Q1'). Défaut : le trimestre qui suit la référence. |
+| `forecast_years` | integer | 0 | Années de fabrication futures ajoutées en projection (0 à 3) ; 1 dès qu'un scénario est donné. |
 | `as_of` | string / null | — | Date de référence ISO (défaut : dernière date des données). |
 
 **Appel**
@@ -1550,7 +1572,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 ```json
 {
   "kpi": "tev",
-  "label": "TEV 2026Q3 — ppM cumulé de l'année 2025 (retours complets)",
+  "label": "TEV - ref 2026Q3",
   "value": 224.4103,
   "unit": "ppM",
   "description": "",
@@ -2272,6 +2294,8 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 | `months` | integer | 12 | Longueur de la fenêtre, en mois. |
 | `exposure` | string | auto |  |
 | `min_volume` | number | 0 | Volume minimum pour être placé. |
+| `improve` | string / number / array / object / null | None | Simulation : élément(s) de 'by' à améliorer. '753125' ou '753125, 552938' (avec improvement_pct), ou un % par élément : '753125: 30; 552938: 50'. |
+| `improvement_pct` | number / null | None | Simulation : % de retours en moins pour les éléments de improve. |
 | `as_of` | string / null | — | Date de référence ISO (défaut : dernière date des données). |
 
 **Appel**
@@ -2512,7 +2536,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 |---|---|---|---|
 | `ref_quarter` | string / null | — | Trimestre de référence, ex. '2025Q4'. Défaut : dernier trimestre complet. |
 | `exposure` | string | production |  |
-| `age_months` | integer | 6 | Âge (mois depuis la fabrication) auquel on compare les mois de fabrication. |
+| `age_quarters` | integer | 2 | Âge (trimestres depuis la fabrication) auquel on compare les mois de fabrication. |
 | `min_segment` | integer | 3 | Nombre minimum de mois de chaque côté. |
 | `alpha` | number | 0.01 |  |
 | `as_of` | string / null | — | Date de référence ISO (défaut : dernière date des données). |
@@ -2520,7 +2544,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 **Appel**
 
 ```python
-res = q.production_changepoint(age_months=6)
+res = q.production_changepoint(age_quarters=2)
 ```
 
 **Sortie** : `res.table`
@@ -2541,14 +2565,14 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 ```json
 {
   "kpi": "production_changepoint",
-  "label": "Rupture de production — ppM à 6 mois d'âge par mois de fabrication",
+  "label": "Rupture de production — ppM à 2 trimestres d'âge par mois de fabrication",
   "value": null,
   "unit": "×",
   "description": "",
   "params": {
     "ref_quarter": "2026Q3",
     "exposure": "production",
-    "age_months": 6,
+    "age_quarters": 2,
     "min_segment": 3,
     "alpha": 0.01
   },
@@ -2561,7 +2585,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
     "p_value": 0.8042160459600871,
     "sigma": -0.8567774180090267,
     "direction": null,
-    "headline": "Pas de rupture nette du taux de retour à 6 mois d'âge selon le mois de fabrication."
+    "headline": "Pas de rupture nette du taux de retour à 2 trimestres d'âge selon le mois de fabrication."
   },
   "warnings": [],
   "n_rows": 30,

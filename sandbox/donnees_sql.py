@@ -6,9 +6,10 @@
 
 Les filtres business sont dans le SQL : c'est lui qui fait foi. Python se contente :
   1. de passer les paramètres (PARAMS ci-dessous) ;
-  2. de mettre les noms de colonnes en minuscules (Oracle renvoie les alias en majuscules) ;
-  3. de transformer les valeurs « non renseigné » ('#', '*', '?') en vide.
-Les alias du SQL sont déjà les noms attendus par qualikpi : aucun mapping de colonnes.
+  2. de transformer les valeurs « non renseigné » ('#', '*', '?') en vide.
+Les colonnes gardent leur nom Oracle. ROLES dit à qualikpi quelle colonne joue quel rôle
+(date de retour, CAI, quantité…) : QualityKPI(**tables, mapping=ROLES). Paramètres et résultats
+des KPI utilisent ensuite les noms Oracle (by="CAI", by="SCULPTURE_C"…).
 
 Cache : le résultat de chaque requête est gardé dans sandbox/cache/. Il est relu tant que ni le
 texte SQL ni les paramètres ne changent ; si tu modifies un .sql ou PARAMS, la requête est relancée.
@@ -44,6 +45,32 @@ PARAMS = {
 #: CAI étudié par le dive-in et le bilan. None = le CAI qui a le plus de retours.
 CAI_CIBLE = None
 
+#: Rôle des colonnes Oracle pour qualikpi : {table: {rôle qualikpi: colonne Oracle (ou liste à additionner)}}.
+#: Seule déclaration des correspondances : partout ailleurs, on utilise les noms Oracle.
+ROLES = {
+    "returns": {
+        "return_date": "RETURN_DT",
+        "prod_date": "MANUFACT_YEAR_MONTH",      # AAAAMM, converti par qualikpi (999912 -> date inconnue)
+        "quantity": "ITEM_NB",
+        "reference": "CAI",
+        "market": "COUNTRY_C",
+        "site": "MANUFACT_PLANT_C",
+        "root_cause": "CTH_MAIN_TECH_LEVEL_C",
+    },
+    "sales": {
+        "period": "YEAR_MONTH",                  # AAAAMM
+        "reference": "CAI",
+        "market": "COUNTRY_C",
+        "quantity": ["SALES_FIRST_USE_QT", "SALES_REPLACE_QT", "SALES_PROVISIONING_QT"],
+    },
+    "production": {
+        "prod_date": "YEAR_MONTH",               # AAAAMM
+        "reference": "CAI",
+        "site": "PLANT_C",
+        "quantity": ["RUNNING_PROD_QT", "INDUS_TESTING_PROD_QT"],
+    },
+}
+
 #: Valeurs qui veulent dire « non renseigné » dans les tables BI1
 VALEURS_VIDES = ["#", "*", "?", ""]
 
@@ -67,16 +94,21 @@ def _parametres_utilises(sql: str) -> dict:
 
 
 def _nettoyer(df: pd.DataFrame) -> pd.DataFrame:
-    df.columns = [c.lower() for c in df.columns]
+    """Noms Oracle inchangés (en majuscules) ; seules les valeurs « non renseigné » deviennent vides."""
+    df.columns = [c.upper() for c in df.columns]
     texte = df.select_dtypes(include=["object", "string"]).columns
     if len(texte):
         df[texte] = df[texte].apply(lambda c: c.str.strip()).replace(VALEURS_VIDES, pd.NA)
-    for col in ("return_date", "prod_date", "period"):
-        if col in df.columns:
-            df[col] = pd.to_datetime(df[col])
-    if "quantity" in df.columns:
-        df["quantity"] = pd.to_numeric(df["quantity"], errors="coerce").fillna(0)
     return df
+
+
+def quantite(table: str, df: pd.DataFrame) -> pd.Series:
+    """Quantité d'une table selon ROLES (somme des colonnes quand il y en a plusieurs)."""
+    role = ROLES.get(table, {}).get("quantity", "quantity")
+    cols = [c for c in ([role] if isinstance(role, str) else role) if c in df.columns]
+    if not cols:
+        return pd.Series(1.0, index=df.index)
+    return df[cols].apply(pd.to_numeric, errors="coerce").fillna(0).sum(axis=1)
 
 
 def executer(nom_fichier: str) -> pd.DataFrame:
@@ -109,29 +141,28 @@ def couverture(tables: dict, cai: str | None = None) -> pd.DataFrame:
     Un retour dont le CAI n'a ni ventes ni production ne peut pas entrer dans un taux.
     """
     r = tables["returns"]
+    qr = quantite("returns", r)
     lignes = []
     for nom in ("sales", "production"):
         if nom not in tables:
             lignes.append({"table": nom, "CAI de retours couverts": "aucune donnée"})
             continue
-        couverts = r["reference"].isin(set(tables[nom]["reference"]))
+        couverts = r["CAI"].isin(set(tables[nom]["CAI"]))
         ligne = {
             "table": nom,
-            "CAI de retours couverts": f"{r.loc[couverts, 'reference'].nunique()} / {r['reference'].nunique()}",
-            "retours couverts": f"{r.loc[couverts, 'quantity'].sum():,.0f} / {r['quantity'].sum():,.0f}"
-                                .replace(",", " "),
+            "CAI de retours couverts": f"{r.loc[couverts, 'CAI'].nunique()} / {r['CAI'].nunique()}",
+            "retours couverts": f"{qr[couverts].sum():,.0f} / {qr.sum():,.0f}".replace(",", " "),
         }
         if cai is not None:
             t = tables[nom]
-            ligne[f"volume du CAI {cai}"] = f"{t.loc[t['reference'] == cai, 'quantity'].sum():,.0f}" \
-                .replace(",", " ")
+            ligne[f"volume du CAI {cai}"] = f"{quantite(nom, t)[t['CAI'] == cai].sum():,.0f}".replace(",", " ")
         lignes.append(ligne)
     return pd.DataFrame(lignes)
 
 
 # ----------------------------------------------------------------------------- point d'entrée
 def charger() -> tuple[dict, dict, dict]:
-    """Renvoie (tables, mapping, réglages du banc). Le mapping est vide : le SQL donne déjà les bons noms."""
+    """Renvoie (tables aux noms Oracle, ROLES à passer en mapping à QualityKPI, réglages du banc)."""
     tables = {}
     for table, fichier in REQUETES.items():
         if not (DOSSIER_SQL / fichier).exists():
@@ -144,36 +175,40 @@ def charger() -> tuple[dict, dict, dict]:
         raise ValueError("La requête des retours ne renvoie rien : vérifie PARAMS et sql/retours.sql.")
 
     retours = tables["returns"]
-    cible = str(CAI_CIBLE).strip() if CAI_CIBLE else retours["reference"].value_counts().index[0]
-    if cible not in set(retours["reference"]):
+    cible = str(CAI_CIBLE).strip() if CAI_CIBLE else retours["CAI"].value_counts().index[0]
+    if cible not in set(retours["CAI"]):
         raise ValueError(f"CAI_CIBLE {cible} : aucun retour dans les données chargées.")
 
     print("\nCouverture des retours par les volumes :")
     print(couverture(tables, cible).to_string(index=False))
 
-    # Comparaison par famille si la requête des retours la fournit (jointure BI1_R_CAI), sinon par CAI
-    by = "family" if "family" in retours.columns and all("family" in t.columns for t in tables.values()) \
-        else "reference"
+    # Comparaison par PCP si toutes les tables l'ont (jointure BI1_R_CAI), sinon par CAI
+    by = "PCP" if all("PCP" in t.columns for t in tables.values()) and retours["PCP"].notna().any() else "CAI"
     reglages = {
         "BY": by,                             # colonne de comparaison des KPI « par groupe »
-        "COMPARE_A": cible if by == "reference" else retours.loc[retours["reference"] == cible, "family"].iloc[0],
-        "DIVEIN_BY": "reference",             # dive-in sur un CAI…
+        "COMPARE_A": cible if by == "CAI" else retours.loc[retours["CAI"] == cible, "PCP"].iloc[0],
+        "DIVEIN_BY": "CAI",                   # dive-in sur un CAI…
         "DIVEIN_TARGET": cible,               # … CAI_CIBLE, ou celui qui a le plus de retours
-        "PERIMETRE": {"reference": cible},    # périmètre du bilan analyse_package
-        "WITHIN": "family" if by == "family" else None,
+        "PERIMETRE": {"CAI": cible},          # périmètre du bilan analyse_package
+        "WITHIN": "PCP" if by == "PCP" else None,
+        "PAYS": "COUNTRY_C",                  # colonne pays des matrices d'anomalies
     }
-    return tables, {}, reglages
+    return tables, ROLES, reglages
 
 
 if __name__ == "__main__":
     pd.set_option("display.width", 200)
     tables, _, reglages = charger()
+    from qualikpi.schema import to_date
+
     for nom, t in tables.items():
-        dates = [c for c in ("return_date", "prod_date", "period") if c in t.columns]
         print(f"\n===== {nom} : {len(t):,} lignes =====".replace(",", " "))
         print(t.head(5).to_string())
-        for c in dates:
-            if t[c].notna().any():
-                print(f"{c} : {t[c].min():%Y-%m-%d} → {t[c].max():%Y-%m-%d} | vides : {t[c].isna().sum()}")
-        print(f"{t['reference'].nunique()} CAI | quantité totale : {t['quantity'].sum():,.0f}".replace(",", " "))
+        for role in ("return_date", "prod_date", "period"):
+            c = ROLES.get(nom, {}).get(role)
+            if c in t.columns:
+                d = to_date(t[c])
+                if d.notna().any():
+                    print(f"{c} : {d.min():%Y-%m-%d} → {d.max():%Y-%m-%d} | vides ou invalides : {d.isna().sum()}")
+        print(f"{t['CAI'].nunique()} CAI | quantité totale : {quantite(nom, t).sum():,.0f}".replace(",", " "))
     print("\nRéglages du banc :", reglages)
