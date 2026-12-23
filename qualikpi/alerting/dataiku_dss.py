@@ -192,18 +192,23 @@ def run_alert_dataiku(connexion_oracle: str, sorties: dict, datasets: dict | Non
 
 
 def rejouer_dataiku(connexion_oracle: str, jours, datasets: dict | None = None, sorties: dict | None = None,
-                    schema: str = "BI1_DM", langue: str = "FRFR", version_base: str = "v1",
-                    defauts: dict | None = None, source=None, ecrire_dataset=None) -> dict:
-    """Rejoue la v2 aux dates ``jours`` et compare aux alertes de ``version_base`` (v1 : la production, lue
-    dans Oracle ; v2 : les datasets ``detail_v2`` / ``synthese_v2``).
+                    schema: str = "BI1_DM", langue: str = "FRFR", version: str = "v2", version_base: str = "v1",
+                    defauts: dict | None = None, sans_historique: bool = False, source=None,
+                    ecrire_dataset=None) -> dict:
+    """Rejoue ``version`` (v1 ou v2) aux dates ``jours`` et compare aux alertes de ``version_base`` :
+    « v1 » = la production (BI1_F_ALERT_BOARD lu dans Oracle) ; « v1-recalcul » = la v1 recalculée le même jour ;
+    « v2 » = les datasets ``detail_v2`` / ``synthese_v2``.
 
-    ``sorties`` (facultatif) : {"ecarts": dataset, "synthese_rejeu": dataset} — écarts de chaque jour (colonne
-    JOUR) et synthèse semaine par semaine, en historique. Rien n'est écrit dans Oracle.
+    ``sans_historique`` : aucune version ne tient compte des alertes déjà levées dans le mois.
+    ``sorties`` (facultatif) : {"ecarts": dataset, "synthese_rejeu": dataset, "regles": dataset} — écarts de
+    chaque jour (colonne JOUR), synthèse semaine par semaine, et (v2) une ligne par algorithme déclenché, en
+    historique. Rien n'est écrit dans Oracle.
     """
     from .rejeu import lire_jours, rejouer_et_comparer
 
     source = source or SourceDataiku(connexion_oracle, schema=schema, langue=langue, datasets=datasets)
-    res = rejouer_et_comparer(source, jours, version="v2", version_base=version_base, defauts=defauts)
+    res = rejouer_et_comparer(source, jours, version=version, version_base=version_base, defauts=defauts,
+                              sans_historique=sans_historique)
     if sorties:
         stockage = _stockage_sortie(source, ecrire_dataset)
         if sorties.get("ecarts"):
@@ -212,6 +217,9 @@ def rejouer_dataiku(connexion_oracle: str, jours, datasets: dict | None = None, 
             historiser(stockage, sorties["ecarts"], ecarts, ["JOUR"], cle_jour="JOUR")
         if sorties.get("synthese_rejeu"):
             historiser(stockage, sorties["synthese_rejeu"], res["synthese"], ["JOUR"], cle_jour="JOUR")
+        if sorties.get("regles") and version == "v2":
+            regles = pd.concat([res[j]["regles"] for j in lire_jours(jours) if "regles" in res[j]], ignore_index=True)
+            historiser(stockage, sorties["regles"], regles, SORTIES["regles"])
     return res
 
 

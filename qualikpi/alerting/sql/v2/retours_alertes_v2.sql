@@ -1,5 +1,6 @@
 -- Retours lus par les règles d'alerte v2, pour UN type de vie : comme retours_alertes.sql (v1), plus
--- COUNTRY_C, FAB_YEAR_MONTH (mois de fabrication AAAAMM : COHORTE), SCULPTURE_C (BI1_R_CAI) et
+-- COUNTRY_C, RETURN_MONTH (mois de retour : CUSUM, EMERGENCE), FAB_YEAR_MONTH (mois de fabrication AAAAMM :
+-- COHORTE), SCULPTURE_C (BI1_R_CAI) et
 -- CLUSTER_RESULT (table des clusters, si configurée).
 --
 -- Remplacés par le code avant exécution (jamais une valeur saisie : seulement des noms fixes) :
@@ -8,6 +9,7 @@
 --   {jointure_clusters}                     : LEFT JOIN sur la table des clusters (une ligne par CAI), ou rien
 -- Bind toujours présent : :langue (FRFR)
 SELECT r.CREATION_DT,
+       TRUNC(r.RETURN_DT, 'MM') AS RETURN_MONTH,
        cai.CAI,
        EXTRACT(YEAR FROM TO_DATE(r.{fab}, 'YYYYMM')) AS YEAR_NUM,
        r.{fab} AS FAB_YEAR_MONTH,
@@ -40,6 +42,7 @@ INNER JOIN {schema}.BI1_R_COUNTRY pays
 WHERE 1 = 1
 {filtres}
 GROUP BY r.CREATION_DT,
+         TRUNC(r.RETURN_DT, 'MM'),
          cai.CAI,
          EXTRACT(YEAR FROM TO_DATE(r.{fab}, 'YYYYMM')),
          r.{fab},

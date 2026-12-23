@@ -379,14 +379,17 @@ def test_cohorte_detecte_un_trimestre_de_fabrication():
             an, trim = 2024 + (t // 4), t % 4 + 1
             fab = an * 100 + 3 * trim
             p1 = 0.45 if (i == 3 and an == 2026 and trim == 2) else 0.15
-            n = 40
-            x1 = rng.binomial(n, p1)
-            for rd, x in (("G1", x1), ("G2", n - x1)):
-                lignes.append((f"C{i}", rd, fab, 0, float(x)))
-    h = pd.DataFrame(lignes, columns=["CAI", "RD_DAMAGE_GROUP_C", "FAB_YEAR_MONTH", "MOIS", "N_RETURNS"])
+            anciennete = max(0, (2026 - an) * 12 + 12 - 3 * trim)
+            for age in range(max(0, anciennete - 12), anciennete + 1, 3):   # retours étalés sur 12 mois d'âge
+                n = 20
+                x1 = rng.binomial(n, p1)
+                for rd, x in (("G1", x1), ("G2", n - x1)):
+                    lignes.append((f"C{i}", rd, fab, 0, age, float(x)))
+    h = pd.DataFrame(lignes, columns=["CAI", "RD_DAMAGE_GROUP_C", "FAB_YEAR_MONTH", "MOIS", "AGE_MONTH",
+                                      "N_RETURNS"])
     h = h.assign(GEOGRAPHIC_AREA_C="EU", LIFE_TYPE="N", CATEGORY_TB="C1", PRODUCT_LINE_TB="PL", SCULPTURE_C="S",
                  CLUSTER_RESULT="K", REFERENCE="cluster:K", ARD_DAMAGE_GROUP_C="3")
-    a, _ = executer_cohorte(_Params(), h, JOUR, date_chargement="2026-12-15")
+    a, _ = executer_cohorte(_Params(), h, JOUR, fin="2026-12-15")
     assert list(a["CAI"]) == ["C3"] and a["INFO"].iloc[0].startswith("fabrication 2026 T2")
 
 
@@ -404,3 +407,49 @@ def test_v2_sept_algorithmes_avec_ventes(base):
                                                  base["tableau_alertes"], parametres_v2=base["parametres_v2"],
                                                  perimetres_v2=perim), date_alerte=JOUR, version="v2")
     assert set(seuls["RULE"]) <= {"DELTA_N", "CSBO"}
+
+
+def _cellule(**valeurs):
+    return dict(GEOGRAPHIC_AREA_C="EU", LIFE_TYPE="N", CATEGORY_TB="C1", PRODUCT_LINE_TB="PL", SCULPTURE_C="S",
+                CLUSTER_RESULT="K", REFERENCE="cluster:K", ARD_DAMAGE_GROUP_C="6", **valeurs)
+
+
+def test_un_rd_tardif_ne_declenche_pas_cohorte():
+    """Usure (U) d'autant plus fréquente que le pneu est vieux, aucune dérive de fabrication : à âge égal, les
+    fabrications anciennes (vues plus vieilles) ne doivent pas lever d'alerte."""
+    from qualikpi.alerting.historique import executer_cohorte
+    rng = np.random.default_rng(7)
+    lignes = []
+    for i in range(20):
+        for t in range(12):
+            an, trim = 2024 + t // 4, t % 4 + 1
+            anciennete = max(0, (2026 - an) * 12 + 12 - 3 * trim)
+            for age in range(max(0, anciennete - 12), anciennete + 1, 3):
+                p_usure = 0.05 + 0.35 * min(age, 36) / 36             # 5 % à 0 mois, 40 % à 3 ans
+                x = rng.binomial(20, p_usure)
+                lignes += [(f"C{i}", "U", an * 100 + 3 * trim, 0, age, float(x)),
+                           (f"C{i}", "A", an * 100 + 3 * trim, 0, age, float(20 - x))]
+    h = pd.DataFrame(lignes, columns=["CAI", "RD_DAMAGE_GROUP_C", "FAB_YEAR_MONTH", "MOIS", "AGE_MONTH",
+                                      "N_RETURNS"]).assign(**_cellule())
+    a, _ = executer_cohorte(_Params(), h, JOUR, fin="2026-12-15")
+    assert len(a) <= 1                                   # (avant : une alerte par CAI sur les vieilles fabrications)
+
+
+def test_un_rd_tardif_ne_declenche_pas_emergence_quand_le_parc_vieillit():
+    """CAI dont le parc vieillit : les retours récents sont plus âgés, donc plus d'usure. À âge égal, pas
+    d'émergence."""
+    from qualikpi.alerting.historique import executer_emergence
+    rng = np.random.default_rng(8)
+    parts = {"0-1": 0.05, "1-3": 0.15, "3-5": 0.40}
+    lignes = []
+    for i in range(30):
+        for mois in range(15):
+            # plus le mois est récent (0), plus les retours viennent de pneus âgés
+            melange = {"0-1": 0.15 + 0.02 * mois, "1-3": 0.4, "3-5": 0.45 - 0.02 * mois}
+            for age, w in melange.items():
+                n = int(round(60 * w))
+                x = rng.binomial(n, parts[age])
+                lignes += [(f"C{i}", "U", mois, age, float(x)), (f"C{i}", "A", mois, age, float(n - x))]
+    h = pd.DataFrame(lignes, columns=["CAI", "RD_DAMAGE_GROUP_C", "MOIS", "AGE", "N_RETURNS"]).assign(**_cellule())
+    a, _ = executer_emergence(_Params(), h, JOUR)
+    assert len(a) <= 1

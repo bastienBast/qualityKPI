@@ -51,3 +51,16 @@ def recette_comparaison():
         datasets={"parametres_v2": "alert_param_v2", "perimetres_v2": "alert_scope_v2", "clusters": "clusters"},
         sorties={"ecarts": "alert_ecarts_v2", "synthese_rejeu": "alert_rejeu_synthese"},
     )
+
+
+# --------------------------------------------------------------------------- recette 4 : v1 rejouée (contrôle)
+# La v1 recalculée dans Dataiku doit redonner exactement les alertes de production de la date.
+def recette_controle_v1():
+    from qualikpi.alerting.dataiku_dss import rejouer_dataiku
+
+    rejouer_dataiku(
+        connexion_oracle=CONNEXION_ORACLE, schema=SCHEMA,
+        jours="15/12/2026",
+        version="v1", version_base="v1",
+        sorties={"ecarts": "t1_ecarts", "synthese_rejeu": "t1_synthese"},
+    )

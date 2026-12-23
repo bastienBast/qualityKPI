@@ -39,6 +39,12 @@ complète la section « Non publié » ; elle prend un numéro de version au mom
   ajoute les années de fabrication futures en tirets (« 2027 (scénario) »). Intervalle : dispersion réelle du ppM
   final des années mûres + aléa de Poisson. Donner un scénario active la projection.
 - `qualikpi.alerting` v2 : Delta N en **méthode STAT par défaut** (3 écarts-types, 3 retours le dernier mois) ; reprise du paramétrage v1 en STAT (seuil v1 gardé dans THRESHOLD), CSBO+ reste FIXE.
+- `qualikpi.alerting.dataiku_dss.rejouer_dataiku` : `version` (v1 ou v2), `version_base` « v1-recalcul », `sans_historique`, sortie `regles` (plan de test Dataiku).
+- `qualikpi.alerting` v2 : **fenêtres harmonisées** (18 mois en date de retour pour Delta N, CUSUM, EMERGENCE,
+  COHORTE et FUNNEL, une seule lecture partagée ; colonne RETURN_MONTH) ; CUSUM, EMERGENCE et COHORTE **à âge
+  égal** (attendu par tranche d'âge, part de référence lissée, variance avec l'incertitude de la référence) ;
+  FUNNEL sur 18 mois, présenté comme taux brut ; PROJECTION lit des retours **agrégés dans Oracle**
+  (`sql/v2/retours_projection_v2.sql`) ; durée de chaque étape affichée.
 - `qualikpi.alerting` v2 : algorithmes **COHORTE** (trimestre de fabrication anormal, retours seuls), **FUNNEL**
   (taux de retour / ventes contre le cluster, limites selon le volume) et **PROJECTION** (cohortes récentes contre le
   cluster au même âge, ppM projeté à maturité avec la courbe du cluster) ; lecture des ventes

@@ -80,11 +80,25 @@ Code de sortie 0 si tout va bien, 1 sinon ; l'erreur est ajoutée à `~/python_l
 |---|---|---|---|
 | `DELTA_N` | la part du RD dans les retours du CAI à celle de son **cluster** (même zone, vie, âge), **sans le CAI** | zone | **STAT par défaut** : z 6 trimestres et z dernier mois > Z_THRESHOLD (3), ≥ MIN_RETURNS (3) retours le dernier mois ; FIXE (si demandé) : retours en trop > THRESHOLD (5) |
 | `CSBO` | les retours Q/L/Z (ARD 3, 4, 9) du dernier mois à un seuil | zone | CS > THRESHOLD (5) |
-| `CUSUM` | la part du RD dans les retours du CAI à **son propre passé** (mois 6 à 23), mois après mois | zone | cumul S > THRESHOLD (5), dernier mois au-dessus de l'attendu, ≥ MIN_RETURNS (3) retours du RD le dernier mois |
-| `EMERGENCE` | la part du RD sur les 3 derniers mois à celle des 12 mois précédents | zone | rapport ≥ THRESHOLD (1,5), écart > Z_THRESHOLD (3) écarts-types, ≥ MIN_RETURNS (5) retours récents, ≥ 1 retour le dernier mois ; RD absent avant = « nouveau » (999) |
-| `COHORTE` | la part du RD dans un **trimestre de fabrication** du CAI à sa part dans ses autres fabrications (8 derniers trimestres testés, retours chargés sur 24 mois ; pas besoin de production) | zone | rapport ≥ THRESHOLD (1,5), écart > Z_THRESHOLD (3), ≥ MIN_RETURNS (5) retours du RD dans le trimestre, ≥ 1 retour le dernier mois |
-| `FUNNEL` | le **taux de retour** du RD (retours 12 mois / ventes 12 mois du CAI dans la zone) à celui du cluster sans le CAI ; limites qui dépendent du volume vendu | zone, vies N et C | rapport ≥ THRESHOLD (1,5), z > Z_THRESHOLD (3), ≥ MIN_RETURNS (5) retours du RD, ≥ 1 retour le dernier mois |
-| `PROJECTION` | les **3 dernières cohortes** (année de fabrication / année de vente) au cluster de la même cohorte (même âge) ; ppM **projeté à maturité** (5 ans) avec la courbe de vieillissement du cluster | zone, vies N et C | rapport ≥ THRESHOLD (1,5), z > Z_THRESHOLD (3), ≥ MIN_RETURNS (5) retours de la cohorte, ≥ 1 retour le dernier mois |
+| `CUSUM` | la part du RD dans les retours du CAI à **son propre passé** (mois 6 à 17), mois après mois, **à âge égal** | zone | cumul S > THRESHOLD (5), dernier mois au-dessus de l'attendu, ≥ MIN_RETURNS (3) retours du RD le dernier mois |
+| `EMERGENCE` | les 3 derniers mois aux 12 précédents, **à âge égal** | zone | observé / attendu ≥ THRESHOLD (1,5), écart > Z_THRESHOLD (3), ≥ MIN_RETURNS (5) retours récents ; RD absent avant = « nouveau » (999) |
+| `COHORTE` | un **trimestre de fabrication** du CAI à ses autres fabrications, **à âge égal** (tranches de 6 mois) ; retours seuls, pas de production | zone | observé / attendu ≥ THRESHOLD (1,5), écart > Z_THRESHOLD (3), ≥ MIN_RETURNS (5) retours du RD dans le trimestre |
+| `FUNNEL` | le **taux brut** du RD (retours 18 mois / ventes 18 mois) à celui du cluster sans le CAI ; limites selon le volume. Biais assumé : un CAI en fin de vie paraît plus haut | zone, vies N et C | rapport ≥ THRESHOLD (1,5), z > Z_THRESHOLD (3), ≥ MIN_RETURNS (5) retours du RD |
+| `PROJECTION` | les **3 dernières cohortes** au cluster de la même cohorte (même âge) ; ppM **projeté à maturité** (5 ans) avec la courbe du cluster | zone, vies N et C | rapport ≥ THRESHOLD (1,5), z > Z_THRESHOLD (3), ≥ MIN_RETURNS (5) retours de la cohorte |
+
+Pour tous : alerte seulement si des retours du RD ont été **chargés le dernier mois** (CREATION_DT).
+
+**Fenêtres** : Delta N, CUSUM, EMERGENCE, COHORTE et FUNNEL partagent **une seule lecture** : les retours des 18
+derniers mois en **date de retour** (RETURN_DT), rangés par mois de retour. Les derniers mois sont incomplets
+(retours pas encore chargés), mais ces règles comparent des parts ou des taux au cluster sur la même fenêtre.
+PROJECTION lit 6 ans de retours **agrégés dans Oracle** par CAI × zone × RD × vie × année de fabrication × année
+d'âge (`sql/v2/retours_projection_v2.sql`). Le run affiche la **durée** de chaque étape.
+
+**À âge égal** (CUSUM, EMERGENCE, COHORTE) : un RD tardif pèse plus dans les retours de pneus âgés. Chaque règle
+calcule l'attendu tranche d'âge par tranche d'âge (retours de la période à cet âge × part de référence du RD au même
+âge, lissée vers le cluster ou le CAI toutes tranches confondues quand elle repose sur peu de retours) et compare
+l'observé à cet attendu ; la variance compte aussi l'incertitude de la référence. Tranches : classes de Delta N
+(0-1, 1-3, 3-5, 5+ ans) pour CUSUM et EMERGENCE, 6 mois pour COHORTE.
 
 Tous travaillent par **groupe de dommage (RD)** : une alerte dit quel RD dérive. CUSUM et EMERGENCE rangent les
 retours par **mois glissants de chargement** (le mois 0 = le dernier mois chargé) : c'est l'arrivée de nouveaux
@@ -143,8 +157,7 @@ comptent comme déjà levées pour les suivantes ; `synthese.csv` résume semain
 
 FUNNEL et PROJECTION lisent les ventes (`sql/v2/ventes_alertes_v2.sql` : BI1_F_SALES, premières montes +
 remplacement + provisioning, par CAI × zone × mois) ; ce sont des ventes de pneus neufs, donc ces deux règles
-portent sur les types de vie N et C. PROJECTION lit 6 ans de retours (courbe de vieillissement du cluster) : c'est
-la lecture la plus lourde du run. Un algorithme coupé partout dans `alert_scope_v2` ne lit pas ses données.
+portent sur les types de vie N et C. Un algorithme coupé partout dans `alert_scope_v2` ne lit pas ses données.
 
 ## Sans droits pour créer les tables v2 dans Oracle : tables en CSV (Azure ou dossier local)
 

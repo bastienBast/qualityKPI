@@ -89,6 +89,19 @@ def lire_retours_v2(source, conditions: dict) -> pd.DataFrame:
     return r.assign(REFERENCE=reference(r)) if not r.empty else r.assign(REFERENCE=pd.Series(dtype="string"))
 
 
+def lire_six_trimestres(source) -> pd.DataFrame:
+    """Retours des 18 derniers mois (date de retour), depuis la date du dernier retour : Delta N, CUSUM,
+    EMERGENCE, COHORTE et FUNNEL partagent cette lecture."""
+    return lire_retours_v2(source, {"retour_depuis": source.derniere_date_retour() - relativedelta(months=18),
+                                    **EXCLUSIONS})
+
+
+def lire_dernier_mois(source, date_chargement) -> pd.DataFrame:
+    """Retours chargés depuis un mois (CREATION_DT) : dernier mois de Delta N et déclencheur de tous."""
+    return lire_retours_v2(source, {"chargement_depuis": pd.Timestamp(date_chargement) - relativedelta(months=1),
+                                    **EXCLUSIONS})
+
+
 def surdispersion(cases: pd.DataFrame, groupe: list[str]) -> pd.Series:
     """φ par groupe : carré de l'écart robuste (1,4826 × MAD) des z sans correction ; au moins 1.
 
@@ -171,20 +184,23 @@ def _attributs(retours: pd.DataFrame) -> pd.DataFrame:
 
 def executer_delta_n_v2(source, date_chargement=None, date_alerte: str | None = None,
                         defauts: dict | None = None, perimetres: pd.DataFrame | None = None,
-                        diagnostic: dict | None = None) -> tuple[pd.DataFrame, pd.DataFrame, list[str]]:
+                        diagnostic: dict | None = None, six: pd.DataFrame | None = None,
+                        mois: pd.DataFrame | None = None) -> tuple[pd.DataFrame, pd.DataFrame, list[str]]:
     """Delta N v2. Renvoie (détail par classe d'âge, alertes par case, avertissements).
 
     ``diagnostic`` (dict) : reçoit ``diagnostic["delta_n"]`` = toutes les cases, alerte ou non (z, retours,
     réglage appliqué, ALERTE), triées par Z_6Q décroissant : pour voir à quelle distance du seuil elles sont.
+    ``six`` / ``mois`` : retours des 18 derniers mois (date de retour) et du dernier mois chargé, s'ils sont
+    déjà lus (:func:`calculer_alertes_v2` les lit une fois pour tous les algorithmes).
     """
     print("# Alerte Delta N (v2)")
     date_alerte = date_alerte or time.strftime("%d/%m/%Y")
     if date_chargement is None:
         date_chargement = source.derniere_date_chargement()
-    debut_6q = source.derniere_date_retour() - relativedelta(months=18)
-    six = lire_retours_v2(source, {"retour_depuis": debut_6q, **EXCLUSIONS})
-    mois = lire_retours_v2(source, {"chargement_depuis": pd.Timestamp(date_chargement) - relativedelta(months=1),
-                                    **EXCLUSIONS})
+    if six is None:
+        six = lire_six_trimestres(source)
+    if mois is None:
+        mois = lire_dernier_mois(source, date_chargement)
     vide = pd.DataFrame(columns=CLE_ALERTE)
     if six.empty or mois.empty:
         return vide, vide, ["Delta N v2 : pas de retours sur la période."]
@@ -292,6 +308,18 @@ def executer_csbo_v2(source, date_chargement=None, date_alerte: str | None = Non
         drop=True), avert
 
 
+class Chrono:
+    """Affiche la durée de chaque étape du run (pour repérer ce qui coûte, sur la recette ou dans Dataiku)."""
+
+    def __init__(self):
+        self.t = self.t0 = time.perf_counter()
+
+    def etape(self, nom: str) -> None:
+        maintenant = time.perf_counter()
+        print(f"## durée {nom} : {maintenant - self.t:.1f} s (total {maintenant - self.t0:.1f} s)")
+        self.t = maintenant
+
+
 def _peut_tourner(perimetres: pd.DataFrame | None, regle: str) -> bool:
     """False seulement si l'algorithme est coupé partout (aucune ligne du choix ne le laisse tourner)."""
     if perimetres is None or perimetres.empty:
@@ -358,49 +386,67 @@ def calculer_alertes_v2(source, date_chargement=None, date_alerte: str | None = 
 
     Un algorithme coupé partout (BI1_R_ALERT_SCOPE_V2) ne lit pas ses données.
     """
-    from .exposition import (FUNNEL_MOIS, PROJECTION_HISTORIQUE_ANS, executer_funnel, executer_projection,
-                             lire_retours_depuis, lire_ventes)
-    from .historique import executer_cohorte, executer_cusum, executer_emergence, lire_historique
+    from .exposition import executer_funnel, executer_projection, lire_retours_projection, lire_ventes
+    from .exposition import PROJECTION_HISTORIQUE_ANS
+    from .historique import executer_cohorte, executer_cusum, executer_emergence, preparer_historique
 
     defauts = defauts or {}
     if date_chargement is None:
         date_chargement = source.derniere_date_chargement()
     date_alerte = date_alerte or time.strftime("%d/%m/%Y")
     perimetres = source.perimetres() if hasattr(source, "perimetres") else None
+    chrono = Chrono()
     avert = []
+
+    # lectures partagées : 18 mois en date de retour, dernier mois chargé
+    fin_retour = source.derniere_date_retour()
+    six = lire_six_trimestres(source)
+    mois = lire_dernier_mois(source, date_chargement)
+    charges = mois.groupby(CLE_ALERTE)["N_RETURNS"].sum().rename("RETURNS_MONTH") if not mois.empty else \
+        pd.Series(dtype=float, name="RETURNS_MONTH")
+    chrono.etape("lecture des retours (18 mois + dernier mois)")
+
     detail, dn, a = executer_delta_n_v2(source, date_chargement, date_alerte, defauts.get("DELTA_N"), perimetres,
-                                        diagnostic)
+                                        diagnostic, six=six, mois=mois)
     avert += a
+    chrono.etape("DELTA_N")
     cs, a = executer_csbo_v2(source, date_chargement, date_alerte, defauts.get("CSBO"), perimetres)
     avert += a
-    historique = lire_historique(source, date_chargement, lire_retours_v2)
-    cu, a = executer_cusum(source, historique, date_alerte, defauts.get("CUSUM"), perimetres)
-    avert += a
-    cu = _deja_levees(cu, source.tableau_alertes("v2"), "CUSUM", date_alerte)
-    em, a = executer_emergence(source, historique, date_alerte, defauts.get("EMERGENCE"), perimetres)
-    avert += a
-    em = _deja_levees(em, source.tableau_alertes("v2"), "EMERGENCE", date_alerte)
-    co, a = executer_cohorte(source, historique, date_alerte, defauts.get("COHORTE"), perimetres, date_chargement)
-    avert += a
-    co = _deja_levees(co, source.tableau_alertes("v2"), "COHORTE", date_alerte)
+    chrono.etape("CSBO")
+
+    historique = preparer_historique(six, fin_retour)
+    deja = source.tableau_alertes("v2")
+    resultats = {}
+    for regle, fonction, extra in (("CUSUM", executer_cusum, {}), ("EMERGENCE", executer_emergence, {}),
+                                   ("COHORTE", executer_cohorte, {"fin": fin_retour})):
+        if _peut_tourner(perimetres, regle):
+            res, a = fonction(source, historique, date_alerte, defauts.get(regle), perimetres, charges=charges,
+                              **extra)
+            avert += a
+            resultats[regle] = _deja_levees(res, deja, regle, date_alerte)
+            chrono.etape(regle)
 
     ventes = None
     if _peut_tourner(perimetres, "FUNNEL") or _peut_tourner(perimetres, "PROJECTION"):
-        ventes = lire_ventes(source, pd.Timestamp(date_chargement) - relativedelta(years=PROJECTION_HISTORIQUE_ANS + 1))
-    fu = pr = pd.DataFrame()
+        ventes = lire_ventes(source, pd.Timestamp(fin_retour) - relativedelta(years=PROJECTION_HISTORIQUE_ANS + 1))
+        chrono.etape("lecture des ventes")
     if _peut_tourner(perimetres, "FUNNEL"):
-        r12 = lire_retours_depuis(source, date_chargement, FUNNEL_MOIS, lire_retours_v2) if ventes is not None \
-            and not ventes.empty else pd.DataFrame()
-        fu, a = executer_funnel(source, r12, ventes, date_chargement, date_alerte, defauts.get("FUNNEL"), perimetres)
+        res, a = executer_funnel(source, six, ventes, fin_retour, date_alerte, defauts.get("FUNNEL"), perimetres,
+                                 charges=charges)
         avert += a
-        fu = _deja_levees(fu, source.tableau_alertes("v2"), "FUNNEL", date_alerte)
+        resultats["FUNNEL"] = _deja_levees(res, deja, "FUNNEL", date_alerte)
+        chrono.etape("FUNNEL")
     if _peut_tourner(perimetres, "PROJECTION"):
-        rlong = lire_retours_depuis(source, date_chargement, 12 * PROJECTION_HISTORIQUE_ANS, lire_retours_v2) \
-            if ventes is not None and not ventes.empty else pd.DataFrame()
-        pr, a = executer_projection(source, rlong, ventes, date_chargement, date_alerte, defauts.get("PROJECTION"),
-                                    perimetres)
+        rproj = lire_retours_projection(source, fin_retour) if ventes is not None and not ventes.empty else \
+            pd.DataFrame()
+        chrono.etape("lecture des retours agrégés (projection, 6 ans)")
+        res, a = executer_projection(source, rproj, ventes, fin_retour, date_alerte, defauts.get("PROJECTION"),
+                                     perimetres, charges=charges)
         avert += a
-        pr = _deja_levees(pr, source.tableau_alertes("v2"), "PROJECTION", date_alerte)
+        resultats["PROJECTION"] = _deja_levees(res, deja, "PROJECTION", date_alerte)
+        chrono.etape("PROJECTION")
+    cu, em, co, fu, pr = (resultats.get(k, pd.DataFrame()) for k in ("CUSUM", "EMERGENCE", "COHORTE", "FUNNEL",
+                                                                    "PROJECTION"))
     for x in dict.fromkeys(avert):
         print("⚠️", x)
 
