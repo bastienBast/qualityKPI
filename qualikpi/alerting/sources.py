@@ -38,7 +38,7 @@ import pathlib
 import numpy as np
 import pandas as pd
 
-from .preparation import preparer_retours
+from .preparation import preparer_projection, preparer_retours
 
 DOSSIER_SQL = pathlib.Path(__file__).parent / "sql"
 VERSIONS = ("v1", "v2")
@@ -66,7 +66,7 @@ FICHIERS = {
     "v2": {"retours": "v2/retours_alertes_v2.sql", "parametres": "v2/parametres_alertes_v2.sql",
            "tableau": "v2/alertes_regles_v2.sql", "ecrites_delta_n": "v2/alertes_ecrites_delta_n_v2.sql",
            "ecrites_tableau": "v2/alertes_ecrites_tableau_v2.sql", "perimetres": "v2/perimetres_alertes_v2.sql",
-           "ventes": "v2/ventes_alertes_v2.sql"},
+           "ventes": "v2/ventes_alertes_v2.sql", "projection": "v2/retours_projection_v2.sql"},
 }
 
 
@@ -208,6 +208,14 @@ class SourceOracle:
         CATEGORY_TB, YEAR_MONTH, QTY (FUNNEL, PROJECTION)."""
         return self._lire(FICHIERS["v2"]["ventes"], {"ym_debut": int(ym_debut), "langue": self.langue})
 
+    def retours_projection(self, conditions: dict, type_de_vie: str) -> pd.DataFrame:
+        """Retours agrégés par CAI x zone x RD x année de fabrication x année d'âge (PROJECTION)."""
+        cai, fab, age = COLONNES_TYPE_DE_VIE[type_de_vie]
+        filtres, binds = filtres_sql(conditions)
+        brut = self._lire(FICHIERS["v2"]["projection"], {"langue": self.langue, **binds}, cai=cai, fab=fab, age=age,
+                          filtres=filtres, **remplacements_clusters(self.table_clusters, self.schema))
+        return preparer_projection(brut, type_de_vie)
+
     def perimetres(self) -> pd.DataFrame:
         """BI1_R_ALERT_SCOPE_V2 (choix des algorithmes) ; table absente : vide = tous les algorithmes."""
         try:
@@ -279,6 +287,14 @@ class SourceMemoire:
     def perimetres(self) -> pd.DataFrame:
         return self._perimetres.copy()
 
+    def retours_projection(self, conditions: dict, type_de_vie: str) -> pd.DataFrame:
+        d = self.requete_retours(conditions, type_de_vie, "v2")
+        d = d.assign(AGE_AN=pd.to_numeric(d["AGE_MONTH"], errors="coerce") // 12)
+        cles = ["CAI", "GEOGRAPHIC_AREA_C", "ARD_DAMAGE_GROUP_C", "RD_DAMAGE_GROUP_C", "CATEGORY_TB",
+                "PRODUCT_LINE_TB", "SCULPTURE_C", "CLUSTER_RESULT", "YEAR_NUM", "AGE_AN"]
+        brut = d.groupby(cles, dropna=False)["N_RETURNS"].sum().reset_index()
+        return preparer_projection(brut, type_de_vie)
+
     def ventes_alertes(self, ym_debut: int) -> pd.DataFrame | None:
         if self._ventes is None:
             return None
@@ -333,7 +349,9 @@ class SourceMemoire:
         d = d.assign(YEAR_NUM=pd.to_numeric(d[fab], errors="coerce") // 100, AGE_MONTH=d[age])
         if v2:
             d["FAB_YEAR_MONTH"] = pd.to_numeric(d[fab], errors="coerce")
-        cles = ["CREATION_DT", "CAI", "YEAR_NUM"] + (["FAB_YEAR_MONTH"] if v2 else []) + ["GEOGRAPHIC_AREA_C"] + (
+            d["RETURN_MONTH"] = pd.to_datetime(d["RETURN_DT"]).dt.to_period("M").dt.to_timestamp()
+        cles = ["CREATION_DT"] + (["RETURN_MONTH"] if v2 else []) + ["CAI", "YEAR_NUM"] + (
+            ["FAB_YEAR_MONTH"] if v2 else []) + ["GEOGRAPHIC_AREA_C"] + (
             ["COUNTRY_C"] if v2 else []) + [
             "ARD_DAMAGE_GROUP_C", "RD_DAMAGE_GROUP_C", "CATEGORY_TB", "PRODUCT_LINE_TB"] + (
             ["SCULPTURE_C", "CLUSTER_RESULT"] if v2 else []) + ["AGE_MONTH"]
@@ -370,6 +388,11 @@ class SourceAuJour:
 
     def perimetres(self) -> pd.DataFrame:
         return self.source.perimetres() if hasattr(self.source, "perimetres") else pd.DataFrame()
+
+    def retours_projection(self, conditions: dict, type_de_vie: str) -> pd.DataFrame:
+        borne = conditions.get("chargement_jusqu_au")
+        borne = self.jour if borne is None else min(_date(borne), self.jour)
+        return self.source.retours_projection(dict(conditions, chargement_jusqu_au=borne), type_de_vie)
 
     def ventes_alertes(self, ym_debut: int) -> pd.DataFrame | None:
         """Ventes jusqu'au mois du jour rejoué."""

@@ -39,13 +39,28 @@ def zone_diese_av_ag_gc(retours: pd.DataFrame) -> pd.DataFrame:
 
 def controler(retours: pd.DataFrame) -> pd.DataFrame:
     """Colonnes « MONTH » et N_RETURNS : vides retirés, négatifs retirés, entiers (bibeye : sanity_check)."""
-    colonnes = [c for c in retours.columns if "MONTH" in c or "N_RETURNS" in c]
+    colonnes = [c for c in retours.columns if ("MONTH" in c or "N_RETURNS" in c) and c != "RETURN_MONTH"]
     retours = retours.dropna(subset=colonnes)
     for c in colonnes:
         retours = retours.drop(retours[retours[c] < 0].index)
     for c in colonnes:
         retours[c] = retours[c].astype(int)
     return retours
+
+
+def preparer_projection(retours: pd.DataFrame, type_de_vie: str) -> pd.DataFrame:
+    """Retours agrégés de PROJECTION (sql/v2/retours_projection_v2.sql) : type de vie, zone « # », âges et
+    nombres invalides retirés."""
+    r = retours.copy()
+    r.columns = r.columns.str.upper()
+    r = ajouter_type_de_vie(r, type_de_vie)
+    r = zone_diese_av_ag_gc(r)
+    for c in ("AGE_AN", "YEAR_NUM", "N_RETURNS"):
+        r[c] = pd.to_numeric(r[c], errors="coerce")
+    r = r.dropna(subset=["AGE_AN", "YEAR_NUM", "N_RETURNS"])
+    r = r[(r["AGE_AN"] >= 0) & (r["N_RETURNS"] > 0)]
+    r[["AGE_AN", "YEAR_NUM"]] = r[["AGE_AN", "YEAR_NUM"]].astype(int)
+    return r
 
 
 def preparer_retours(retours: pd.DataFrame, type_de_vie: str, garder_chargement: bool = False) -> pd.DataFrame:

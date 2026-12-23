@@ -8,12 +8,16 @@ deux règles portent sur les types de vie N (neuf) et C (carcasse, toutes vies),
 Zone « # » pour les lignes produit AV, AG, GC, comme pour les retours.
 
 FUNNEL (taux de retour compte tenu du volume)
-    Sur les 12 derniers mois : x = retours du RD (date de retour), S = ventes du CAI dans la zone (mois de
-    vente). Taux de la référence p = (retours du RD du cluster − x) / (ventes du cluster − S) ; attendu E = S·p.
+    Sur les 18 derniers mois (la même fenêtre que Delta N) : x = retours du RD (date de retour), S = ventes du
+    CAI dans la zone (mois de vente). Taux de la référence p = (retours du RD du cluster − x) / (ventes du cluster − S) ; attendu E = S·p.
     z = (x − E) / √(E·φ), φ = surdispersion entre CAI du cluster (au moins 1). C'est le funnel plot : les limites
     dépendent du volume, un petit CAI ne déclenche pas sur un ou deux retours.
     Alerte si taux du CAI / taux du cluster ≥ THRESHOLD (1,5), z > Z_THRESHOLD (3), x ≥ MIN_RETURNS (5) et au
     moins un retour du RD chargé le dernier mois.
+    Limite assumée : c'est un **taux brut** (retours d'aujourd'hui / ventes récentes). Les retours viennent de
+    pneus vendus il y a 1 à 4 ans : un CAI en fin de vie (ventes en baisse) paraît plus haut qu'il n'est, un CAI
+    en forte croissance plus bas. PROJECTION fait la comparaison juste (même cohorte, même âge) ; quand FUNNEL
+    déclenche seul, regarder d'abord si le CAI est en fin de vie.
 
 PROJECTION (cohortes récentes projetées à maturité)
     Cohorte = année de fabrication du pneu retourné, rapportée aux ventes de la même année (approximation
@@ -25,6 +29,9 @@ PROJECTION (cohortes récentes projetées à maturité)
     chain-ladder qui emprunte la courbe du cluster.
     Alerte (pire cohorte de la case) si x / E ≥ THRESHOLD (1,5), z > Z_THRESHOLD (3), x ≥ MIN_RETURNS (5) et au
     moins un retour du RD chargé le dernier mois.
+    Lecture : PROJECTION_HISTORIQUE_ANS (6) ans de retours, **agrégés dans Oracle** par CAI × zone × RD × vie ×
+    année de fabrication × année d'âge (sql/v2/retours_projection_v2.sql) : quelques dizaines de milliers de
+    lignes au lieu de millions.
 """
 from __future__ import annotations
 
@@ -38,7 +45,7 @@ from .preparation import LIGNES_SANS_ZONE
 
 CLE = ["CAI", "GEOGRAPHIC_AREA_C", "RD_DAMAGE_GROUP_C", "LIFE_TYPE"]
 VIES = ("N", "C")
-FUNNEL_MOIS = 12
+FUNNEL_MOIS = 18
 PROJECTION_COHORTES = 3          # dernières années de fabrication testées
 PROJECTION_HISTORIQUE_ANS = 6    # profondeur des retours lus (courbe de vieillissement du cluster)
 PROJECTION_AGES = 5              # maturité : 5 années d'âge
@@ -138,16 +145,20 @@ def _decider(c, source, regle, defauts, perimetres, retours):
     return c, alerte, avert + a2
 
 
-def _derniers_retours(retours: pd.DataFrame, date_chargement) -> pd.Series:
+def _derniers_retours(retours: pd.DataFrame, date_chargement, charges: pd.Series | None = None) -> pd.Series:
+    """Retours du RD chargés le dernier mois (``charges`` si fourni, sinon d'après CREATION_DT)."""
+    if charges is not None:
+        return charges.rename("RETURNS_MONTH")
     debut = pd.Timestamp(date_chargement).normalize() - relativedelta(months=1)
     r = retours[pd.to_datetime(retours["CREATION_DT"]).dt.normalize() >= debut]
     return r.groupby(CLE)["N_RETURNS"].sum().rename("RETURNS_MONTH")
 
 
 def executer_funnel(source, retours: pd.DataFrame, ventes: pd.DataFrame | None, date_chargement, date_alerte: str,
-                    defauts: dict | None = None, perimetres: pd.DataFrame | None = None
-                    ) -> tuple[pd.DataFrame, list[str]]:
-    """FUNNEL : ``retours`` = retours des 12 derniers mois (date de retour), types de vie N, R, C."""
+                    defauts: dict | None = None, perimetres: pd.DataFrame | None = None,
+                    charges: pd.Series | None = None) -> tuple[pd.DataFrame, list[str]]:
+    """FUNNEL : ``retours`` = retours des 18 derniers mois (date de retour), types de vie N, R, C ;
+    ``date_chargement`` : fin de la fenêtre des ventes ; ``charges`` : retours chargés le dernier mois."""
     print("# Alerte FUNNEL (v2)")
     vide = pd.DataFrame(columns=CLE)
     if ventes is None or ventes.empty:
@@ -169,11 +180,11 @@ def executer_funnel(source, retours: pd.DataFrame, ventes: pd.DataFrame | None, 
     c = c.join(s, on=["CAI", "GEOGRAPHIC_AREA_C"]).join(s_ref, on=["GEOGRAPHIC_AREA_C", "REFERENCE"])
     c[["S", "S_REF"]] = c[["S", "S_REF"]].fillna(0.0)
     c = _comparer(c, ["REFERENCE", "LIFE_TYPE"])
-    c = c.join(_derniers_retours(r, fin), on=CLE)
+    c = c.join(_derniers_retours(r, fin, charges), on=CLE)
     c["RETURNS_MONTH"] = c["RETURNS_MONTH"].fillna(0.0)
     c, alerte, avert = _decider(c, source, "FUNNEL", defauts, perimetres, r)
     a = c[alerte].copy()
-    a["INFO"] = [f"taux du RD {1e6 * x / s:,.0f} ppM sur {FUNNEL_MOIS} mois contre {1e6 * p:,.0f} ppM pour "
+    a["INFO"] = [f"taux brut du RD {1e6 * x / s:,.0f} ppM sur {FUNNEL_MOIS} mois contre {1e6 * p:,.0f} ppM pour "
                  f"{ref} ({s:,.0f} vendus)".replace(",", " ")
                  for x, s, p, ref in zip(a["OBSERVED"], a["S"], a["P"], a["REFERENCE"])]
     a = a.assign(ALERT_DATE=date_alerte, RULE="FUNNEL", VALUE=a["RATIO"], SCORE=a["Z"])
@@ -185,7 +196,7 @@ def maturite_reference(retours: pd.DataFrame, ventes_an: pd.DataFrame, annee_cou
     """ppM à maturité (somme des taux par année d'âge 0..PROJECTION_AGES−1) par zone × REFERENCE × vie × RD,
     sur les cohortes du cluster dont l'année d'âge est complètement observée (CAI compris : c'est une forme
     de courbe, pas le niveau de référence)."""
-    r = retours.assign(AGE_AN=(retours["AGE_MONTH"] // 12).astype(int))
+    r = retours if "AGE_AN" in retours.columns else retours.assign(AGE_AN=(retours["AGE_MONTH"] // 12).astype(int))
     r = r[(r["AGE_AN"] < PROJECTION_AGES) & (r["YEAR_NUM"] + r["AGE_AN"] + 1 <= annee_courante)]
     groupe = ["GEOGRAPHIC_AREA_C", "REFERENCE", "LIFE_TYPE", "RD_DAMAGE_GROUP_C"]
     x = r.groupby(groupe + ["YEAR_NUM", "AGE_AN"])["N_RETURNS"].sum().rename("X").reset_index()
@@ -197,9 +208,10 @@ def maturite_reference(retours: pd.DataFrame, ventes_an: pd.DataFrame, annee_cou
 
 
 def executer_projection(source, retours: pd.DataFrame, ventes: pd.DataFrame | None, date_chargement,
-                        date_alerte: str, defauts: dict | None = None, perimetres: pd.DataFrame | None = None
-                        ) -> tuple[pd.DataFrame, list[str]]:
-    """PROJECTION : ``retours`` = retours des PROJECTION_HISTORIQUE_ANS dernières années (date de retour)."""
+                        date_alerte: str, defauts: dict | None = None, perimetres: pd.DataFrame | None = None,
+                        charges: pd.Series | None = None) -> tuple[pd.DataFrame, list[str]]:
+    """PROJECTION : ``retours`` = retours des PROJECTION_HISTORIQUE_ANS dernières années (date de retour),
+    agrégés (:func:`lire_retours_projection`) ; ``charges`` : retours chargés le dernier mois (déclencheur)."""
     print("# Alerte PROJECTION (v2)")
     vide = pd.DataFrame(columns=CLE)
     if ventes is None or ventes.empty:
@@ -234,7 +246,7 @@ def executer_projection(source, retours: pd.DataFrame, ventes: pd.DataFrame | No
     c["PPM_PROJETE"] = c["PPM_MATURITE_REF"] * c["RATIO"]
     # pire cohorte de chaque case
     c = c.sort_values("Z", ascending=False).drop_duplicates(CLE)
-    c = c.join(_derniers_retours(r, fin), on=CLE)
+    c = c.join(_derniers_retours(r, fin, charges), on=CLE)
     c["RETURNS_MONTH"] = c["RETURNS_MONTH"].fillna(0.0)
     c, alerte, avert = _decider(c, source, "PROJECTION", defauts, perimetres, r)
     a = c[alerte].copy()
@@ -250,10 +262,27 @@ def executer_projection(source, retours: pd.DataFrame, ventes: pd.DataFrame | No
     return a.reset_index(drop=True), avert
 
 
-def lire_retours_depuis(source, date_chargement, mois: int, lire_retours) -> pd.DataFrame:
-    """Retours dont la date de retour est dans les ``mois`` derniers mois (avec CREATION_DT)."""
-    debut = pd.Timestamp(date_chargement).normalize() - relativedelta(months=mois)
-    return lire_retours(source, {"retour_depuis": debut, **EXCLUSIONS})
+def lire_retours_projection(source, fin) -> pd.DataFrame:
+    """Retours des PROJECTION_HISTORIQUE_ANS dernières années (date de retour), types de vie N et C, agrégés par
+    CAI × zone × RD × vie × année de fabrication × année d'âge (AGE_AN), avec REFERENCE."""
+    from .v2 import reference
+
+    if not hasattr(source, "retours_projection"):
+        return pd.DataFrame()
+    debut = pd.Timestamp(fin).normalize() - relativedelta(years=PROJECTION_HISTORIQUE_ANS)
+    ops = {"N": "=", "C": ">="}
+    morceaux = [source.retours_projection({"retour_depuis": debut, "rang_rechapage": ops[v], **EXCLUSIONS}, v)
+                for v in VIES]
+    r = pd.concat([m for m in morceaux if m is not None and not m.empty], ignore_index=True) if any(
+        m is not None and not m.empty for m in morceaux) else pd.DataFrame()
+    if r.empty:
+        return r
+    for c in ("SCULPTURE_C", "CLUSTER_RESULT"):
+        if c not in r.columns:
+            r[c] = pd.NA
+    r = r.dropna(subset=["CAI", "GEOGRAPHIC_AREA_C", "RD_DAMAGE_GROUP_C", "YEAR_NUM", "AGE_AN", "N_RETURNS"])
+    return r.assign(REFERENCE=reference(r))
 
 
-__all__ = ["executer_funnel", "executer_projection", "lire_ventes", "maturite_reference", "references_des_cai"]
+__all__ = ["executer_funnel", "executer_projection", "lire_retours_projection", "lire_ventes", "maturite_reference",
+           "references_des_cai"]

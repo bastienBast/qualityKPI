@@ -388,13 +388,19 @@ class SourceTables(SourceOracle):
             print(f"# Clusters : {len(self._clusters)} CAI")
         return self._clusters
 
-    def retours_alertes(self, conditions: dict, type_de_vie: str, version: str = "v1") -> pd.DataFrame:
-        r = super().retours_alertes(conditions, type_de_vie, version)
-        if version != "v2" or self._source_clusters is None:
+    def _avec_clusters(self, r: pd.DataFrame) -> pd.DataFrame:
+        if self._source_clusters is None or r is None or r.empty:
             return r
         r = r.drop(columns="CLUSTER_RESULT", errors="ignore")
         r["CLUSTER_RESULT"] = r["CAI"].astype(str).str.strip().map(self.carte_clusters())
         return r
+
+    def retours_alertes(self, conditions: dict, type_de_vie: str, version: str = "v1") -> pd.DataFrame:
+        r = super().retours_alertes(conditions, type_de_vie, version)
+        return self._avec_clusters(r) if version == "v2" else r
+
+    def retours_projection(self, conditions: dict, type_de_vie: str) -> pd.DataFrame:
+        return self._avec_clusters(super().retours_projection(conditions, type_de_vie))
 
 
 __all__ = ["NOMS", "SourceTables", "StockageAzure", "StockageDataiku", "StockageDossier", "ecrire_tables_v2",
