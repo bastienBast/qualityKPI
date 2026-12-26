@@ -18,6 +18,8 @@
 --               (BI1_R_CT_TECH_CRITERIA, BI1_R_RD_DAMAGE_GROUP, BI1_R_ARD_DAMAGE_GROUP, ENEN)
 -- Filtres de langue dans les jointures : une ligne sans correspondance dans un référentiel est gardée
 -- (libellés vides), elle n'est pas écartée.
+--   fabrication : CGL_C (code CGL, le plus précis) et MACRO_CGL_C (mêmes codes, plus large), remplis en partie
+--               (analyse CGL / matières : qualikpi.analyse_cgl)
 -- MANUFACT_YEAR_MONTH reste au format AAAAMM : qualikpi le convertit (999912 -> date inconnue).
 -- =============================================================================
 SELECT
@@ -31,6 +33,8 @@ SELECT
     TRIM(pa.REGION_L)                             AS REGION_L,
     TRIM(pa.GEOGRAPHIC_AREA_C)                    AS GEOGRAPHIC_AREA_C,
     r.MANUFACT_PLANT_C,
+    TRIM(r.CGL_C)                                 AS CGL_C,
+    TRIM(r.MACRO_CGL_C)                           AS MACRO_CGL_C,
     TRIM(us.PLANT_L)                              AS PLANT_L,
     TRIM(us.PLANT_COUNTRY_C)                      AS PLANT_COUNTRY_C,
     r.CTH_MAIN_TECH_LEVEL_C,

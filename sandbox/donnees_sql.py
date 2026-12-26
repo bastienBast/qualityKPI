@@ -3,6 +3,8 @@
     sql/retours.sql     -> table returns
     sql/ventes.sql      -> table sales
     sql/production.sql  -> table production
+    sql/prod_cgl.sql    -> table cgl_production   (analyse CGL / matières)
+    sql/cgl_composants.sql -> table cgl_components
 
 Les filtres business sont dans le SQL : c'est lui qui fait foi. Python se contente :
   1. de passer les paramètres (PARAMS ci-dessous) ;
@@ -54,8 +56,10 @@ ROLES = {
         "quantity": "ITEM_NB",
         "reference": "CAI",
         "market": "COUNTRY_C",
-        "site": "MANUFACT_PLANT_C",
+        "site": "MANUFACT_PLANT_C",            # usine de fabrication, rapprochée de PLANT_C de BI1_F_PROD_CGL
         "root_cause": "CTH_MAIN_TECH_LEVEL_C",
+        "cgl": "CGL_C",
+        "macro_cgl": "MACRO_CGL_C",
     },
     "sales": {
         "period": "YEAR_MONTH",                  # AAAAMM
@@ -69,13 +73,29 @@ ROLES = {
         "site": "PLANT_C",
         "quantity": ["RUNNING_PROD_QT", "INDUS_TESTING_PROD_QT"],
     },
+    "cgl_production": {                          # BI1_F_PROD_CGL
+        "prod_date": "YEAR_MONTH",               # AAAAMM
+        "reference": "CAI",
+        "site": "PLANT_C",
+        "cgl": "CGL_C",
+        "quantity": "PROD_QT",
+    },
+    "cgl_components": {                          # BI1_R_CGL_COMPONENT
+        "cgl": "CGL_C",
+        "component": "COMPONENT_TYPE",
+        "material": "MATERIAL_C",
+        "post": "POST_C",
+    },
 }
 
 #: Valeurs qui veulent dire « non renseigné » dans les tables BI1
 VALEURS_VIDES = ["#", "*", "?", ""]
 
 #: Requête -> nom de table qualikpi. Une requête absente du dossier sql/ est simplement ignorée.
-REQUETES = {"returns": "retours.sql", "sales": "ventes.sql", "production": "production.sql"}
+REQUETES = {"returns": "retours.sql", "sales": "ventes.sql", "production": "production.sql",
+            "cgl_production": "prod_cgl.sql", "cgl_components": "cgl_composants.sql"}
+#: Tables dont l'échec de chargement n'arrête pas le banc (analyse CGL / matières seulement)
+OPTIONNELLES = {"cgl_production", "cgl_components"}
 
 
 # ----------------------------------------------------------------------------- exécution
@@ -168,7 +188,13 @@ def charger() -> tuple[dict, dict, dict]:
         if not (DOSSIER_SQL / fichier).exists():
             print(f"[{fichier}] absent du dossier sql/ : table {table} non chargée")
             continue
-        df = executer(fichier)
+        try:
+            df = executer(fichier)
+        except Exception as exc:  # noqa: BLE001 - tables CGL facultatives : le banc marche sans elles
+            if table not in OPTIONNELLES:
+                raise
+            print(f"⚠️ [{fichier}] non chargé ({type(exc).__name__} : {exc}) : analyse CGL indisponible")
+            continue
         if not df.empty:
             tables[table] = df
     if "returns" not in tables:
@@ -195,7 +221,8 @@ def charger() -> tuple[dict, dict, dict]:
     print(couverture(tables, cible).to_string(index=False))
 
     # Comparaison par PCP si toutes les tables l'ont (jointure BI1_R_CAI), sinon par CAI
-    by = "PCP" if all("PCP" in t.columns for t in tables.values()) and retours["PCP"].notna().any() else "CAI"
+    volumes = [tables[n] for n in ("returns", "sales", "production") if n in tables]
+    by = "PCP" if all("PCP" in t.columns for t in volumes) and retours["PCP"].notna().any() else "CAI"
     reglages = {
         "BY": by,                             # colonne de comparaison des KPI « par groupe »
         "COMPARE_A": cible if by == "CAI" else retours.loc[retours["CAI"] == cible, "PCP"].iloc[0],

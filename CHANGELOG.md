@@ -3,6 +3,23 @@
 Format : une section par version, la plus récente en haut. Chaque ajout de fonction ou de KPI
 complète la section « Non publié » ; elle prend un numéro de version au moment de la fusion.
 
+## 0.10.0 — 2026-12-26
+
+### Ajouté
+- **Analyse fabrication : CGL, composants, matières.** Deux nouvelles tables canoniques, `cgl_production`
+  (production par CGL × usine × mois, ex. BI1_F_PROD_CGL) et `cgl_components` (nomenclature, ex.
+  BI1_R_CGL_COMPONENT), et deux colonnes de retours, `cgl` et `macro_cgl` (code retenu : CGL, sinon MACRO).
+  - KPI `cgl_completion` (remplissage CGL / MACRO, part exploitable), `cgl_production_check` (PROD_CGL contre
+    F_PRODUCTION) et `cgl_materials` (funnel des matières de chaque composant).
+  - `analyse_cgl` (`qualikpi/report_cgl.py`) : bilan complet d'un périmètre (mêmes sorties que `analyse_package`),
+    avec IQLP / TEV / funnel / loi L recalculés avec PROD_CGL.
+  - Outils `cgl_returns`, `cgl_tables`, `material_tables` pour réutiliser tous les KPI au niveau CGL ou matière.
+  - Graphes `cgl_completion`, `prod_compare`, `prod_gaps`, `material_map`, `material_treemap`.
+  - Données fictives `make_synthetic_cgl()` / `ROLES_CGL` ; affichage Streamlit
+    `qualikpi.integrations.streamlit.afficher_rapport`.
+  - Requêtes du banc d'essai : `sandbox/sql/prod_cgl.sql`, `sandbox/sql/cgl_composants.sql`, colonnes `CGL_C` /
+    `MACRO_CGL_C` dans `retours.sql`.
+
 ## 0.9.0 — 2026-12-20
 
 ### Modifié (incompatible)

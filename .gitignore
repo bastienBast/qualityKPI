@@ -19,3 +19,6 @@ sandbox/journal/
 
 # sorties de comparaison / d'essai (données de la base)
 comparaison/
+
+# bilans HTML du banc d'essai (données de la base)
+sandbox/bilan*.html

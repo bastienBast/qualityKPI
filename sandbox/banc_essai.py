@@ -193,6 +193,33 @@ rapport.to_html(str(ICI / "bilan.html"))
 print("Rapport HTML : sandbox/bilan.html (ouvre-le dans ton navigateur)")
 
 # %% [markdown]
+# ## 7. Fabrication : CGL, composants et matières (analyse_cgl)
+# Nécessite les tables cgl_production (sql/prod_cgl.sql) et cgl_components (sql/cgl_composants.sql).
+
+# %% KPI CGL un par un
+if "cgl_production" in q.tables:
+    res = tester(q, "cgl_completion", plant="MANUFACT_PLANT_C" if SOURCE == "oracle" else "site")
+    if "production" in q.tables:
+        res = tester(q, "cgl_production_check")
+        res = tester(q, "cgl_production_check", by=["CAI", "PLANT_C"] if SOURCE == "oracle" else ["reference", "site"])
+    if "cgl_components" in q.tables:
+        res = tester(q, "cgl_materials", plant="MANUFACT_PLANT_C" if SOURCE == "oracle" else "site")
+else:
+    print("Tables CGL non chargées : section ignorée.")
+
+# %% Bilan CGL sur le périmètre PERIMETRE
+if "cgl_production" in q.tables:
+    from qualikpi import analyse_cgl
+
+    rapport_cgl = analyse_cgl(q, perimeter=PERIMETRE, plant="MANUFACT_PLANT_C" if SOURCE == "oracle" else "site")
+    print(rapport_cgl.headline)
+    display(rapport_cgl.summary())  # noqa: F821
+    if rapport_cgl.errors:
+        print("Analyses impossibles :", rapport_cgl.errors)
+    rapport_cgl.to_html(str(ICI / "bilan_cgl.html"))
+    print("Rapport HTML : sandbox/bilan_cgl.html")
+
+# %% [markdown]
 # ## Bilan de la session
 
 # %% Récapitulatif

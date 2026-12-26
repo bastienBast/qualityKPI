@@ -26,10 +26,12 @@ class QualityKPI:
     def __init__(self, returns: pd.DataFrame | None = None, production: pd.DataFrame | None = None,
                  sales: pd.DataFrame | None = None, actions: pd.DataFrame | None = None,
                  deployments: pd.DataFrame | None = None, alerts: pd.DataFrame | None = None,
+                 cgl_production: pd.DataFrame | None = None, cgl_components: pd.DataFrame | None = None,
                  mapping: ColumnMapping | dict | None = None, validate: bool = True):
         self.mapping = mapping if isinstance(mapping, ColumnMapping) else ColumnMapping.from_dict(mapping)
         raw = dict(returns=returns, production=production, sales=sales, actions=actions,
-                   deployments=deployments, alerts=alerts)
+                   deployments=deployments, alerts=alerts, cgl_production=cgl_production,
+                   cgl_components=cgl_components)
         self.tables: dict[str, pd.DataFrame] = {
             name: self.mapping.apply(name, df, validate=validate) for name, df in raw.items() if df is not None
         }

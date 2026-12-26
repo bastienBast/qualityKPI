@@ -33,6 +33,8 @@ CANONICAL: dict[str, dict[str, bool]] = {
         "detection_date": False,
         "severity": False,
         "quantity": False,
+        "cgl": False,
+        "macro_cgl": False,
     },
     "production": {
         "lot_id": False,
@@ -42,6 +44,7 @@ CANONICAL: dict[str, dict[str, bool]] = {
         "family": False,
         "step": False,
         "machine": False,
+        "cgl": False,
         "quantity": True,
     },
     "sales": {
@@ -77,6 +80,21 @@ CANONICAL: dict[str, dict[str, bool]] = {
         "source": False,
         "site": False,
         "family": False,
+    },
+    # production par code CGL (ex. BI1_F_PROD_CGL) : remplace ``production`` pour les KPI CGL / matière
+    "cgl_production": {
+        "prod_date": True,
+        "cgl": True,
+        "site": False,
+        "reference": False,
+        "quantity": True,
+    },
+    # nomenclature d'un CGL (ex. BI1_R_CGL_COMPONENT) : une ligne par poste, avec son composant et sa matière
+    "cgl_components": {
+        "cgl": True,
+        "component": True,
+        "material": True,
+        "post": False,
     },
 }
 

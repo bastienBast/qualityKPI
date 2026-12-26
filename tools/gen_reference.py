@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import pandas as pd  # noqa: E402
 
 from qualikpi import CANONICAL, REGISTRY, QualityKPI  # noqa: E402
-from qualikpi.datasets import make_synthetic  # noqa: E402
+from qualikpi.datasets import ROLES_CGL, make_synthetic, make_synthetic_cgl  # noqa: E402
 from qualikpi.gallery import DEFAULT_ENTRIES  # noqa: E402
 from qualikpi.schema import BOOL_COLUMNS, DATE_COLUMNS  # noqa: E402
 
@@ -34,6 +34,8 @@ DESC = {
     "target": "le site est concerné par l'action", "alert_id": "identifiant alerte",
     "alert_date": "date de l'alerte", "confirmed": "alerte confirmée (vide = pas encore qualifiée)",
     "source": "origine de l'alerte (SPC, ML…)",
+    "cgl": "code CGL (fabrication) ; dans les retours, le plus précis", "macro_cgl": "code CGL plus large (mêmes codes)",
+    "component": "type de composant du poste", "material": "matière du poste", "post": "poste de la nomenclature",
 }
 
 
@@ -73,6 +75,8 @@ def main() -> None:
     data = make_synthetic(n_lots=300, seed=1)
     full = make_synthetic()
     q = QualityKPI(**full)
+    q_cgl = QualityKPI(**make_synthetic_cgl(months=36), mapping=ROLES_CGL)
+    cgl_canon = QualityKPI(**{k: v for k, v in q_cgl.tables.items()}, validate=False)
 
     # ---------------------------------------------------------------- CSV d'exemple
     out_dir = os.path.join(ROOT, "examples", "data")
@@ -116,7 +120,8 @@ def main() -> None:
     for t, cols in CANONICAL.items():
         L += [f"### `{t}`", "", "| Colonne canonique | Obligatoire | Type | Description |", "|---|---|---|---|"]
         L += [f"| `{c}` | {'**oui**' if req else 'non'} | {ctype(c)} | {DESC.get(c, '')} |" for c, req in cols.items()]
-        L += ["", "Exemple :", "", md_table(data[t]), ""]
+        exemple = data[t] if t in data else cgl_canon.tables[t]
+        L += ["", "Exemple :", "", md_table(exemple), ""]
 
     L += ["## 3. KPI", ""]
     L += ["| KPI | Tables requises | Tables optionnelles | Valeur clé |", "|---|---|---|---|"]
@@ -125,7 +130,8 @@ def main() -> None:
         examples.setdefault(e.kpi, e.params)
     results = {}
     for n, s in REGISTRY.items():
-        res = q.compute(n, **examples.get(n, {}))
+        moteur = cgl_canon if any(t.startswith("cgl_") for t in s.requires) else q
+        res = moteur.compute(n, **examples.get(n, {}))
         results[n] = res
         L.append(f"| [`{n}`](#{n.replace('_', '_')}) | {', '.join(s.requires)} | {', '.join(s.optional) or '—'} "
                  f"| {res.label} ({res.unit or '—'}) |")

@@ -370,6 +370,44 @@ problème (premier retour ou date d'alerte).
 jours suivants.
 > 20 actions, la cause revient pour 3 → **15 %** de récidive.
 """,
+
+    # ------------------------------------------------------------------ fabrication (CGL)
+    "cgl_completion": """
+**À quoi ça sert** : savoir sur quelle part des retours reposent les analyses par CGL et par matière.
+
+**Calcul** : pour chaque retour, on prend le code CGL ; s'il est vide, le code MACRO (mêmes codes). Le retour est
+**exploitable** si ce code et l'usine de fabrication existent dans la production par CGL.
+> 1 000 retours : 600 avec un CGL, 200 avec seulement un MACRO, 200 sans code ; 720 retrouvés dans la production
+> → **72 % exploitables**.
+
+**Lecture** : les ppM par CGL et par matière ne portent que sur les retours exploitables. Une baisse du taux sur une
+période ou une usine rend ces ppM moins représentatifs.
+""",
+
+    "cgl_production_check": """
+**À quoi ça sert** : vérifier que la production par CGL (PROD_CGL) peut remplacer la production classique
+(F_PRODUCTION) comme dénominateur.
+
+**Calcul** : les deux productions sont sommées par CAI × usine × mois ; écart = (PROD_CGL − F_PRODUCTION) ÷
+F_PRODUCTION.
+> F_PRODUCTION 100 000, PROD_CGL 97 000 → écart **−3 %**.
+
+**Lecture** : un écart de quelques % est normal. Un CAI × usine « absent de PROD_CGL » n'aura pas de ppM par CGL ;
+un gros écart de volume fausse les ppM du CAI concerné.
+""",
+
+    "cgl_materials": """
+**À quoi ça sert** : repérer, pour un type de composant (bande de roulement, flanc…), une matière dont les pneus
+reviennent plus que ceux des autres matières du même composant.
+
+**Calcul** : pour chaque matière, retours sur 12 mois des CGL qui l'utilisent ÷ production de ces CGL × 1 000 000,
+comparé au ppM de toutes les matières du composant (funnel : test exact de Poisson, limites 95 % et 99,8 %).
+> Composant BANDE à 400 ppM ; la matière G4 est à 920 ppM sur 3 millions de pneus → **×2,3**, très au-delà de la
+> limite 99,8 %.
+
+**Lecture** : un retour compte pour toutes les matières de son CGL. Une matière signalée est **associée** aux
+retours, pas forcément leur cause : regarder avec un groupe de dommage cohérent (ex. usure pour la bande).
+""",
 }
 
 

@@ -51,6 +51,8 @@ Données d'exemple prêtes à l'emploi : `examples/data/*.csv` (séparateur `;`,
 | `detection_date` | non | date | date d'alerte (si différente du retour) |
 | `severity` | non | nombre (1 = faible) | gravité |
 | `quantity` | non | nombre | quantité (1 par défaut dans returns) |
+| `cgl` | non | texte | code CGL (fabrication) ; dans les retours, le plus précis |
+| `macro_cgl` | non | texte | code CGL plus large (mêmes codes) |
 
 Exemple :
 
@@ -71,6 +73,7 @@ Exemple :
 | `family` | non | texte | famille / gamme |
 | `step` | non | texte | étape process en cause |
 | `machine` | non | texte | machine / ligne en cause |
+| `cgl` | non | texte | code CGL (fabrication) ; dans les retours, le plus précis |
 | `quantity` | **oui** | nombre | quantité (1 par défaut dans returns) |
 
 Exemple :
@@ -159,6 +162,41 @@ Exemple :
 | AL0001 | 2025-07-16 | SPC | CN-SHY | False |
 | AL0002 | 2025-07-15 | SPC | ES-VIT | False |
 
+### `cgl_production`
+
+| Colonne canonique | Obligatoire | Type | Description |
+|---|---|---|---|
+| `prod_date` | **oui** | date | date de fabrication de la pièce / du lot |
+| `cgl` | **oui** | texte | code CGL (fabrication) ; dans les retours, le plus précis |
+| `site` | non | texte | usine |
+| `reference` | non | texte | référence produit (CAI…) |
+| `quantity` | **oui** | nombre | quantité (1 par défaut dans returns) |
+
+Exemple :
+
+| prod_date | reference | site | cgl | quantity |
+|---|---|---|---|---|
+| 2023-12-01 | 000100 | A1 | CGL0001 | 6915 |
+| 2024-01-01 | 000100 | A1 | CGL0001 | 6888 |
+| 2024-02-01 | 000100 | A1 | CGL0001 | 6830 |
+
+### `cgl_components`
+
+| Colonne canonique | Obligatoire | Type | Description |
+|---|---|---|---|
+| `cgl` | **oui** | texte | code CGL (fabrication) ; dans les retours, le plus précis |
+| `component` | **oui** | texte | type de composant du poste |
+| `material` | **oui** | texte | matière du poste |
+| `post` | non | texte | poste de la nomenclature |
+
+Exemple :
+
+| cgl | post | component | material |
+|---|---|---|---|
+| CGL0001 | BAP1 | BANDE | G3 |
+| CGL0001 | BAP2 | BANDE | G3 |
+| CGL0001 | FLP1 | FLANC | F2 |
+
 ## 3. KPI
 
 | KPI | Tables requises | Tables optionnelles | Valeur clé |
@@ -195,6 +233,9 @@ Exemple :
 | [`influential_strata`](#influential_strata) | returns | — | Dive-in — strates influentes de reference D004 (strates) |
 | [`criteria_correlation`](#criteria_correlation) | returns | — | Dive-in — corrélations entre critères (groupes) |
 | [`returns_flow`](#returns_flow) | returns | — | Dive-in — parcours des retours de reference D004 (%) |
+| [`cgl_completion`](#cgl_completion) | returns, cgl_production | — | Remplissage des codes CGL / MACRO (% exploitables) |
+| [`cgl_production_check`](#cgl_production_check) | cgl_production, production | — | PROD_CGL comparée à F_PRODUCTION (%) |
+| [`cgl_materials`](#cgl_materials) | returns, cgl_production, cgl_components | — | ppM par matière et composant — 12 mois à fin 2026Q3 (matières) |
 
 ### ppm
 
@@ -2885,6 +2926,7 @@ res = q.chain_ladder()
 | `status` | texte |
 | `sigma` | nombre |
 | `above_reference` | booléen |
+| `finished_above` | booléen |
 
 Valeur clé sur les données d'exemple : `1` cohortes
 
@@ -2922,6 +2964,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
     "above": [
       "2026Q1"
     ],
+    "finished_above": [],
     "headline": "1 cohorte(s) finiraient nettement au-dessus du niveau habituel (479 ppM à 12 trimestres) : 2026Q1 (648 ppM)."
   },
   "warnings": [],
@@ -2939,7 +2982,8 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
     "maturity_pct",
     "status",
     "sigma",
-    "above_reference"
+    "above_reference",
+    "finished_above"
   ],
   "rows": [
     {
@@ -2954,7 +2998,8 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
       "maturity_pct": 100.0,
       "status": "mûre",
       "sigma": 0.0736,
-      "above_reference": false
+      "above_reference": false,
+      "finished_above": false
     },
     {
       "cohort": "2024Q1",
@@ -2968,7 +3013,8 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
       "maturity_pct": 99.2701,
       "status": "projetée",
       "sigma": -0.2091,
-      "above_reference": false
+      "above_reference": false,
+      "finished_above": false
     }
   ]
 }
@@ -3737,6 +3783,395 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
       "value_to": "ES-VIT",
       "returns": 33.0,
       "highlighted": false
+    }
+  ]
+}
+```
+
+### cgl_completion
+
+**Remplissage des codes CGL / MACRO** : Part des retours qui ont un code CGL, seulement un code MACRO, ou aucun ; et part des retours retrouvés dans la production par CGL (code + usine). Seuls ces retours exploitables entrent dans les ppM par CGL et par matière.
+
+- Tables requises : `returns, cgl_production`
+
+**Paramètres**
+
+| Paramètre | Type | Défaut | Description |
+|---|---|---|---|
+| `by` | string / null | None | Colonne de regroupement (ex. 'site'). Défaut : par période de retour. |
+| `freq` | string | Q | Période de retour quand by est vide (M, Q, Y). |
+| `plant` | string | site | Colonne des retours qui porte l'usine de fabrication (rapprochée de l'usine de cgl_production). |
+
+**Appel**
+
+```python
+res = q.cgl_completion()
+```
+
+**Sortie** : `res.table`
+
+| Colonne | Type |
+|---|---|
+| `period` | texte |
+| `returns` | nombre |
+| `with_cgl` | nombre |
+| `macro_only` | nombre |
+| `no_code` | nombre |
+| `found` | nombre |
+| `found_month` | nombre |
+| `pct_with_cgl` | nombre |
+| `pct_macro_only` | nombre |
+| `pct_no_code` | nombre |
+| `pct_found` | nombre |
+| `pct_found_month` | nombre |
+
+Valeur clé sur les données d'exemple : `72.37` % exploitables
+
+Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
+
+```json
+{
+  "kpi": "cgl_completion",
+  "label": "Remplissage des codes CGL / MACRO",
+  "value": 72.3677,
+  "unit": "% exploitables",
+  "description": "",
+  "params": {
+    "by": null,
+    "freq": "Q",
+    "plant": "site"
+  },
+  "meta": {
+    "totals": {
+      "returns": 7180.0,
+      "with_cgl": 4237.0,
+      "macro_only": 1502.0,
+      "no_code": 1441.0,
+      "found": 5196.0,
+      "found_month": 5196.0
+    },
+    "pct": {
+      "with_cgl": 59.01114206128134,
+      "macro_only": 20.919220055710305,
+      "no_code": 20.069637883008358,
+      "found": 72.36768802228413,
+      "found_month": 72.36768802228413
+    },
+    "headline": "Sur 7 180 retours : 59 % ont un CGL, 21 % seulement un MACRO, 20 % aucun code. 72 % sont retrouvés dans la production par CGL (code + usine) : les ppM par CGL et par matière portent sur ces 72 % des retours."
+  },
+  "warnings": [],
+  "n_rows": 13,
+  "truncated": true,
+  "columns": [
+    "period",
+    "returns",
+    "with_cgl",
+    "macro_only",
+    "no_code",
+    "found",
+    "found_month",
+    "pct_with_cgl",
+    "pct_macro_only",
+    "pct_no_code",
+    "pct_found",
+    "pct_found_month"
+  ],
+  "rows": [
+    {
+      "period": "2023Q4",
+      "returns": 24,
+      "with_cgl": 13,
+      "macro_only": 4,
+      "no_code": 7,
+      "found": 13,
+      "found_month": 13,
+      "pct_with_cgl": 54.1667,
+      "pct_macro_only": 16.6667,
+      "pct_no_code": 29.1667,
+      "pct_found": 54.1667,
+      "pct_found_month": 54.1667
+    },
+    {
+      "period": "2024Q1",
+      "returns": 202,
+      "with_cgl": 125,
+      "macro_only": 43,
+      "no_code": 34,
+      "found": 153,
+      "found_month": 153,
+      "pct_with_cgl": 61.8812,
+      "pct_macro_only": 21.2871,
+      "pct_no_code": 16.8317,
+      "pct_found": 75.7426,
+      "pct_found_month": 75.7426
+    }
+  ]
+}
+```
+
+### cgl_production_check
+
+**Production par CGL comparée à la production classique** : Compare la production par CGL (PROD_CGL) à la production classique (F_PRODUCTION), sommées par CAI × usine × mois : écart mois par mois, ou par CAI × usine. Montre si les deux dénominateurs sont proches ou s'il y a de vrais écarts (CAI absent d'une table, volumes différents).
+
+- Tables requises : `cgl_production, production`
+
+**Paramètres**
+
+| Paramètre | Type | Défaut | Description |
+|---|---|---|---|
+| `by` | string / array / null | None | Null : écart mois par mois. Sinon colonnes de regroupement, ex. ['reference', 'site'] (écart total sur la fenêtre par CAI × usine). |
+| `months` | integer | 36 | Fenêtre, en mois. |
+| `tolerance_pct` | number | 10 | Écart (en %) au-delà duquel un groupe est signalé. |
+| `as_of` | string / null | — | Date de référence ISO (défaut : dernière date des données). |
+
+**Appel**
+
+```python
+res = q.cgl_production_check()
+```
+
+**Sortie** : `res.table`
+
+| Colonne | Type |
+|---|---|
+| `month` | date |
+| `prod_cgl` | nombre |
+| `production` | nombre |
+| `gap` | nombre |
+| `gap_pct` | nombre |
+
+Valeur clé sur les données d'exemple : `-11.13` %
+
+Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
+
+```json
+{
+  "kpi": "cgl_production_check",
+  "label": "PROD_CGL comparée à F_PRODUCTION",
+  "value": -11.1297,
+  "unit": "%",
+  "description": "",
+  "params": {
+    "by": null,
+    "months": 36,
+    "tolerance_pct": 10
+  },
+  "meta": {
+    "gap_pct": -11.129675407006948,
+    "prod_cgl": 16149231.0,
+    "production": 18171680.0,
+    "coverage_pct": 87.90929072050575,
+    "cgl_only_pct": 0.0,
+    "top_gaps": [
+      {
+        "reference": "000119",
+        "site": "B2",
+        "prod_cgl": 0.0,
+        "production": 1174902.0,
+        "gap_pct": -100.0
+      },
+      {
+        "reference": "000119",
+        "site": "A1",
+        "prod_cgl": 0.0,
+        "production": 1022183.0,
+        "gap_pct": -100.0
+      },
+      {
+        "reference": "000101",
+        "site": "A1",
+        "prod_cgl": 407928.0,
+        "production": 313793.0,
+        "gap_pct": 29.999075823871152
+      },
+      {
+        "reference": "000101",
+        "site": "B2",
+        "prod_cgl": 340342.0,
+        "production": 261803.0,
+        "gap_pct": 29.99927426347292
+      },
+      {
+        "reference": "000107",
+        "site": "B2",
+        "prod_cgl": 392853.0,
+        "production": 389721.0,
+        "gap_pct": 0.8036518432417037
+      }
+    ],
+    "keys": [
+      "reference",
+      "site"
+    ],
+    "window": "2023-12 → 2026-11",
+    "headline": "Sur 36 mois à fin 2026-11, PROD_CGL = 16 149 231 pneus contre 18 171 680 pour F_PRODUCTION (-11,1 %). 88 % du volume F_PRODUCTION a son reference × site dans PROD_CGL ; 0 % du volume PROD_CGL n'existe pas dans F_PRODUCTION."
+  },
+  "warnings": [],
+  "n_rows": 36,
+  "truncated": true,
+  "columns": [
+    "month",
+    "prod_cgl",
+    "production",
+    "gap",
+    "gap_pct"
+  ],
+  "rows": [
+    {
+      "month": "2023-12-01T00:00:00.000",
+      "prod_cgl": 448515.0,
+      "production": 504555.0,
+      "gap": -56040.0,
+      "gap_pct": -11.1068
+    },
+    {
+      "month": "2024-01-01T00:00:00.000",
+      "prod_cgl": 448469.0,
+      "production": 504794.0,
+      "gap": -56325.0,
+      "gap_pct": -11.158
+    }
+  ]
+}
+```
+
+### cgl_materials
+
+**ppM par matière, comparé aux autres matières du composant** : Pour chaque type de composant, compare les matières utilisées : retours des CGL qui utilisent la matière ÷ leur production (PROD_CGL) sur 12 mois, contre le ppM de toutes les matières du même composant (funnel, test exact de Poisson). Association, pas cause : un retour compte pour toutes les matières de son CGL.
+
+- Tables requises : `returns, cgl_production, cgl_components`
+
+**Paramètres**
+
+| Paramètre | Type | Défaut | Description |
+|---|---|---|---|
+| `component` | string / array / null | None | Type(s) de composant à garder. Défaut : tous. |
+| `ref_quarter` | string / null | — | Trimestre de référence, ex. '2025Q4'. |
+| `months` | integer | 12 | Fenêtre, en mois. |
+| `min_volume` | number | 0 | Production minimale d'une matière. |
+| `plant` | string | site | Colonne des retours qui porte l'usine de fabrication (rapprochée de l'usine de cgl_production). |
+| `as_of` | string / null | — | Date de référence ISO (défaut : dernière date des données). |
+
+**Appel**
+
+```python
+res = q.cgl_materials()
+```
+
+**Sortie** : `res.table`
+
+| Colonne | Type |
+|---|---|
+| `component` | texte |
+| `material` | texte |
+| `n_cgl` | nombre |
+| `volume` | nombre |
+| `share_volume` | nombre |
+| `returns` | nombre |
+| `ppm` | nombre |
+| `component_ppm` | nombre |
+| `ratio` | nombre |
+| `expected` | nombre |
+| `sigma` | nombre |
+| `p_value` | nombre |
+| `lower_95` | nombre |
+| `upper_95` | nombre |
+| `lower_998` | nombre |
+| `upper_998` | nombre |
+| `status` | texte |
+
+Valeur clé sur les données d'exemple : `2` matières
+
+Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
+
+```json
+{
+  "kpi": "cgl_materials",
+  "label": "ppM par matière et composant — 12 mois à fin 2026Q3",
+  "value": 2.0,
+  "unit": "matières",
+  "description": "",
+  "params": {
+    "component": null,
+    "ref_quarter": "2026Q3",
+    "months": 12,
+    "plant": "site"
+  },
+  "meta": {
+    "used_pct": 72.36768802228413,
+    "flagged": [
+      {
+        "component": "BANDE",
+        "material": "G4"
+      },
+      {
+        "component": "FLANC",
+        "material": "F1"
+      }
+    ],
+    "n_components": 4,
+    "headline": "2 matière(s) au-dessus de la limite 99,8 % de leur composant : G4 dans BANDE (×2,1, 8,0σ), F1 dans FLANC (×1,1, 3,4σ). Calcul sur 72 % des retours (code CGL ou MACRO retrouvé dans la production) ; une matière est associée aux retours, pas forcément leur cause."
+  },
+  "warnings": [],
+  "n_rows": 10,
+  "truncated": true,
+  "columns": [
+    "component",
+    "material",
+    "n_cgl",
+    "volume",
+    "share_volume",
+    "returns",
+    "ppm",
+    "component_ppm",
+    "ratio",
+    "expected",
+    "sigma",
+    "p_value",
+    "lower_95",
+    "upper_95",
+    "lower_998",
+    "upper_998",
+    "status"
+  ],
+  "rows": [
+    {
+      "component": "BANDE",
+      "material": "G4",
+      "n_cgl": 27,
+      "volume": 1510177,
+      "share_volume": 28.0504,
+      "returns": 1295,
+      "ppm": 857.5154,
+      "component_ppm": 399.5324,
+      "ratio": 2.1463,
+      "expected": 603.3646,
+      "sigma": 8.0,
+      "p_value": 0.0,
+      "lower_95": 368.1688,
+      "upper_95": 431.7375,
+      "lower_998": 350.2901,
+      "upper_998": 450.9405,
+      "status": "au-dessus 99,8 %"
+    },
+    {
+      "component": "BANDE",
+      "material": "G1",
+      "n_cgl": 23,
+      "volume": 1254981,
+      "share_volume": 23.3103,
+      "returns": 289,
+      "ppm": 230.2824,
+      "component_ppm": 399.5324,
+      "ratio": 0.5764,
+      "expected": 501.4055,
+      "sigma": -8.0,
+      "p_value": 1.0,
+      "lower_95": 364.9458,
+      "upper_95": 435.0663,
+      "lower_998": 345.822,
+      "upper_998": 455.7838,
+      "status": "en dessous"
     }
   ]
 }
