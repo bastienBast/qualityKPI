@@ -64,10 +64,14 @@ def funnel_figure(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
         {"type": "scatter", "x": [x[0], x[-1]], "y": [mean, mean], "mode": "lines", "line": {"color": DARK, "width": 1.5},
          "name": f"ppM moyen ({_fr(mean, 0)})", "hoverinfo": "skip"},
     ]
+    surligne = spec.get("highlight")
+    cibles = ({str(v) for v in (surligne if isinstance(surligne, (list, tuple, set)) else [surligne])}
+              if surligne is not None else set())
+    est_cible = df[by].astype(str).isin(cibles)
     groups = [("dans la norme", BLUE, 7, False), ("en dessous", BLUE, 7, False),
               ("au-dessus 95 %", ORANGE, 9, False), ("au-dessus 99,8 %", RED, 11, True)]
     for status, color, size, label in groups:
-        g = df[df["status"] == status]
+        g = df[(df["status"] == status) & ~est_cible]           # l'élément surligné a son propre point
         if g.empty:
             continue
         tr = {"type": "scatter", "x": _col(g, "volume"), "y": _col(g, "ppm"), "name": status,
@@ -82,6 +86,16 @@ def funnel_figure(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
             tr["textposition"] = "top right"
             tr["textfont"] = {"color": RED, "size": 11}
         traces.append(tr)
+    if cibles:
+        h = df[est_cible]
+        if not h.empty:
+            traces.append({"type": "scatter", "x": _col(h, "volume"), "y": _col(h, "ppm"), "mode": "markers+text",
+                           "name": ", ".join(str(v) for v in h[by]), "text": [str(v) for v in h[by]],
+                           "textposition": "top center", "textfont": {"size": 12, "color": "#111111"},
+                           "marker": {"size": 15, "color": LAW_L_HIGHLIGHT, "line": {"width": 2, "color": "#111111"}},
+                           "customdata": [[_fr(s), st] for s, st in zip(h["sigma"], h["status"])],
+                           "hovertemplate": "%{text}<br>volume %{x:,.0f}<br>%{y:.0f} ppM<br>%{customdata[0]}σ — "
+                                            "%{customdata[1]}<extra></extra>"})
     notes = []
     if spec.get("simulation") and "improved" in df.columns:
         a = df[df["improved"].astype(bool)]
@@ -131,7 +145,8 @@ def waterfall_figure(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
     main = rates.reindex(rates.abs().sort_values(ascending=False).index)
     shown, rest = main.iloc[:7], main.iloc[7:]
     prefixe = "" if contribution else "Taux "
-    items = [("ppM avant", p0, "absolute")]
+    nom = spec.get("rate_label", "ppM")
+    items = [(f"{nom} avant", p0, "absolute")]
     if not contribution:
         items.append(("Effet mix", float(df["mix_effect"].sum()), "relative"))
     items += [(f"{prefixe}{k}", float(v), "relative") for k, v in shown.items()]
@@ -139,7 +154,7 @@ def waterfall_figure(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
         items.append((f"{prefixe}autres ({len(rest)})", float(rest.sum()), "relative"))
     if not contribution:
         items.append(("Interaction", float(df["interaction"].sum()), "relative"))
-    items.append(("ppM après", p1, "total"))
+    items.append((f"{nom} après", p1, "total"))
     trace = {"type": "waterfall", "x": [i[0] for i in items], "y": [round(i[1], 4) for i in items],
              "measure": [i[2] for i in items],
              "text": [(_fr(v) if m != "relative" else f"{'+' if v >= 0 else ''}{_fr(v)}") for _, v, m in items],
@@ -153,14 +168,18 @@ def waterfall_figure(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
         niveaux.append(cumul)
     bas, haut = min(niveaux), max(niveaux)
     marge = max(haut - bas, 0.05 * haut, 1e-9)
-    layout["yaxis"].update({"title": {"text": "ppM"}, "range": [max(bas - 0.6 * marge, 0), haut + 0.25 * marge]})
+    layout["yaxis"].update({"title": {"text": "ppM" if nom == "ppM" else f"{nom} (ppM)"},
+                            "range": [max(bas - 0.6 * marge, 0), haut + 0.25 * marge]})
     layout["xaxis"]["title"] = {"text": ""}
     if contribution:
-        texte = (f"Rouge : fait monter le ppM, vert : le fait baisser. {by} n'existe que dans les retours : chaque "
-                 f"barre est la contribution d'un {by} à l'évolution du ppM (ses retours ÷ volume total), sans effet mix.")
+        texte = (f"Rouge : fait monter le {nom}, vert : le fait baisser. {by} n'existe que dans les retours : chaque "
+                 f"barre est la contribution d'un {by} à l'évolution du {nom} (ses retours ÷ volume total), sans effet "
+                 "mix.")
     else:
-        texte = ("Rouge : fait monter le ppM, vert : le fait baisser. Effet mix = changement de "
-                 f"répartition des volumes entre {by} ; effet taux = évolution du ppM d'un {by}.")
+        texte = (f"Rouge : fait monter le {nom}, vert : le fait baisser. Effet mix = changement de "
+                 f"répartition des volumes entre {by} ; effet taux = évolution du {nom} d'un {by}.")
+    if nom != "ppM":
+        texte += " Volume = moyenne des 3 dernières années glissantes (définition de l'IQLE)."
     layout["annotations"] = [_note(texte)]
     layout["margin"]["b"] = 90
     return {"data": [trace], "layout": layout}

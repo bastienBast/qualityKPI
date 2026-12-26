@@ -6,6 +6,10 @@ complète la section « Non publié » ; elle prend un numéro de version au mom
 ## 0.10.0 — 2026-12-26
 
 ### Ajouté
+- `mix_rate(rate="iqle")` : décomposition de l'IQLE / IQLP (volume = moyenne des 3 dernières fenêtres, comme
+  `iqle`) au lieu du ppM simple ; `analyse_package` l'utilise, ses barres valent donc l'IQLE de sa section IQLE.
+- `funnel(highlight=...)` : élément(s) mis en évidence (point jaune cerclé, avec son nom), comme la loi L. Dans
+  `analyse_package`, le funnel et la loi L surlignent la cible du périmètre (ex. le CAI analysé).
 - **Analyse fabrication : CGL, composants, matières.** Deux nouvelles tables canoniques, `cgl_production`
   (production par CGL × usine × mois, ex. BI1_F_PROD_CGL) et `cgl_components` (nomenclature, ex.
   BI1_R_CGL_COMPONENT), et deux colonnes de retours, `cgl` et `macro_cgl` (code retenu : CGL, sinon MACRO).

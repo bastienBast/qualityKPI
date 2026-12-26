@@ -585,3 +585,18 @@ def test_chain_ladder_cohortes_finies_au_dessus_en_orange():
     from qualikpi.figures import chain_ladder_figure, ORANGE
     d = chain_ladder_figure(t, r.plot_defaults, {"xaxis": {}, "yaxis": {}, "margin": {}, "height": 500})
     assert ORANGE in d["data"][0]["marker"]["color"]
+
+
+def test_mix_rate_definition_iqle():
+    """rate='iqle' : barres de début et de fin = IQLE du périmètre (volumes moyens des 3 dernières années)."""
+    q = QualityKPI(**{k: v for k, v in make_synthetic(seed=3).items() if k in ("returns", "sales")})
+    res = q.mix_rate(by="reference", ref_quarter="2024Q4", rate="iqle")
+    iq = q.iqle(ref_quarter="2024Q4").table.set_index("window")
+    assert res.meta["ppm_1"] == pytest.approx(iq.at[0, "ppm"])
+    assert res.meta["ppm_0"] == pytest.approx(iq.at[1, "ppm"])
+    m = res.meta
+    assert m["mix_effect"] + m["rate_effect"] + m["interaction"] == pytest.approx(m["ppm_1"] - m["ppm_0"])
+    assert res.meta["rate_label"] == "IQLE" and "IQLE global" in res.meta["headline"]
+    assert res.to_plotly_dict()["data"][0]["x"][0] == "IQLE avant"
+    simple = q.mix_rate(by="reference", ref_quarter="2024Q4")
+    assert simple.meta["rate_label"] == "ppM" and simple.meta["ppm_1"] != pytest.approx(m["ppm_1"])

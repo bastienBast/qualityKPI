@@ -436,7 +436,7 @@ def _analyse_package(engine: QualityKPI, perimeter: dict | None = None, within: 
 
     def a_funnel(sec):
         by = key or "reference"
-        r = eF.funnel(by=by, ref_quarter=ref, exposure="auto")
+        r = eF.funnel(by=by, ref_quarter=ref, exposure="auto", highlight=values)
         t = r.table
         if values is not None:
             row = t[t[by].isin(values)]
@@ -456,7 +456,7 @@ def _analyse_package(engine: QualityKPI, perimeter: dict | None = None, within: 
     def a_law_l(sec):
         by = key or "reference"
         need_rates("law_l")
-        r = eF.law_l(by=by, ref_quarter=ref, exposure=rate_table)
+        r = eF.law_l(by=by, ref_quarter=ref, exposure=rate_table, highlight=values)
         t = r.table
         if values is not None:
             row = t[t[by].isin(values)]
@@ -567,9 +567,11 @@ def _analyse_package(engine: QualityKPI, perimeter: dict | None = None, within: 
         by = key if (key and key != within) else within
         if not by:
             raise ValueError("effet mix / taux : donner un périmètre (perimeter) ou un regroupement (within)")
-        r = eF.mix_rate(by=by, ref_quarter=ref, exposure="auto")
+        # même définition que la section IQLE : volume = moyenne des 3 dernières années glissantes
+        r = eF.mix_rate(by=by, ref_quarter=ref, exposure="auto", rate="iqle")
+        nom = r.meta["rate_label"]
         sec.results.append((r, [None]))
-        sec.insights.append(Insight("info", "mix_rate", f"Évolution du ppM {'de la famille' if fam else 'global'} : "
+        sec.insights.append(Insight("info", "mix_rate", f"Évolution de l'{nom} {'de la famille' if fam else 'global'} : "
                                                         f"{'+' if r.value >= 0 else ''}{fr(r.value)} ppM",
                                     r.meta["headline"]))
 

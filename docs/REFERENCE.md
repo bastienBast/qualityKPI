@@ -222,7 +222,7 @@ Exemple :
 | [`risk_priority`](#risk_priority) | returns | — | Score de priorité (max) (score) |
 | [`concentration`](#concentration) | returns | — | Concentration des causes (Gini) (Gini) |
 | [`funnel`](#funnel) | returns | sales, production | Funnel plot par reference — 10/2025 → 09/2026 (groupes) |
-| [`mix_rate`](#mix_rate) | returns | sales, production | Effet mix / effet taux par family — 10/2025 → 09/2026 contre 10/2024 → 09/2025 (ppM) |
+| [`mix_rate`](#mix_rate) | returns | sales, production | Effet mix / effet taux (ppM) par family — 10/2025 → 09/2026 contre 10/2024 → 09/2025 (ppM) |
 | [`production_changepoint`](#production_changepoint) | returns | production, sales | Rupture de production — ppM à 2 trimestres d'âge par mois de fabrication (×) |
 | [`cusum`](#cusum) | returns | sales, production | CUSUM (détection d'une hausse ×1,5) (groupes en alerte) |
 | [`anomaly_matrix`](#anomaly_matrix) | returns | sales, production | Matrice d'anomalies reference × market — 10/2025 → 09/2026 (cases) |
@@ -2338,6 +2338,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 | `improve` | string / number / array / object / null | None | Simulation : élément(s) de 'by' à améliorer. '753125' ou '753125, 552938' (avec improvement_pct), ou un % par élément : '753125: 30; 552938: 50'. |
 | `improvement_pct` | number / null | None | Simulation : % de retours en moins pour les éléments de improve. |
 | `as_of` | string / null | — | Date de référence ISO (défaut : dernière date des données). |
+| `highlight` | string / number / array / null | None | Élément(s) mis en évidence sur le graphe (ex. le CAI analysé). |
 
 **Appel**
 
@@ -2458,6 +2459,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 | `ref_quarter` | string / null | — | Trimestre de référence, ex. '2025Q4'. Défaut : dernier trimestre complet. |
 | `months` | integer | 12 | Longueur de la fenêtre, en mois. |
 | `exposure` | string | auto |  |
+| `rate` | string | ppm | 'ppm' : retours ÷ volume des mêmes mois. 'iqle' : retours ÷ moyenne des volumes des 3 dernières fenêtres (définition de l'IQLE / IQLP), comme la KPI iqle. |
 | `as_of` | string / null | — | Date de référence ISO (défaut : dernière date des données). |
 
 **Appel**
@@ -2491,7 +2493,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 ```json
 {
   "kpi": "mix_rate",
-  "label": "Effet mix / effet taux par family — 10/2025 → 09/2026 contre 10/2024 → 09/2025",
+  "label": "Effet mix / effet taux (ppM) par family — 10/2025 → 09/2026 contre 10/2024 → 09/2025",
   "value": 146.8056,
   "unit": "ppM",
   "description": "",
@@ -2499,10 +2501,12 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
     "by": "family",
     "ref_quarter": "2026Q3",
     "months": 12,
-    "exposure": "sales"
+    "exposure": "sales",
+    "rate": 147.7644756164061
   },
   "meta": {
     "mode": "mix_rate",
+    "rate_label": "ppM",
     "ppm_0": 317.84504365549344,
     "ppm_1": 464.65067395872614,
     "mix_effect": 4.410037010085787,
@@ -2533,9 +2537,9 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
   "rows": [
     {
       "family": "D",
-      "exposure_0": 452478,
+      "exposure_0": 452478.0,
       "returns_0": 265,
-      "exposure_1": 342898,
+      "exposure_1": 342898.0,
       "returns_1": 364,
       "ppm_0": 585.6638,
       "ppm_1": 1061.5402,
@@ -2548,9 +2552,9 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
     },
     {
       "family": "A",
-      "exposure_0": 1479269,
+      "exposure_0": 1479269.0,
       "returns_0": 235,
-      "exposure_1": 1315437,
+      "exposure_1": 1315437.0,
       "returns_1": 337,
       "ppm_0": 158.8622,
       "ppm_1": 256.1886,
