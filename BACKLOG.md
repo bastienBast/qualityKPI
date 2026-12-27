@@ -186,6 +186,25 @@ En parallèle (déjà en cours) :
   3. version hiérarchique : forme et échelle Weibull communes aux cohortes d'un CAI, `p` par cohorte tirée vers
      celle des cohortes anciennes → un modèle par CAI au lieu d'un par cohorte, cohortes récentes stabilisées ;
      puis regroupement des CAI par sculpture ; échantillonneur nutpie / NumPyro (GPU possible).
+- **Règle : rien n'est cassé.** La méthode bayésienne est **ajoutée** à côté des méthodes actuelles (chain-ladder,
+  Weibull de `maturite`, STAT / FIXE), activée par un paramètre (ex. `method="bayes"`, `METHOD` dans
+  `alert_param_v2`). Les méthodes actuelles restent la valeur par défaut ; tests de non-régression inchangés.
+  Bascule par défaut seulement après comparaison sur le banc d'évaluation et validation.
+- **Non-convergence** : détectée (R-hat > 1,01, taille d'échantillon effective trop faible, divergences,
+  `SamplingError`), puis repli en cascade :
+  1. nouvel essai avec d'autres valeurs de départ (déjà prévu dans `fit`) ;
+  2. remontée au niveau du dessus : forme et échelle Weibull prises sur la sculpture, puis la famille ; seul `p`
+     est estimé pour la cohorte ;
+  3. méthode actuelle non bayésienne (chain-ladder ou Weibull de `maturite`).
+  Chaque résultat porte `METHODE_UTILISEE`, `NIVEAU` et `CONVERGENCE`, affichés (ex. « projection de repli »).
+  Le modèle hiérarchique réduit lui-même les non-convergences (priors informés pour les cohortes à peu de retours).
+- **Où la méthode sera utilisée** :
+  - KPI de projection : `tev` (partie projection), `chain_ladder`, `maturity_projection`, `cohort_curves`,
+    `latent_exposure`, projection de l'IQLE (`projections_iqle`) ; sections correspondantes de
+    `analyse_package` et de la webapp (onglets TEV / IQLE) ;
+  - alerting v2 : `PROJECTION` (aujourd'hui `maturite_reference`, non bayésien) et `COHORTE` ;
+  - apprentissage : variable « retours à venir » du modèle A ;
+  - hors TEVModel (autre modèle, bêta-binomial hiérarchique) : Delta N `BAYES`, `funnel` / classement IQLE.
 - **Rattachement** : c'est le modèle B (survie, données censurées) et la partie TEV du moteur bayésien.
   *Dépend de* : « Uniformiser les prédictions » (contrat projection). *Alimente* : variable « retours à venir »
   du modèle A.
