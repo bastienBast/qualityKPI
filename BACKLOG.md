@@ -92,3 +92,20 @@ Idées validées, pas encore planifiées. Une section par sujet ; l'ordre ne fix
 
 - COHORTE en mode taux avec la production.
 - Mise en cache de la PROJECTION.
+
+## Idées v3 (sans priorité)
+
+- **Prédire avant les retours** : modèle de risque à partir des données de fabrication (usine, mois de
+  fabrication, CGL, matières, données process si disponibles) pour signaler un lot ou un CGL à risque avant que
+  les retours terrain ne le montrent.
+- **Recherche de cause automatique** : enchaîner dive-in, CGL et moteur bayésien pour produire un arbre de
+  causes probables (ex. « 70 % du surplus : usine X, matière G4, kilométrage > 40 000 km »).
+- **Apprendre des incidents passés** : une fois les incidents connus ajoutés aux données, apprendre leur
+  signature et comparer chaque nouvelle alerte à l'historique (« ressemble à l'incident de 2023 sur la
+  sculpture Y »).
+- **Données non structurées** : embeddings des photos (agent DOVE) et commentaires texte des retours, pour
+  repérer un nouveau défaut avant qu'il ait un code.
+- **Simulation « et si »** : effet d'un changement de matière ou d'usine sur l'IQLE et le TEV projetés (à partir
+  des jeux de données fictifs).
+- **Valoriser en euros** : ajouter le coût de garantie pour classer les alertes par enjeu financier, pas
+  seulement en sigma.
