@@ -22,7 +22,7 @@ from .schema import CANONICAL, ColumnMapping
 from .report import AnalysisReport, Insight, analyse_package
 from .report_cgl import analyse_cgl
 
-__version__ = "0.11.0"
+__version__ = "0.12.0"
 
 
 def __getattr__(name):  # import paresseux : évite un double import avec ``python -m qualikpi.gallery``

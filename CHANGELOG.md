@@ -3,6 +3,23 @@
 Format : une section par version, la plus récente en haut. Chaque ajout de fonction ou de KPI
 complète la section « Non publié » ; elle prend un numéro de version au moment de la fusion.
 
+## 0.12.0 — 2026-12-27
+
+### Ajouté
+- `tev_bayes` : **cascade de niveaux pour la loi de délai** (forme de la courbe des délais). Paramètre `levels`
+  (défaut `["SCULPTURE_C", "CLUSTER_RESULT"]`, ex. `["SCULPTURE_C", "PCP"]`) : du groupe `by` (CAI) à l'ensemble
+  des données, la loi est prise au niveau le plus fin qui remplit trois conditions, chacune réglable :
+  recul ≥ `recul_min` × T90 du niveau du dessus (0,5), au moins `min_returns` retours (10) et T90 connu à
+  ± `precision_max` (0,2). Le niveau de retours `p` reste propre au CAI. Colonnes `level`, `level_value`, `t90`,
+  `level_choice` (détail des conditions) ; `meta["levels_used"]`.
+- `tev_bayes(horizon="auto")` : projection jusqu'à la maturité (T90) de la loi retenue ; colonne `horizon`.
+- `qualikpi.bayes.age_quantile` (T90 et autres quantiles d'âge) et `incertitude_t90`.
+
+### Modifié
+- `tev_bayes` : `min_returns` passe de 20 à 10 (la condition de précision devient le garde-fou principal) ; un
+  groupe trop pauvre ne prend plus seulement la loi de l'ensemble, il suit la cascade.
+- App de test (`sandbox/app_banc.py`) : le champ `levels` liste les colonnes disponibles.
+
 ## 0.11.0 — 2026-12-27
 
 ### Ajouté

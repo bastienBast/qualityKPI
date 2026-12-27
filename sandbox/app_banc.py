@@ -213,7 +213,7 @@ def formulaire_parametres(nom: str, pre_remplis: dict, cle: str, mailles: list[s
             continue   # réglé dans l'onglet Graphe, sans recalcul
         defaut = defaut_reel(nom, p)
         aide = info.get("description", "")
-        if p in ("by", "b_by", "within", "rows", "cols", "parent") and mailles:
+        if p in ("by", "b_by", "within", "rows", "cols", "parent", "levels") and mailles:
             aide += f"  — Colonnes disponibles : {', '.join(mailles)}."
         libelle = f"{p}  (défaut : {json.dumps(defaut, ensure_ascii=False)})"
         k = f"{cle}_{p}"

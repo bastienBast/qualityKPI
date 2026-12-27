@@ -114,7 +114,7 @@ Les dates sont converties automatiquement. Les booléens acceptent `1/0`, `OUI/N
 | `cusum` | Détection précoce d'une hausse durable du taux (CUSUM de Poisson, seuil calibré par simulation) | `q.cusum(reference_ppm=95)` |
 | `anomaly_matrix` | Cases ligne × colonne (CAI × zone) qui retournent plus que prévu par le niveau du CAI et de la zone | `q.anomaly_matrix(rows="reference", cols="market")` |
 | `chain_ladder` | Projection du ppM final des cohortes récentes (triangle de développement, intervalle 90 %) | `q.chain_ladder(horizon=12)` |
-| `tev_bayes` | Projection TEV bayésienne des cohortes (part qui reviendra × délai Weibull, censure), intervalle et repli automatique | `q.tev_bayes(by="reference", unit="M", horizon=36)` |
+| `tev_bayes` | Projection TEV bayésienne des cohortes (part qui reviendra × délai Weibull, censure), intervalle, loi de délai prise au bon niveau (CAI → sculpture → cluster), repli automatique | `q.tev_bayes(by="reference", unit="M", horizon="auto")` |
 | `defect_emergence` | Codes défaut dont la part dans les retours augmente nettement (12 derniers mois contre les 12 précédents) | `q.defect_emergence(code="root_cause")` |
 | `seasonality` | Profil saisonnier des retours et mois hors norme pour leur saison | `q.seasonality()` |
 | `criteria_screening` | Dive-in : classe les critères des retours (pays, véhicule, kilométrage…) qui distinguent une cible de sa famille | `q.criteria_screening(by="reference", target="123456")` |
@@ -192,30 +192,53 @@ Exemple complet : `examples/taux_retour_atb.py`.
 
 Reprise du modèle TEV bayésien de bibeye (`TEVModel`) : une proportion `p` des pneus reviendra un jour, avec un
 délai de retour Weibull ; les pneus pas encore revenus sont censurés. Le KPI `tev_bayes` **s'ajoute** à
-`chain_ladder` et `maturity_projection`, qui restent inchangés.
+`chain_ladder`, `maturity_projection` et `tev(projection=True)`, qui restent inchangés.
 
 ```python
-res = q.tev_bayes(by="reference", unit="M", horizon=36)               # rapide (défaut), sans PyMC
-res = q.tev_bayes(method="mcmc", draws=1000, tune=1000, chains=4)      # MCMC : pip install qualikpi[bayes]
-res.table[["cohort", "projected_ppm", "lower_ppm", "upper_ppm", "method", "level", "convergence"]]
+res = q.tev_bayes(by="CAI")                                   # rapide (défaut), sans PyMC, horizon 20 trimestres
+res = q.tev_bayes(by="CAI", unit="M", horizon="auto")         # en mois, jusqu'à la maturité du dommage (T90)
+res = q.tev_bayes(by="CAI", levels=["SCULPTURE_C", "PCP"])    # 3e niveau PCP au lieu du cluster
+res = q.tev_bayes(by="CAI", method="mcmc")                    # MCMC : pip install qualikpi[bayes]
+res.table[["CAI", "cohort", "projected_ppm", "lower_ppm", "upper_ppm", "level", "level_choice", "method"]]
 ```
 
+**Deux paramètres, deux sources.** La **forme** de la courbe des délais (Weibull) demande du recul et des
+retours : elle est prise au niveau le plus fin qui le permet. Le **niveau de retours** `p` reste toujours propre
+à chaque cohorte du CAI : un CAI qui retourne deux fois plus que sa sculpture reste deux fois plus haut.
+
+**Cascade des niveaux** (`by` → `levels` → ensemble ; défaut : CAI → `SCULPTURE_C` → `CLUSTER_RESULT` →
+toutes les données chargées). On part du haut et on descend ; un niveau remplace la loi du niveau du dessus
+seulement s'il remplit les trois conditions :
+
+| Condition | Paramètre (défaut) | Signification |
+|---|---|---|
+| Recul | `recul_min` (0,5) | sa cohorte la plus ancienne a au moins la moitié du **T90** du niveau du dessus (T90 = âge auquel 90 % des retours sont arrivés ; il dépend du dommage) |
+| Volume | `min_returns` (10) | au moins 10 retours ; à baisser pour les dommages rares |
+| Précision | `precision_max` (0,2) | T90 connu à ± 20 % ; c'est le vrai garde-fou, il refuse un niveau trop pauvre quel que soit le volume |
+
+Exemple : un CAI premier de sa sculpture, avec 3 trimestres de recul, prend la forme de son cluster et garde son
+propre niveau de retours. Un niveau absent des données est ignoré (avertissement). Si même l'ensemble manque de
+retours ou de précision, la cohorte n'est pas projetée (`method="aucune"`). Colonnes : `level` / `level_value`
+(niveau retenu), `t90`, `level_choice` (détail des conditions niveau par niveau, à lire en cas de doute).
+
 - **Unité** : `unit="Q"` (trimestre) ou `"M"` (mois), la même pour les cohortes de fabrication et les âges ;
-  `horizon` dans cette unité. Le triangle est construit à partir de `returns` (`prod_date`, `return_date`) et de
-  `production` (`prod_date`, `quantity`).
+  `horizon` dans cette unité, ou `"auto"` (T90 de la loi retenue). Le triangle est construit à partir de
+  `returns` (`prod_date`, `return_date`) et de `production` (`prod_date`, `quantity`) ; les colonnes des
+  `levels` doivent être dans l'une des deux tables. Charger le périmètre du niveau supérieur (la sculpture, le
+  cluster) en plus du CAI, sinon il n'y a rien au-dessus du CAI.
 - **Intervalles** (`confidence`, 95 % par défaut) : `lower_ppm` / `upper_ppm` pour le ppM projeté (retours encore à
   venir), `rate_lower_ppm` / `rate_upper_ppm` pour le taux sous-jacent de la cohorte, `return_probability_lower`
   / `_upper` pour `p`. `meta["curves"]` : ppM cumulé par âge avec son intervalle, cohorte par cohorte.
-- **`method="rapide"`** (défaut, Bayes empirique) : forme et échelle Weibull communes aux cohortes du groupe,
-  `p` de chaque cohorte ramené vers celui du groupe (prior bêta estimé sur les cohortes avancées, borné par
-  `dispersion_min`), loi a posteriori exacte sur une grille. Quelques secondes, jamais de non-convergence.
-- **`method="mcmc"`** : `TEVModel` par cohorte. Repli automatique, indiqué dans `method`, `level` et
-  `convergence` : non-convergence (R-hat, ESS, divergences) ou cohorte trop jeune (`mcmc_maturity_min`) →
-  forme et échelle du groupe fixées, `p` tiré vers le groupe ; si cela échoue aussi → méthode rapide.
-- **Niveau du dessus** : un groupe de moins de `min_returns` retours prend la loi de délai de l'ensemble du
-  périmètre (`level="ensemble"`, avertissement).
+- **`method="rapide"`** (défaut, Bayes empirique) : loi de délai du niveau retenu, `p` de chaque cohorte ramené
+  vers celui de son CAI (prior bêta estimé sur les cohortes avancées, borné par `dispersion_min`), loi a
+  posteriori exacte sur une grille. Quelques secondes, jamais de non-convergence.
+- **`method="mcmc"`** : `TEVModel` par cohorte. Repli automatique, indiqué dans `method` et `convergence` :
+  non-convergence (R-hat, ESS, divergences) ou cohorte trop jeune (`mcmc_maturity_min`) → loi de délai du niveau
+  retenu fixée, `p` tiré vers le CAI ; si cela échoue aussi → méthode rapide.
 - **Alerte** : `above_reference` quand le taux d'une cohorte en cours dépasse la variabilité habituelle entre
-  cohortes du groupe (`reference_upper_ppm`) et que sa borne basse dépasse le niveau habituel (`reference_ppm`).
+  cohortes du même CAI (`reference_upper_ppm`) et que sa borne basse dépasse son niveau habituel
+  (`reference_ppm`). Un CAI tout neuf n'a pas encore de niveau habituel propre : la comparaison avec sa sculpture
+  reste celle des autres analyses (IQLE, loi L, funnel).
 - Le modèle seul : `from qualikpi.bayes import TEVModel` (priors : nombre fixe ou `("Beta", {...})`, sans `eval`).
 
 ## Analyses de diagnostic

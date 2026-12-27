@@ -364,6 +364,7 @@ def tev_bayes_figure(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
     ref = spec.get("reference_ppm")
     horizon = spec.get("horizon", 20)
     unite = "trimestres" if spec.get("unit", "Q") == "Q" else "mois"
+    a_horizon = "à maturité (T90)" if horizon == "auto" else f"à {horizon} {unite}"
     pct = int(round(float(spec.get("confidence", 0.95)) * 100))
     by = [c for c in (spec.get("by") or []) if c in df.columns]
     df = df[df["projected_ppm"].notna()]
@@ -383,17 +384,20 @@ def tev_bayes_figure(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
         {"type": "bar", "x": x, "y": _col(df, "observed_ppm"), "name": "ppM déjà observé",
          "marker": {"color": obs_col}, "hovertemplate": "%{x}<br>observé %{y:.0f} ppM<extra></extra>"},
         {"type": "bar", "x": x, "y": [num(v) for v in remaining],
-         "name": f"retours à venir (projection à {horizon} {unite})",
+         "name": f"retours à venir (projection {a_horizon})",
          "marker": {"color": ["rgba(220,38,38,0.18)" if a else "rgba(37,99,235,0.15)" for a in above],
                     "line": {"color": [RED if a else (GREY if r else BLUE) for a, r in zip(above, repli)],
                              "width": 1.2},
                     "pattern": {"shape": "/", "fgcolor": "#6b7280", "size": 7}},
          "error_y": {"type": "data", "symmetric": False, "array": [num(v) for v in err_up],
                      "arrayminus": [num(v) for v in err_dn], "color": DARK, "thickness": 1.3, "width": 4},
-         "customdata": [[_fr(p, 0), _fr(lo, 0), _fr(hi, 0), str(m)] for p, lo, hi, m in
-                        zip(df["projected_ppm"], df["lower_ppm"], df["upper_ppm"], df["method"])],
+         "customdata": [[_fr(p, 0), _fr(lo, 0), _fr(hi, 0), str(m), f"{lv} {vv}".strip()] for p, lo, hi, m, lv, vv in
+                        zip(df["projected_ppm"], df["lower_ppm"], df["upper_ppm"], df["method"],
+                            df["level"] if "level" in df.columns else [""] * len(df),
+                            df["level_value"] if "level_value" in df.columns else [""] * len(df))],
          "hovertemplate": "%{x}<br>projeté %{customdata[0]} ppM<br>intervalle " + str(pct)
-                          + " % : %{customdata[1]} – %{customdata[2]}<br>méthode : %{customdata[3]}<extra></extra>"},
+                          + " % : %{customdata[1]} – %{customdata[2]}<br>méthode : %{customdata[3]}"
+                          + "<br>loi de délai : %{customdata[4]}<extra></extra>"},
     ]
     shapes, notes = [], []
     if ref is not None and np.isfinite(ref):
@@ -407,7 +411,7 @@ def tev_bayes_figure(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
                            "y1": float(haut.iloc[0]), "line": {"color": GREY, "width": 1.2, "dash": "dot"}})
     layout["barmode"] = "stack"
     layout["xaxis"].update({"title": {"text": "Cohorte de fabrication"}, "type": "category"})
-    layout["yaxis"].update({"title": {"text": f"ppM cumulé à {horizon} {unite}"}})
+    layout["yaxis"].update({"title": {"text": f"ppM cumulé {a_horizon}"}})
     layout["shapes"] = shapes
     layout["annotations"] = notes + [_note(
         f"Modèle TEV bayésien : part des pneus qui reviendront × délai de retour Weibull ; barres d'erreur = "

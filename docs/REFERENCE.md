@@ -3795,7 +3795,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 
 ### tev_bayes
 
-**Projection TEV bayésienne (retours encore à venir)** : Projette le ppM cumulé de chaque cohorte de fabrication à un âge donné avec le modèle TEV bayésien (proportion de pneus qui reviendront × délai de retour Weibull, censure des pneus pas encore revenus), avec un intervalle de confiance. Méthode rapide par défaut (Bayes empirique : forme et échelle communes au groupe, cohortes récentes ramenées vers le groupe) ; méthode MCMC (TEVModel de bibeye) au choix, avec repli automatique si l'ajustement ne converge pas.
+**Projection TEV bayésienne (retours encore à venir)** : Projette le ppM cumulé de chaque cohorte de fabrication à un âge donné (ou à maturité) avec le modèle TEV bayésien : proportion de pneus qui reviendront × délai de retour Weibull, censure des pneus pas encore revenus, intervalle de confiance. La forme de la courbe des délais vient du niveau le plus fin qui a assez de recul, de retours et de précision (CAI → sculpture → cluster → ensemble, réglable) ; le niveau de retours reste propre à chaque CAI. Méthode rapide par défaut (Bayes empirique, sans MCMC) ; méthode MCMC (TEVModel de bibeye) au choix, avec repli automatique.
 
 - Tables requises : `returns, production`
 
@@ -3803,15 +3803,18 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 
 | Paramètre | Type | Défaut | Description |
 |---|---|---|---|
-| `by` | string / array / null | None | Groupes projetés séparément (ex. CAI, sculpture). Défaut : tout le périmètre. |
+| `by` | string / array / null | None | Groupe projeté (niveau le plus fin), ex. CAI. Défaut : tout le périmètre d'un bloc. |
+| `levels` | array / null | ['SCULPTURE_C', 'CLUSTER_RESULT'] | Niveaux supérieurs pour la loi de délai, du plus fin au plus large, après « by » et avant l'ensemble des données. Défaut : sculpture puis cluster (SCULPTURE_C, CLUSTER_RESULT) ; ex. ["SCULPTURE_C", "PCP"]. Un niveau absent des données est ignoré (avertissement). |
 | `unit` | string | Q | Unité des cohortes et des âges : trimestre (Q) ou mois (M). |
-| `horizon` | integer | 20 | Âge projeté, dans l'unité choisie. |
+| `horizon` | integer / string | 20 | Âge projeté, dans l'unité choisie, ou "auto" : âge de maturité (T90, âge auquel 90 % des retours sont arrivés) de la loi de délai retenue. |
 | `method` | string | rapide | rapide (Bayes empirique, sans MCMC) ou mcmc (TEVModel, PyMC requis). |
-| `confidence` | number | 0.95 | Niveau de l'intervalle. |
-| `min_returns` | integer | 20 | Retours minimum d'un groupe pour estimer sa propre loi de délai ; en dessous, la loi de l'ensemble est utilisée. |
-| `dispersion_min` | number | 0.3 | Écart relatif minimal supposé entre cohortes : limite le rapprochement d'une cohorte récente vers le niveau du groupe. |
+| `confidence` | number | 0.95 | Niveau des intervalles. |
+| `min_returns` | integer | 10 | Condition de volume : retours minimum d'un niveau pour fournir la loi de délai. À baisser pour les dommages rares (la condition de précision reste le vrai garde-fou). |
+| `recul_min` | number | 0.5 | Condition de recul : la cohorte la plus ancienne d'un niveau doit avoir au moins cette fraction du T90 du niveau du dessus (0,5 = la moitié de l'âge de maturité ; 0,33 = un tiers). |
+| `precision_max` | number | 0.2 | Condition de précision : incertitude relative maximale sur le T90 du niveau (0,2 = âge de maturité connu à ± 20 %). |
+| `dispersion_min` | number | 0.3 | Écart relatif minimal supposé entre cohortes : limite le rapprochement d'une cohorte récente vers le niveau habituel de son groupe. |
 | `band_min` | number | 0.1 | Largeur relative minimale de la variabilité habituelle entre cohortes (haut du niveau habituel). |
-| `mcmc_maturity_min` | number | 0.5 | MCMC : part minimale des retours déjà vue (loi du groupe) pour ajuster une cohorte seule ; en dessous, forme et échelle du groupe. |
+| `mcmc_maturity_min` | number | 0.5 | MCMC : part minimale des retours déjà vue pour ajuster une cohorte seule ; en dessous, loi de délai du niveau retenu. |
 | `draws` | integer | 1000 | MCMC : tirages par chaîne. |
 | `tune` | integer | 1000 | MCMC : itérations de chauffe par chaîne. |
 | `chains` | integer | 4 | MCMC : nombre de chaînes. |
@@ -3834,6 +3837,7 @@ res = q.tev_bayes()
 | `age_observed` | nombre |
 | `observed_returns` | nombre |
 | `observed_ppm` | nombre |
+| `horizon` | nombre |
 | `projected_ppm` | nombre |
 | `lower_ppm` | nombre |
 | `upper_ppm` | nombre |
@@ -3846,10 +3850,13 @@ res = q.tev_bayes()
 | `rate_upper_ppm` | nombre |
 | `shape` | nombre |
 | `scale` | nombre |
+| `t90` | nombre |
+| `level` | texte |
+| `level_value` | texte |
+| `level_choice` | texte |
 | `reference_ppm` | nombre |
 | `reference_upper_ppm` | nombre |
 | `method` | texte |
-| `level` | texte |
 | `convergence` | texte |
 | `status` | texte |
 | `above_reference` | booléen |
@@ -3868,11 +3875,14 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
   "description": "",
   "params": {
     "by": null,
+    "levels": null,
     "unit": "Q",
     "horizon": 20,
     "method": "rapide",
     "confidence": 0.95,
-    "min_returns": 20,
+    "min_returns": 10,
+    "recul_min": 0.5,
+    "precision_max": 0.2,
     "dispersion_min": 0.3,
     "band_min": 0.1,
     "mcmc_maturity_min": 0.5,
@@ -3883,6 +3893,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
     "curves": [
       {
         "cohort": "2023Q4",
+        "horizon": 20,
         "median": [
           0.0,
           0.0,
@@ -3955,6 +3966,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
       },
       {
         "cohort": "2024Q1",
+        "horizon": 20,
         "median": [
           0.0,
           15.699,
@@ -4027,6 +4039,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
       },
       {
         "cohort": "2024Q2",
+        "horizon": 20,
         "median": [
           0.0,
           21.759,
@@ -4099,6 +4112,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
       },
       {
         "cohort": "2024Q3",
+        "horizon": 20,
         "median": [
           0.0,
           12.06,
@@ -4171,6 +4185,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
       },
       {
         "cohort": "2024Q4",
+        "horizon": 20,
         "median": [
           0.0,
           16.19,
@@ -4243,6 +4258,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
       },
       {
         "cohort": "2025Q1",
+        "horizon": 20,
         "median": [
           0.0,
           12.437,
@@ -4315,6 +4331,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
       },
       {
         "cohort": "2025Q2",
+        "horizon": 20,
         "median": [
           0.0,
           22.944,
@@ -4387,6 +4404,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
       },
       {
         "cohort": "2025Q3",
+        "horizon": 20,
         "median": [
           0.0,
           16.017,
@@ -4459,6 +4477,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
       },
       {
         "cohort": "2025Q4",
+        "horizon": 20,
         "median": [
           0.0,
           13.031,
@@ -4531,6 +4550,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
       },
       {
         "cohort": "2026Q1",
+        "horizon": 20,
         "median": [
           0.0,
           21.411,
@@ -4603,6 +4623,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
       },
       {
         "cohort": "2026Q2",
+        "horizon": 20,
         "median": [
           0.0,
           17.889,
@@ -4675,6 +4696,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
       },
       {
         "cohort": "2026Q3",
+        "horizon": 20,
         "median": [
           0.0,
           16.345,
@@ -4750,8 +4772,11 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
       "périmètre": {
         "shape": 1.9263974185843362,
         "scale": 5.0016088598304185,
+        "t90": 7.711470910233994,
         "level": "périmètre",
-        "uncertainty": "ok"
+        "level_value": "",
+        "uncertainty_t90": 0.03838950070723163,
+        "choice": "périmètre : retenu (T90 7.7 trimestres à ± 4 %, recul 12, 3038 retours)"
       }
     },
     "prior": {
@@ -4767,6 +4792,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
     "methods": {
       "bayes empirique": 12
     },
+    "levels_used": {},
     "unit": "Q",
     "confidence": 0.95,
     "above": [
@@ -4783,6 +4809,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
     "age_observed",
     "observed_returns",
     "observed_ppm",
+    "horizon",
     "projected_ppm",
     "lower_ppm",
     "upper_ppm",
@@ -4795,10 +4822,13 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
     "rate_upper_ppm",
     "shape",
     "scale",
+    "t90",
+    "level",
+    "level_value",
+    "level_choice",
     "reference_ppm",
     "reference_upper_ppm",
     "method",
-    "level",
     "convergence",
     "status",
     "above_reference",
@@ -4811,6 +4841,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
       "age_observed": 12,
       "observed_returns": 137.0,
       "observed_ppm": 481.743,
+      "horizon": 20,
       "projected_ppm": 483.8911,
       "lower_ppm": 482.9457,
       "upper_ppm": 485.2529,
@@ -4823,10 +4854,13 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
       "rate_upper_ppm": 560.5871,
       "shape": 1.9266,
       "scale": 5.0,
+      "t90": 7.7115,
+      "level": "périmètre",
+      "level_value": "",
+      "level_choice": "périmètre : retenu (T90 7.7 trimestres à ± 4 %, recul 12, 3038 retours)",
       "reference_ppm": 463.4663,
       "reference_upper_ppm": 554.304,
       "method": "bayes empirique",
-      "level": "périmètre",
       "convergence": "sans échantillonnage",
       "status": "projetée",
       "above_reference": false,
@@ -4838,6 +4872,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
       "age_observed": 11,
       "observed_returns": 329.0,
       "observed_ppm": 469.5412,
+      "horizon": 20,
       "projected_ppm": 474.4607,
       "lower_ppm": 472.6211,
       "upper_ppm": 476.8545,
@@ -4850,10 +4885,13 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
       "rate_upper_ppm": 523.5757,
       "shape": 1.9266,
       "scale": 5.0,
+      "t90": 7.7115,
+      "level": "périmètre",
+      "level_value": "",
+      "level_choice": "périmètre : retenu (T90 7.7 trimestres à ± 4 %, recul 12, 3038 retours)",
       "reference_ppm": 463.4663,
       "reference_upper_ppm": 554.304,
       "method": "bayes empirique",
-      "level": "périmètre",
       "convergence": "sans échantillonnage",
       "status": "projetée",
       "above_reference": false,

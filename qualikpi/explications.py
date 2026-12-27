@@ -238,18 +238,24 @@ significative, avec au moins 5 retours.
 
     "tev_bayes": """
 **À quoi ça sert** : estimer le ppM qu'atteindra chaque cohorte de fabrication, alors que tous ses retours ne
-sont pas encore arrivés, avec une marge d'incertitude.
+sont pas encore arrivés, avec une marge d'incertitude (intervalle à 95 % par défaut).
 
-**Calcul** : le modèle sépare **combien** de pneus reviendront (une proportion `p`) et **quand** (délai de retour
-de loi de Weibull). Les pneus pas encore revenus sont pris en compte comme « reviendront plus tard, ou jamais ».
-Une cohorte récente, qui n'a que quelques mois de recul, est ramenée vers le niveau des autres cohortes du groupe
-tant qu'elle n'a pas assez de retours pour se distinguer.
+**Calcul** : le modèle sépare **combien** de pneus reviendront (une proportion `p`, propre à chaque cohorte du CAI)
+et **quand** (la courbe des délais de retour, une loi de Weibull). Les pneus pas encore revenus comptent comme
+« reviendront plus tard, ou jamais ».
 > Une cohorte de 2 trimestres avec 80 retours, alors qu'à cet âge on ne voit d'habitude que 15 % des retours →
-> projection ≈ 80 / 0,15 ≈ 530 retours à terme, ramenée un peu vers le niveau du groupe, avec un intervalle.
+> projection ≈ 80 / 0,15 ≈ 530 retours à terme, avec un intervalle.
 
-**Lecture** : une cohorte en rouge a un taux de retour nettement au-dessus de la variabilité habituelle entre
-cohortes. La colonne « méthode » dit si la projection a demandé un repli (ajustement qui ne converge pas, cohorte
-trop jeune) : la projection reste utilisable mais s'appuie davantage sur le groupe.
+**D'où vient la courbe des délais** : il faut du recul pour la connaître. Le KPI essaie, du plus large au plus fin,
+l'ensemble des données, le cluster, la sculpture puis le CAI, et garde le plus fin qui remplit trois conditions :
+assez de **recul** (au moins la moitié de l'âge auquel 90 % des retours sont arrivés, le T90), assez de
+**retours** (10 par défaut) et une courbe assez **précise** (T90 connu à ± 20 %). Un CAI qui démarre, avec 3
+trimestres de recul, prend donc la courbe de son cluster, mais garde son propre niveau de retours. La colonne
+« level_choice » explique le choix, niveau par niveau.
+
+**Lecture** : plein = observé, hachures = à venir, trait = intervalle. Rouge : taux nettement au-dessus de la
+variabilité habituelle entre cohortes du même CAI. La colonne « méthode » signale un repli (MCMC non convergé,
+cohorte trop jeune).
 """,
     "chain_ladder": """
 **À quoi ça sert** : estimer le ppM **final** des trimestres de fabrication récents, dont tous les retours ne sont

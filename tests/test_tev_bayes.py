@@ -144,9 +144,8 @@ def test_kpi_mois_par_reference_et_niveau_ensemble(q_petit):
     res = q.tev_bayes(by="reference", unit="M", horizon=36, confidence=0.9)
     t = res.table
     assert t["cohort"].str.match(r"^\d{4}-\d{2}$").all()
-    assert {"groupe", "ensemble"} >= set(t["level"])
-    if "ensemble" in set(t["level"]):
-        assert any("loi de l'ensemble" in w for w in res.warnings)
+    assert set(t["level"]) <= {"reference", "ensemble", "—"}
+    assert any("absent des données" in w for w in res.warnings)       # SCULPTURE_C / CLUSTER_RESULT absents
     assert res.params["confidence"] == 0.9
     # un intervalle à 90 % est plus étroit qu'à 99 %
     large = q.tev_bayes(by="reference", unit="M", horizon=36, confidence=0.99).table
@@ -164,6 +163,7 @@ def test_niveau_ensemble_pour_un_groupe_trop_petit(q_petit):
     res = q_petit.tev_bayes(by="reference", min_returns=10 ** 6)       # aucun groupe n'a assez de retours…
     assert res.table["projected_ppm"].isna().all()                     # …ni l'ensemble : projection impossible
     assert any("projection impossible" in w for w in res.warnings)
+    assert res.table["level_choice"].str.contains("refusé").all()
 
 
 def test_projection_existante_inchangee(q):
@@ -193,3 +193,65 @@ def test_mcmc_reel_une_cohorte():
     s = m.summary(20)
     assert s["ppm_lower"] <= s["ppm_median"] <= s["ppm_upper"]
     assert s["shape"] == FORME and s["scale"] == ECHELLE                # paramètres fixés : repli niveau groupe
+
+
+# ------------------------------------------------------------------ cascade de niveaux pour la loi de délai
+def _jeu_niveaux(seed=0):
+    """Cluster K1 : sculpture S1 (3 CAI de 5-6 ans) et sculpture S2 (1 CAI de 3 trimestres, qui retourne 2× plus)."""
+    rng = np.random.default_rng(seed)
+    cais = {"A1": ("S1", 0.004, 24), "A2": ("S1", 0.005, 24), "A3": ("S1", 0.004, 20), "B1": ("S2", 0.008, 3)}
+    ref = pd.Period("2026Q4")
+    lignes_r, lignes_p = [], []
+    for k, (cai, (sc, p, nq)) in enumerate(cais.items()):
+        for i in range(nq):
+            q = ref - i
+            n = int(rng.integers(20000, 30000))
+            counts = TEVModel.generate_returns(1.6, 10.0, p, i + 1, n, seed=1000 * k + i)
+            base = {"reference": cai, "SCULPTURE_C": sc, "CLUSTER_RESULT": "K1"}
+            lignes_p.append({"prod_date": q.start_time, "quantity": n, **base})
+            for a, nb in enumerate(counts):
+                if nb:
+                    lignes_r.append({"prod_date": q.start_time, "quantity": int(nb), **base,
+                                     "return_date": (q + a).start_time + pd.Timedelta(days=20)})
+    return QualityKPI(returns=pd.DataFrame(lignes_r), production=pd.DataFrame(lignes_p))
+
+
+@pytest.fixture(scope="module")
+def q_niv():
+    return _jeu_niveaux()
+
+
+def test_cai_recent_prend_la_loi_du_cluster(q_niv):
+    t = q_niv.tev_bayes(by="reference", ref_quarter="2026Q4").table
+    b1 = t[t["reference"] == "B1"]
+    assert (b1["level"] == "CLUSTER_RESULT").all() and (b1["level_value"] == "K1").all()
+    choix = b1["level_choice"].iloc[0]
+    assert "SCULPTURE_C S2 : refusé" in choix and "recul 3 <" in choix
+    assert (t[t["reference"] != "B1"]["level"] == "reference").all()   # CAI anciens : leur propre loi
+    # le niveau de retours reste celui du CAI : B1 (p = 0,8 %) au-dessus des A (0,4-0,5 %)
+    assert b1["projected_ppm"].median() > 1.4 * t[t["reference"] != "B1"]["projected_ppm"].median()
+    # et l'intervalle couvre la valeur vraie à 20 trimestres (0,8 % × F(20))
+    vrai = 0.008 * weibull_cdf(20, 10.0, 1.6) * 1e6
+    assert ((b1["lower_ppm"] <= vrai * 1.15) & (b1["upper_ppm"] >= vrai * 0.85)).all()
+
+
+def test_conditions_reglables(q_niv):
+    # recul exigé plus faible : la sculpture S2 (3 trimestres) reste refusée par la précision, pas par le recul
+    t = q_niv.tev_bayes(by="reference", ref_quarter="2026Q4", recul_min=0.1).table
+    choix = t[t["reference"] == "B1"]["level_choice"].iloc[0]
+    assert "SCULPTURE_C S2 : refusé" in choix and "recul 3 <" not in choix and "T90 à" in choix
+    # précision très exigeante : les CAI anciens remontent eux aussi
+    t2 = q_niv.tev_bayes(by="reference", ref_quarter="2026Q4", precision_max=0.001).table
+    assert (t2["level"] != "reference").all()
+    # niveaux au choix : PCP absent → ignoré avec un avertissement, la sculpture reste utilisée
+    r3 = q_niv.tev_bayes(by="reference", ref_quarter="2026Q4", levels=["SCULPTURE_C", "PCP"])
+    assert any("PCP" in w for w in r3.warnings) and r3.params["levels"] == ["SCULPTURE_C"]
+
+
+def test_horizon_auto_et_texte(q_niv):
+    res = q_niv.tev_bayes(by="reference", ref_quarter="2026Q4", horizon="auto")
+    t = res.table
+    assert (t["horizon"] == np.ceil(t["t90"])).all() and "maturité" in res.label
+    assert (q_niv.tev_bayes(by="reference", ref_quarter="2026Q4", horizon="12").table["horizon"] == 12).all()
+    with pytest.raises(ValueError):
+        q_niv.tev_bayes(horizon="bientôt")

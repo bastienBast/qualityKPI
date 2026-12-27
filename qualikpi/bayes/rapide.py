@@ -21,7 +21,7 @@ from scipy.optimize import minimize
 
 from .tev_model import weibull_cdf
 
-__all__ = ["Cohorte", "ajuster_weibull_commun", "prior_beta", "projeter_rapide"]
+__all__ = ["Cohorte", "ajuster_weibull_commun", "prior_beta", "projeter_rapide", "age_quantile", "incertitude_t90"]
 
 _GRILLE = np.logspace(-9, np.log10(0.999), 800)          # valeurs possibles de p (échelle log)
 
@@ -197,3 +197,19 @@ def projeter_rapide(cohortes: list[Cohorte], horizon: int, weib: dict, prior: di
                        "upper": hi.round(3).tolist()},
         })
     return sorties
+
+
+def age_quantile(q: float, shape: float, scale: float) -> float:
+    """Âge auquel la part ``q`` des retours (de ceux qui reviendront) est arrivée : q = 0,9 donne le T90."""
+    return float(scale * (-np.log(1 - q)) ** (1 / shape))
+
+
+def incertitude_t90(weib: dict, confidence: float = 0.95) -> float:
+    """Incertitude relative sur le T90 (demi-largeur de l'intervalle, ex. 0,2 = ± 20 %). Infinie sans courbure."""
+    if not weib or weib.get("cov") is None:
+        return float("inf")
+    from scipy.stats import norm
+    c = np.log(-np.log(0.1))
+    grad = np.array([-c / weib["shape"], 1.0])                     # log T90 = log échelle + c / forme
+    sd = float(np.sqrt(max(grad @ weib["cov"] @ grad, 0.0)))
+    return float(np.expm1(norm.ppf(0.5 + confidence / 2) * sd))

@@ -7,8 +7,9 @@
 Ces méthodes s'ajoutent aux méthodes existantes (``chain_ladder``, ``maturity_projection``…) sans les remplacer :
 elles sont exposées par le KPI ``tev_bayes``.
 """
-from .rapide import Cohorte, ajuster_weibull_commun, prior_beta, projeter_rapide
+from .rapide import Cohorte, age_quantile, ajuster_weibull_commun, incertitude_t90, prior_beta, projeter_rapide
 from .tev_model import PRIORS_AUTORISES, TEVModel, beta_fitter, bernard_cdf, lognormal_fitter, weibull_cdf
 
 __all__ = ["TEVModel", "PRIORS_AUTORISES", "weibull_cdf", "bernard_cdf", "beta_fitter", "lognormal_fitter",
-           "Cohorte", "ajuster_weibull_commun", "prior_beta", "projeter_rapide"]
+           "Cohorte", "ajuster_weibull_commun", "prior_beta", "projeter_rapide", "age_quantile",
+           "incertitude_t90"]

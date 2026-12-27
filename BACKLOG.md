@@ -48,7 +48,7 @@ En parallèle (déjà en cours) :
 9. [W] Suivi des alertes (fonctionnement à définir) — M. Donne les statuts dont dépendent la boucle de retour et
    l'amélioration du modèle A.
 10. Modèle B : survie / projection des retours à venir (données censurées), branché comme variable du modèle A
-    — L. Point de départ : reprise du TEVModel bayésien de bibeye (section « Projection TEV bayésienne »).
+    — L. **Commencé** : KPI `tev_bayes` (0.11.0 / 0.12.0, section « Projection TEV bayésienne »).
     Inclut « prédire avant les retours » à partir de la fabrication. *Dépend de* : 4, 7.
 
 ### P2 — Valorisation
@@ -180,8 +180,11 @@ En parallèle (déjà en cours) :
 - **Fait (0.11.0)** : KPI `tev_bayes` (module `qualikpi.bayes`) : `TEVModel` corrigé (méthode `mcmc`) et Bayes
   empirique (méthode `rapide`, par défaut), unité mois / trimestre, intervalles, repli automatique (forme /
   échelle du groupe, puis méthode rapide ; loi de l'ensemble pour un groupe trop petit). Ajouté sans modifier
-  `chain_ladder` ni `maturity_projection`. Reste : comparaison sur le banc d'évaluation, branchement dans les KPI
-  et l'alerting après validation, hiérarchie complète en MCMC.
+  `chain_ladder` ni `maturity_projection`. **0.12.0** : cascade de niveaux pour la loi de délai (CAI → sculpture
+  → cluster par défaut, PCP possible → ensemble ; conditions recul ≥ 0,5 × T90 du niveau du dessus, ≥ 10 retours,
+  T90 à ± 20 %, toutes réglables), `horizon="auto"` (T90). Reste : comparaison sur le banc d'évaluation,
+  branchement dans les KPI et l'alerting après validation (seuils dans `alert_param_v2`), hiérarchie complète en
+  MCMC, niveau habituel d'un CAI tout neuf (comparaison à sa sculpture).
 - **Étapes** :
   1. reprise telle quelle (corrigée) comme méthode de projection du cadre commun ; triangle construit par
      qualikpi depuis Oracle (date de fabrication, âge, production), unité en paramètre (mois ou trimestre, même
