@@ -64,6 +64,29 @@ Idées validées, pas encore planifiées. Une section par sujet ; l'ordre ne fix
 - Garde-fous : matières toujours ensemble (non séparables) signalées comme telles ; volume minimal par matière.
 - Intégration : nouvelle section de `analyse_cgl` et KPI dédié, affichés dans la page CGL de la webapp.
 
+## Uniformiser les prédictions de la librairie
+
+- **Constat** : plusieurs façons de prédire coexistent déjà, chacune avec ses entrées et ses sorties :
+  `chain_ladder` (kpis/analyses.py), `maturity_projection` (kpis/field.py), `projections_iqle` (maturite.py),
+  projection IQLE (kpis/rates.py), projection TEV (viz.py), projection de l'alerting (alerting/preparation.py).
+  S'y ajouteront le moteur bayésien, le gradient boosting de survie et le classifieur sur les actions.
+- **But** : un cadre commun, pour comparer les méthodes, choisir la meilleure par segment et les brancher
+  partout (KPI, bilans, alerting, webapp, agent) sans code spécifique.
+- **Deux familles, chacune avec un contrat unique** :
+  - **projection** (combien de retours restent à venir, quand) : entrées = retours, exposition (ventes ou
+    production), date de référence, horizon, maille ; sortie = table standard par maille × horizon avec
+    estimation centrale et intervalle (P10 / P50 / P90), méthode et paramètres en métadonnées ;
+  - **score** (probabilité d'une dérive ou d'une action) : sortie = probabilité calibrée + explication
+    (contributions des variables) ;
+- **Registre des méthodes** (comme `@kpi`) : chaque méthode s'enregistre et devient disponible dans les KPI,
+  l'alerting (`METHOD` dans `alert_param_v2`) et l'agent.
+- **Banc d'évaluation commun** : rejeu dans le temps identique pour toutes les méthodes (données disponibles à
+  la date seulement), métriques communes (erreur, couverture réelle des intervalles, calibration, avance sur
+  les actions) ; choix de la méthode par segment sur ces résultats, combinaison possible.
+- **Stockage** : un format de table unique pour les sorties calculées en hebdomadaire, lu par la webapp.
+- **Ordre** : définir les contrats et le banc d'évaluation, y faire entrer les méthodes existantes sans changer
+  leurs résultats (tests de non-régression), puis ajouter bayésien, survie et classifieur dans ce cadre.
+
 ## Agent qualikpi dans Dataiku (Agent Hub)
 
 - **Contexte** : un agent semantic model existe déjà dans Dataiku (il interroge les tables selon la question).
