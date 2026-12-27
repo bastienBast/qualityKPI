@@ -48,7 +48,8 @@ En parallèle (déjà en cours) :
 9. [W] Suivi des alertes (fonctionnement à définir) — M. Donne les statuts dont dépendent la boucle de retour et
    l'amélioration du modèle A.
 10. Modèle B : survie / projection des retours à venir (données censurées), branché comme variable du modèle A
-    — L. Inclut « prédire avant les retours » à partir de la fabrication. *Dépend de* : 4, 7.
+    — L. Point de départ : reprise du TEVModel bayésien de bibeye (section « Projection TEV bayésienne »).
+    Inclut « prédire avant les retours » à partir de la fabrication. *Dépend de* : 4, 7.
 
 ### P2 — Valorisation
 11. Moteur bayésien : projection TEV et COHORTE — M. *Dépend de* : 7, 8.
@@ -155,6 +156,39 @@ En parallèle (déjà en cours) :
 - **Stockage** : un format de table unique pour les sorties calculées en hebdomadaire, lu par la webapp.
 - **Ordre** : définir les contrats et le banc d'évaluation, y faire entrer les méthodes existantes sans changer
   leurs résultats (tests de non-régression), puis ajouter bayésien, survie et classifieur dans ce cadre.
+
+## Projection TEV bayésienne : reprise du TEVModel (bibeye)
+
+- **Existant** : `TEVModel` (PyMC 5) de bibeye, utilisé pour les projections. Modèle de sous-population défectueuse
+  avec censure : proportion `p` de pneus qui reviendront un jour, délai de retour en loi de Weibull (forme,
+  échelle, décalage optionnel) ; vraisemblance = retours par période (censure par intervalle) + pneus pas encore
+  revenus log(1 − p·F(hindsight)). Prédiction : retours passés + n_production · p · (F(âge) − F(hindsight)),
+  intervalle à partir de l'échantillon a posteriori.
+- **Usage actuel** (script par CAI) : triangle cohorte de fabrication × âge lu depuis un Excel (extraction
+  retours `BI1_F_CLIENT_RETURN` + production `BI1_F_PRODUCTION`), un modèle par cohorte, priors uniformes,
+  `hindsight = 17 − i`, 4 chaînes × (8 000 + 8 000) itérations ; sortie PPM cumulé à 20 périodes et paramètres
+  Weibull avec intervalle à 95 %. Unité au choix (mois ou trimestre), retours et production au même niveau.
+- **Points à corriger lors de la reprise** :
+  - script : `returns.drop(['Production'], axis=1)` non réaffecté → la colonne Production reste dans les retours ;
+    `hindsight` à calculer depuis les dates (pas `17 − i`) ;
+  - `fit(approx=True)` fait `return NotImplementedError` (au lieu de `raise`) ; `pm.Metropolis` reçoit
+    `target_accept` / `max_treedepth` (refusés) ; `coarse_fit` : variable `test` non définie si résidus non vides ;
+    priors en texte passés à `eval()` (remplacer par des fonctions autorisées) ;
+  - `utils` : `kaplan_meier_cdf` = rangs médians de Bernard, mode `sample` faux (`argsort` ≠ rang) ;
+    `beta_fitter` sans garde-fou (variance nulle, paramètres négatifs) ; fonctions PyMC 2/3 mortes
+    (`plot_pymc_stochastic_pdf`, `evaluate_pymc_stochastic_pdf`, `plot_aggregated_returns`).
+- **Étapes** :
+  1. reprise telle quelle (corrigée) comme méthode de projection du cadre commun ; triangle construit par
+     qualikpi depuis Oracle (date de fabrication, âge, production), unité en paramètre (mois ou trimestre, même
+     unité pour cohortes et âges) ; sortie P10 / P50 / P90 par cohorte et horizon ; échantillonnage allégé
+     (4 × 1 000 + 1 000) ;
+  2. comparaison au chain-ladder sur le banc d'évaluation (rejeu : couverture réelle des intervalles à 95 %) ;
+  3. version hiérarchique : forme et échelle Weibull communes aux cohortes d'un CAI, `p` par cohorte tirée vers
+     celle des cohortes anciennes → un modèle par CAI au lieu d'un par cohorte, cohortes récentes stabilisées ;
+     puis regroupement des CAI par sculpture ; échantillonneur nutpie / NumPyro (GPU possible).
+- **Rattachement** : c'est le modèle B (survie, données censurées) et la partie TEV du moteur bayésien.
+  *Dépend de* : « Uniformiser les prédictions » (contrat projection). *Alimente* : variable « retours à venir »
+  du modèle A.
 
 ## Agent qualikpi dans Dataiku (Agent Hub)
 
