@@ -4,48 +4,72 @@ Idées validées, pas encore planifiées. Le détail de chaque sujet est dans sa
 est fixé par la liste « Priorités » ci-dessous (qualikpi et webapp ATB ensemble, [W] = webapp).
 Effort : S = quelques jours, M = quelques semaines, L = plus d'un mois.
 
-## Priorités (27/12/2026)
+## Priorités (mise à jour du 27/12/2026 : algorithme prédictif sur les actions en urgence)
 
-### P0 — Gains rapides
-1. Alerting v2 en parallèle de la v1 dans Dataiku — S. Scénario hebdomadaire qui écrit la table d'alertes v2 ;
+### P0 — Urgent : algorithme prédictif appris sur les actions (modèle A)
+Détail dans « Apprendre des actions passées (ML) » et « Rejeu historique et actions ». Étapes dans l'ordre :
+
+1. **Exploration de la base d'actions** — S. Structure, taux de remplissage par colonne, nombre de lignes
+   exploitables. Champs indispensables : périmètre (CAI ou sculpture, zone, RD) et date de début ; la cause et
+   le résultat ne sont pas bloquants pour un premier modèle. Décide la maille (ex. CAI × zone × RD × mois) et
+   l'horizon N de l'étiquette.
+   *Dépend de* : accès à la structure de la base d'actions.
+2. **Jeu d'apprentissage** (module `qualikpi/apprentissage`, `pip install qualikpi[ml]`) — M. Une ligne par
+   périmètre × mois ; variables calculées uniquement avec les données disponibles à la date (taux rapportés à
+   l'exposition, maturité du parc, IQLE, pente TEV, Z Delta N, CUSUM, émergence, mix pays / kilométrage, usine,
+   CGL…) ; étiquette « action dans les N mois » ; N derniers mois exclus de l'entraînement (censure de
+   l'étiquette). Construction des agrégats côté Oracle (SQL) ou Polars, pas en pandas.
+   *Dépend de* : 1.
+3. **Référence à battre : rejeu minimal des algorithmes existants** sur la même grille (Delta N v1 et v2,
+   CUSUM) : part des actions précédées d'une alerte, avance — S, en parallèle de 2 (mêmes données).
+   *Dépend de* : 1 ; partage le code de 2.
+4. **Modèle A** — M. Gradient boosting (LightGBM ; XGBoost ou CatBoost si GPU), découpage dans le temps,
+   déséquilibre des classes, probabilités calibrées, explications SHAP ; un modèle global d'abord, découpage par
+   segment seulement si l'exploration le justifie ; comparaison à 3 ; modèle en « saved model » Dataiku.
+   *Dépend de* : 2 et 3.
+5. **Algorithme `PREDICTION` dans l'alerting v2**, en parallèle dans Dataiku comme le reste de la v2 — S.
+   Seuil de probabilité et minimum de retours dans `alert_param_v2`, scoring hebdomadaire, réentraînement
+   planifié avec validation à la main. Nécessite le contrat « score » minimal (probabilité + explication) du
+   chantier « Uniformiser les prédictions », pas le chantier complet.
+   *Dépend de* : 4.
+
+En parallèle (déjà en cours) :
+6. Alerting v2 en parallèle de la v1 dans Dataiku — S. Scénario hebdomadaire qui écrit la table d'alertes v2 ;
    comparaison semaine par semaine avec la v1 (alertes communes, perdues, nouvelles) pour calibrer et valider.
    Une fois validée : passage en production (écriture depuis Dataiku ou job Talend, à décider), puis seulement
    [W] branchement dans la webapp (BOARD_V2, RULE_V2, algorithmes déclenchés, Z).
-2. [W] Petits points : CAI sans retours dans « Tous les CAI », Niveau / PCP dans le bandeau, curseur de dates
-   limité aux mois communs — S.
-3. Mise en cache de la PROJECTION — S.
 
-### P1 — Fondations à fort gain
-4. Uniformiser les prédictions (contrats, registre, banc d'évaluation) — M. Prérequis du bayésien, de la survie
-   et du ML : sans lui, chaque nouvelle méthode ajoute un format de plus et ne se compare pas aux autres.
-5. Moteur bayésien : Delta N `BAYES` d'abord (Bayes empirique), rejeu de la recette FIXE / STAT / BAYES — M.
-   Moins de fausses alertes sur les petits volumes, gain direct sur l'alerting.
-6. [W] Suivi des alertes (fonctionnement à définir) — M. Donne les statuts dont dépendent la boucle de retour et
-   l'apprentissage.
-7. Rejeu historique et actions : alertes à temps ? — M, dès que la structure de la base d'actions est connue.
-   Mesure ce que vaut l'alerting (part des actions précédées d'une alerte, avance), justifie la v2 et sert de
-   référence à battre pour le ML.
+### P1 — Fondations
+7. Uniformiser les prédictions (contrats, registre, banc d'évaluation) — M. Le contrat « score » est fait en 5 ;
+   reste le contrat « projection », le registre et le banc commun, avec les méthodes existantes sans changer
+   leurs résultats. *Prérequis de* : 8, 10, 11.
+8. Moteur bayésien : Delta N `BAYES` d'abord (Bayes empirique), rejeu de la recette FIXE / STAT / BAYES — M.
+   *Dépend de* : 7.
+9. [W] Suivi des alertes (fonctionnement à définir) — M. Donne les statuts dont dépendent la boucle de retour et
+   l'amélioration du modèle A.
+10. Modèle B : survie / projection des retours à venir (données censurées), branché comme variable du modèle A
+    — L. Inclut « prédire avant les retours » à partir de la fabrication. *Dépend de* : 4, 7.
 
 ### P2 — Valorisation
-8. Moteur bayésien : projection TEV et COHORTE — M (gros gain sur les CAI récents).
-9. Agent qualikpi dans Dataiku (chargement par périmètre, instructions, questions de test) — M ;
-   puis [W] assistant avec prompts préparés — S une fois l'agent prêt.
-10. [W] Actions sur les graphes et indicateur « à temps » — S une fois le rejeu fait.
-11. Boucle de retour (calibration des seuils) — S/M une fois rejeu et statuts disponibles.
-12. Valoriser en euros — S si un coût de garantie par retour existe ; classe les alertes par enjeu.
+11. Moteur bayésien : projection TEV et COHORTE — M. *Dépend de* : 7, 8.
+12. Rejeu historique complet et indicateur « action assez tôt ? » (délai, retours en excès, pneus fabriqués
+    depuis le début de la dérive, vue d'ensemble) — S/M. *Dépend de* : 3.
+13. [W] Actions sur les graphes et indicateur « à temps » — S. *Dépend de* : 12.
+14. Boucle de retour (calibration des seuils) — S/M. *Dépend de* : 9, 12.
+15. Agent qualikpi dans Dataiku (chargement par périmètre, instructions, questions de test) — M ;
+    puis [W] assistant avec prompts préparés — S. *Dépend de* : l'agent pour l'assistant.
+16. Valoriser en euros — S si un coût de garantie par retour existe ; classe les alertes par enjeu.
+17. [W] Petits points : CAI sans retours dans « Tous les CAI », Niveau / PCP dans le bandeau, curseur de dates
+    limité aux mois communs — S.
+18. Mise en cache de la PROJECTION — S.
 
-### P3 — Apprentissage (après le rejeu)
-13. Modèle A : classifieur sur les actions (gradient boosting), comparé au rejeu — L.
-14. Modèle B : survie / projection des retours à venir, branché dans A — L. Inclut « prédire avant les retours »
-    à partir de la fabrication.
-15. [W] Vue CAI à 360° — M (plus riche une fois alertes v2, actions et prédictions disponibles).
-
-### P4 — Plus tard
-16. CGL : de l'association vers la cause — M.
-17. COHORTE en mode taux avec la production — S.
-18. Recherche de cause automatique, cas similaires / [W] base de connaissances, [W] agent qui mène l'enquête — L.
-19. Données non structurées (photos, textes), simulation « et si » — L.
-
+### P3 — Plus tard
+19. [W] Vue CAI à 360° — M (plus riche une fois alertes v2, actions et prédictions disponibles).
+20. CGL : de l'association vers la cause — M.
+21. COHORTE en mode taux avec la production — S.
+22. Recherche de cause automatique, cas similaires / [W] base de connaissances, [W] agent qui mène l'enquête
+    — L. *Dépend de* : 2, 4.
+23. Données non structurées (photos, textes), simulation « et si » — L.
 
 ## Alerting : boucle de retour (calibration des seuils)
 
@@ -245,7 +269,8 @@ Effort : S = quelques jours, M = quelques semaines, L = plus d'un mois.
   boosting apprend une règle à partir des données. Même jeu de données, questions complémentaires.
 - **Sorties du rejeu = variables du modèle** : Z Delta N, CUSUM, émergence… calculés au rejeu entrent comme
   variables du modèle prédictif, qui apprend quand faire confiance à chaque algorithme.
-- **Ordre** : 1) rejeu historique + indicateur « action assez tôt ? » ; 2) modèle prédictif, comparé au rejeu.
+- **Ordre** : rejeu minimal (référence à battre) en même temps que le jeu d'apprentissage, puis modèle
+  prédictif ; rejeu complet et indicateur « action assez tôt ? » ensuite (voir Priorités).
 - **Indicateur « action assez tôt ? »** par action :
   - date de première détection possible = premier mois où un algorithme devient significatif au rejeu ;
   - délai de réaction = date de l'action − date de première détection ; « à temps » si sous un délai cible
