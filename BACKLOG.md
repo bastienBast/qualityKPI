@@ -145,3 +145,26 @@ Idées validées, pas encore planifiées. Une section par sujet ; l'ordre ne fix
   non).
 - **Usage dans la webapp** : alertes `PREDICTION` avec leurs explications, base de connaissances (cas
   similaires), agent qui mène l'enquête.
+
+## Rejeu historique et actions : alertes à temps ?
+
+- **Socle commun** : rejouer les algorithmes d'alerte mois par mois sur l'historique, avec uniquement les données
+  disponibles à chaque date, et rapprocher le résultat de la base d'actions (périmètre + date de début requis).
+  Même jeu de données (périmètre × mois, étiquette action) que le modèle prédictif : construit une fois, sert
+  aux deux.
+- **Évaluation des algorithmes existants** (Delta N v1, v2 STAT / FIXE, CUSUM, émergence…) :
+  - part des actions précédées d'une alerte (dérives détectées) et avance de l'alerte sur l'action ;
+  - alertes sans action (à qualifier : fausse alerte ou dérive non traitée) ;
+  - comparaison des systèmes (« la v2 aurait vu cette dérive 3 mois plus tôt que la v1 ») ;
+  - sert aussi à calibrer les seuils (boucle de retour) avec l'historique des actions, sans attendre les statuts
+    de la webapp ; et de **référence à battre** pour le modèle prédictif.
+- **Indicateur « action assez tôt ? »** par action :
+  - date de première détection possible = premier mois où un algorithme devient significatif au rejeu ;
+  - délai de réaction = date de l'action − date de première détection ; « à temps » si sous un délai cible
+    (paramètre, ex. 2 mois) ;
+  - retours en excès accumulés pendant ce délai (coût du retard, plus tard en euros) ;
+  - pneus fabriqués entre le début de la dérive (rupture par mois de fabrication) et l'action.
+- **Vue d'ensemble** : délai médian, part des actions à temps, évolution par année et par système d'alerte.
+- **Graphes** : marqueur de la date d'action (ligne verticale + infobulle action / cause / responsable si
+  renseignés) dans les figures à axe de temps : retours mensuels, CUSUM, TEV et projection, évolution IQLE,
+  rupture par mois de fabrication (écart début de dérive → action visible).
