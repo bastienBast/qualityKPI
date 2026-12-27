@@ -120,6 +120,21 @@ Idées validées, pas encore planifiées. Une section par sujet ; l'ordre ne fix
   CUSUM, émergence de codes défaut, mix par pays / kilométrage, usine, CGL et matières, âge du produit…
 - **Modèle** : gradient boosting (LightGBM) ; découpage **dans le temps** (entraînement sur le passé, test sur la
   période la plus récente) ; déséquilibre des classes à gérer (peu de positifs) ; probabilités calibrées.
+- **Censure (indispensable dès le premier modèle)** :
+  - censure des pneus (pas encore revenus ou jamais) : variables en taux rapportés à l'exposition, maturité du
+    parc (âge, distribution des âges vendus), projection des retours à venir (chain-ladder, projection TEV)
+    comme variable ;
+  - censure de l'étiquette : les N derniers mois ne sont pas encore étiquetables (une action peut encore venir) →
+    exclus de l'entraînement, seulement scorés.
+- **Deux modèles complémentaires** :
+  - **modèle A, classifieur sur les actions** (gradient boosting) : apprend des situations passées où les
+    retours déjà arrivés ont déclenché une action ; prédit si une nouvelle action se profile ;
+  - **modèle B, survie / projection** (données censurées) : prédit combien de retours restent à venir sur une
+    population et quand ; gradient boosting de survie possible (XGBoost `survival:cox` ou `survival:aft`,
+    scikit-survival `GradientBoostingSurvivalAnalysis` ; pas d'équivalent natif LightGBM) ; rejoint la
+    projection TEV et le moteur bayésien ;
+  - la projection du modèle B entre comme variable du modèle A, qui peut alors alerter sur les retours attendus
+    et pas seulement sur ceux déjà arrivés.
 - **Limites à garder en tête** : « pas d'action » ne veut pas dire « pas de dérive » (étiquettes imparfaites) ;
   les actions passées dépendent de ce que l'ancien système d'alerte montrait (biais) ; expliquer chaque
   prédiction (contributions des variables, SHAP) pour que l'alerte soit exploitable.
