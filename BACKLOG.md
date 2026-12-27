@@ -7,8 +7,10 @@ Effort : S = quelques jours, M = quelques semaines, L = plus d'un mois.
 ## Priorités (27/12/2026)
 
 ### P0 — Gains rapides
-1. [W] Brancher l'alerting v2 dans la webapp (BOARD_V2, RULE_V2, algorithmes déclenchés, Z) — S. La v2 est
-   validée en recette mais invisible pour les utilisateurs tant qu'elle n'est pas affichée.
+1. Alerting v2 en parallèle de la v1 dans Dataiku — S. Scénario hebdomadaire qui écrit la table d'alertes v2 ;
+   comparaison semaine par semaine avec la v1 (alertes communes, perdues, nouvelles) pour calibrer et valider.
+   Une fois validée : passage en production (écriture depuis Dataiku ou job Talend, à décider), puis seulement
+   [W] branchement dans la webapp (BOARD_V2, RULE_V2, algorithmes déclenchés, Z).
 2. [W] Petits points : CAI sans retours dans « Tous les CAI », Niveau / PCP dans le bandeau, curseur de dates
    limité aux mois communs — S.
 3. Mise en cache de la PROJECTION — S.
