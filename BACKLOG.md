@@ -1,6 +1,49 @@
 # Backlog qualikpi
 
-Idées validées, pas encore planifiées. Une section par sujet ; l'ordre ne fixe pas de priorité.
+Idées validées, pas encore planifiées. Le détail de chaque sujet est dans sa section ; l'ordre de réalisation
+est fixé par la liste « Priorités » ci-dessous (qualikpi et webapp ATB ensemble, [W] = webapp).
+Effort : S = quelques jours, M = quelques semaines, L = plus d'un mois.
+
+## Priorités (27/12/2026)
+
+### P0 — Gains rapides
+1. [W] Brancher l'alerting v2 dans la webapp (BOARD_V2, RULE_V2, algorithmes déclenchés, Z) — S. La v2 est
+   validée en recette mais invisible pour les utilisateurs tant qu'elle n'est pas affichée.
+2. [W] Petits points : CAI sans retours dans « Tous les CAI », Niveau / PCP dans le bandeau, curseur de dates
+   limité aux mois communs — S.
+3. Mise en cache de la PROJECTION — S.
+
+### P1 — Fondations à fort gain
+4. Uniformiser les prédictions (contrats, registre, banc d'évaluation) — M. Prérequis du bayésien, de la survie
+   et du ML : sans lui, chaque nouvelle méthode ajoute un format de plus et ne se compare pas aux autres.
+5. Moteur bayésien : Delta N `BAYES` d'abord (Bayes empirique), rejeu de la recette FIXE / STAT / BAYES — M.
+   Moins de fausses alertes sur les petits volumes, gain direct sur l'alerting.
+6. [W] Suivi des alertes (fonctionnement à définir) — M. Donne les statuts dont dépendent la boucle de retour et
+   l'apprentissage.
+7. Rejeu historique et actions : alertes à temps ? — M, dès que la structure de la base d'actions est connue.
+   Mesure ce que vaut l'alerting (part des actions précédées d'une alerte, avance), justifie la v2 et sert de
+   référence à battre pour le ML.
+
+### P2 — Valorisation
+8. Moteur bayésien : projection TEV et COHORTE — M (gros gain sur les CAI récents).
+9. Agent qualikpi dans Dataiku (chargement par périmètre, instructions, questions de test) — M ;
+   puis [W] assistant avec prompts préparés — S une fois l'agent prêt.
+10. [W] Actions sur les graphes et indicateur « à temps » — S une fois le rejeu fait.
+11. Boucle de retour (calibration des seuils) — S/M une fois rejeu et statuts disponibles.
+12. Valoriser en euros — S si un coût de garantie par retour existe ; classe les alertes par enjeu.
+
+### P3 — Apprentissage (après le rejeu)
+13. Modèle A : classifieur sur les actions (gradient boosting), comparé au rejeu — L.
+14. Modèle B : survie / projection des retours à venir, branché dans A — L. Inclut « prédire avant les retours »
+    à partir de la fabrication.
+15. [W] Vue CAI à 360° — M (plus riche une fois alertes v2, actions et prédictions disponibles).
+
+### P4 — Plus tard
+16. CGL : de l'association vers la cause — M.
+17. COHORTE en mode taux avec la production — S.
+18. Recherche de cause automatique, cas similaires / [W] base de connaissances, [W] agent qui mène l'enquête — L.
+19. Données non structurées (photos, textes), simulation « et si » — L.
+
 
 ## Alerting : boucle de retour (calibration des seuils)
 
@@ -15,7 +58,7 @@ Idées validées, pas encore planifiées. Une section par sujet ; l'ordre ne fix
 - Prérequis : assez d'alertes qualifiées par périmètre ; sinon, mise en commun au niveau supérieur
   (cluster → catégorie TB → ligne produit).
 
-## PRIORITAIRE — Moteur bayésien hiérarchique (transverse)
+## Moteur bayésien hiérarchique (transverse)
 
 - **But** : un module commun (`qualikpi/bayes`) qui estime un taux ou une part par groupe en combinant les niveaux
   CAI → cluster → catégorie TB → ligne produit (« partage d'information » : un petit groupe est ramené vers son
