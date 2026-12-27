@@ -108,26 +108,40 @@ Idées validées, pas encore planifiées. Une section par sujet ; l'ordre ne fix
 - **Valoriser en euros** : ajouter le coût de garantie pour classer les alertes par enjeu financier, pas
   seulement en sigma.
 
-## Apprendre des actions passées (ML)
+## Apprendre des actions passées (ML) → algorithme d'alerte prédictif
 
-- **Donnée de départ** : la base où sont enregistrées les actions menées suite aux dérives. Chaque action sert
-  d'étiquette : alerte suivie d'une action = dérive confirmée ; alerte sans action = probablement non.
-- **Emplacement** : dans qualikpi, module `qualikpi/apprentissage` avec dépendances en option
-  (`pip install qualikpi[ml]`), pour garder la librairie légère. Entraînement et stockage des modèles dans un
-  projet Dataiku. Un repo séparé seulement si le deep learning ou les modèles deviennent lourds.
-- **Étapes selon le volume de cas** :
-  1. dès quelques dizaines de cas : **recherche de cas similaires** (signature de la dérive : RD, zone, type de
-     vie, profil de kilométrage, usine, CGL et matières, forme de la courbe TEV, algorithmes déclenchés) ;
-     pour une nouvelle alerte, les cas passés les plus proches, les actions menées et leur résultat ;
-     explicable ;
-  2. quelques centaines de cas positifs : **classifieur** (gradient boosting, LightGBM) de la probabilité
-     qu'une alerte mène à une action ; même travail que la boucle de retour ;
-  3. plusieurs centaines à milliers de cas avec cause codifiée : **classifieur de catégorie de cause**
-     (matière, process, usine, usage client…) pour orienter l'enquête.
-- **Deep learning** : seulement via des modèles déjà entraînés (embeddings des photos, comme l'agent DOVE, et
-  des textes : commentaires des retours, descriptions d'actions), pour enrichir la recherche de cas similaires.
-  Pas d'entraînement d'un réseau à partir de zéro avec peu de cas.
-- **À vérifier dans la base d'actions** : nombre de lignes ; lien de chaque action à l'alerte ou au périmètre de
-  départ (CAI ou sculpture, zone, RD, date) ; cause dans une liste fermée plutôt qu'en texte libre ; résultat de
-  l'action (efficace ou non), aussi utile pour la vérification d'efficacité.
-- **Usage dans la webapp** : alimente la base de connaissances (cas similaires) et l'agent qui mène l'enquête.
+- **Principe** : entraîner un modèle sur les données brutes (retours, ventes, production, référentiels), mises en
+  relation avec la base d'actions menées suite aux dérives ; une fois entraîné, il devient un nouvel algorithme
+  d'alerte qui **prédit** les dérives (pas seulement les alertes existantes).
+- **Unité d'observation** (à décider) : par exemple CAI × zone × RD × mois (ou sculpture, CGL, usine).
+- **Étiquette** : une action a démarré sur ce périmètre dans les N mois suivants (N à décider).
+- **Variables** : calculées par qualikpi uniquement avec les données disponibles à la date de l'observation
+  (pas de fuite d'information) : volumes et taux sur plusieurs fenêtres, IQLE, pente du TEV, Z Delta N,
+  CUSUM, émergence de codes défaut, mix par pays / kilométrage, usine, CGL et matières, âge du produit…
+- **Modèle** : gradient boosting (LightGBM) ; découpage **dans le temps** (entraînement sur le passé, test sur la
+  période la plus récente) ; déséquilibre des classes à gérer (peu de positifs) ; probabilités calibrées.
+- **Limites à garder en tête** : « pas d'action » ne veut pas dire « pas de dérive » (étiquettes imparfaites) ;
+  les actions passées dépendent de ce que l'ancien système d'alerte montrait (biais) ; expliquer chaque
+  prédiction (contributions des variables, SHAP) pour que l'alerte soit exploitable.
+- **Usage en alerting** : nouvel algorithme `PREDICTION` dans l'alerting v2, à côté des autres ; seuil de
+  probabilité et minimum de retours dans `alert_param_v2` ; dédoublonnage par algorithme comme les autres.
+- **Répartition** :
+  - GitLab (qualikpi, module `qualikpi/apprentissage`, dépendances en option `pip install qualikpi[ml]`) :
+    construction des variables et des étiquettes, code d'entraînement, configuration des hyperparamètres de
+    départ ; mêmes fonctions à l'entraînement et en production ;
+  - Dataiku : modèle entraîné en « saved model » (versions, métriques, hyperparamètres, retour arrière),
+    suivi des essais ; un repo séparé seulement si les modèles deviennent lourds.
+- **Circuit Dataiku** : 1) recette de préparation (qualikpi construit une ligne par observation, jointure avec
+  la base d'actions) ; 2) entraînement (code LightGBM ou ML visuel) vers le saved model ; 3) scoring
+  hebdomadaire avec le run d'alerting, résultat dans une table lue par la webapp ; 4) scénario de
+  réentraînement mensuel ou trimestriel, comparaison avec la version en place, **mise en production validée
+  à la main**.
+- **Recherche de cas similaires** (complément, dès quelques dizaines d'actions) : pour une dérive, retrouver
+  les cas passés les plus proches, les actions menées et leur résultat ; enrichie par des embeddings déjà
+  entraînés (photos comme l'agent DOVE, textes des retours et des actions). Pas de réseau entraîné à partir de
+  zéro avec peu de cas.
+- **À vérifier dans la base d'actions** : nombre de lignes ; lien de chaque action au périmètre (CAI ou
+  sculpture, zone, RD) et à une date de début ; cause dans une liste fermée ; résultat de l'action (efficace ou
+  non).
+- **Usage dans la webapp** : alertes `PREDICTION` avec leurs explications, base de connaissances (cas
+  similaires), agent qui mène l'enquête.
