@@ -246,10 +246,10 @@ def test_constant_exposure_month_granularity(synth):
 @pytest.mark.parametrize("name", ["iqle", "law_l", "tev", "constant_exposure"])
 def test_registered_and_serializable(synth, name):
     assert name in synth.available
-    res = synth.compute(name)
+    res = synth.compute(name, **({"by": "reference"} if name == "law_l" else {}))
     json.dumps(res.to_dict())
     json.dumps(res.to_plotly_dict())
-    assert res.plot_spec()["kind"] in ("bar", "line", "scatter", "tev")
+    assert res.plot_spec()["kind"] in ("bar", "line", "scatter", "tev", "law_l")
 
 
 def test_column_mapping_atb_names():
@@ -566,3 +566,66 @@ def test_compare_tev_global_ignores_years_without_volume():
     b.table = pd.concat([b2[b2["cohort_year"] == b2["cohort_year"].min()].assign(cohort_year=2019, exposure=np.nan,
                                                                                cum_ppm=np.nan), b2])
     assert compare_tev(a, b).meta["global_ratio"] == pytest.approx(base)
+
+
+# ------------------------------------------------------------------ graphe loi L (format ATB)
+def test_law_l_graphe_log_log_et_surlignage(synth):
+    res = synth.law_l(by="reference", ref_quarter="2025Q4", exposure="production", sales_threshold=0)
+    fig = res.to_plotly_dict()
+    points, moyenne, trois_sigma = fig["data"][:3]
+    assert [t["name"] for t in fig["data"][3:]] == [points["name"]]   # légende : pas d'entrée jaune par défaut
+    assert fig["layout"]["xaxis"]["type"] == "log" and fig["layout"]["yaxis"]["type"] == "log"
+    assert fig["layout"]["xaxis"]["title"]["text"] == "IQLP (ppM)"
+    assert moyenne["name"] == "Droite des moyennes" and trois_sigma["line"]["dash"] == "dash"
+    # une bulle par élément du périmètre (retours et ppM > 0), numérotée par son rang
+    t = res.table
+    affiches = t[t["in_scope"] & (t["returns"] > 0) & (t["ppm"] > 0)]
+    assert len(points["x"]) == len(affiches)
+    assert sorted(int(v) for v in points["text"]) == sorted(int(r) for r in affiches["rank"])
+    assert set(points["marker"]["color"]) == {"#1F4B99"}            # personne en jaune par défaut
+    # surlignage au tracé, ou dès le calcul avec le paramètre highlight
+    cible = str(affiches["reference"].iloc[0])
+    for f in (res.to_plotly_dict(highlight=cible),
+              synth.law_l(by="reference", ref_quarter="2025Q4", exposure="production", sales_threshold=0,
+                          highlight=cible).to_plotly_dict()):
+        couleurs = dict(zip(f["data"][0]["hovertext"], f["data"][0]["marker"]["color"]))
+        assert couleurs[cible] == "#F5C400"
+        assert sum(c == "#F5C400" for c in couleurs.values()) == 1
+        assert f["data"][-1]["name"] == f"Analysé : {cible}"
+    json.dumps(fig)
+
+
+def test_law_l_graphe_non_calculable_ne_plante_pas(synth):
+    res = synth.law_l(by="reference", ref_quarter="2025Q4", sales_threshold=1e12)   # personne au-dessus du seuil
+    fig = res.to_plotly_dict()
+    assert fig["data"] == [] and "non affichable" in fig["layout"]["annotations"][0]["text"]
+
+
+def test_law_l_graphe_un_seul_element(synth):
+    t = {k: v.copy() for k, v in synth.tables.items()}
+    res0 = synth.law_l(by="reference", ref_quarter="2025Q4", exposure="production", sales_threshold=0)
+    seul = res0.table.sort_values("sales")["reference"].iloc[-1]
+    t["production"] = t["production"][t["production"]["reference"] == seul]
+    from qualikpi import QualityKPI
+    fig = QualityKPI(**t).law_l(by="reference", ref_quarter="2025Q4", exposure="production",
+                                sales_threshold=0).to_plotly_dict()
+    noms = [t["name"] for t in fig["data"]]
+    assert len(fig["data"][0]["x"]) == 1 and "Droite des moyennes" in noms and "+3 sigma" not in noms
+    assert "Un seul élément" in fig["layout"]["annotations"][0]["text"]
+
+
+def test_law_l_sans_retour_sur_la_fenetre_ne_plante_pas(synth):
+    t = {k: v.copy() for k, v in synth.tables.items()}
+    r = t["returns"]
+    t["returns"] = r[r["return_date"] < "2024-01-01"]          # rien sur la dernière année glissante
+    res = QualityKPI(**t).law_l(by="reference", ref_quarter="2025Q4", exposure="production")
+    assert res.table["fct_l"].isna().all() and res.meta["mu_ret"] is None
+    assert any("Aucun retour sur la dernière année glissante (2025-01 → 2025-12)" in w for w in res.warnings)
+    assert "non calculable" in res.meta["headline"]
+    assert res.to_plotly_dict()["data"] == []
+
+
+def test_tev_titre_du_graphe(synth):
+    res = synth.tev(ref_quarter="2025Q2")
+    assert res.plot_spec()["title"] == "TEV - ref 2025Q2"
+    assert res.to_plotly_dict()["layout"]["title"]["text"].startswith("TEV - ref 2025Q2")

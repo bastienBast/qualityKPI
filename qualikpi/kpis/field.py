@@ -111,13 +111,18 @@ def detection_delay(returns: pd.DataFrame, production: pd.DataFrame | None = Non
         "only_suspect": {"type": "boolean", "default": True},
         "weibull": {"type": ["string", "null"], "enum": ["auto", None],
                     "description": "'auto' = projection Weibull des retours futurs (recommandé)."},
-        "maturity": {"type": ["number", "null"], "description": "Horizon de maturité en mois (défaut 36)."},
+        "maturity_quarters": {"type": ["integer", "string", "null"], "default": 12,
+                              "description": "Horizon de maturité en trimestres, ou 'auto' : âge auquel 90 % des "
+                                             "retours sont arrivés (mesuré sur les données)."},
+        "maturity_share": {"type": "number", "default": 0.9,
+                           "description": "Avec maturity_quarters='auto' : part des retours arrivés qui définit la "
+                                          "maturité (0.9 = 90 %)."},
         "as_of": AS_OF,
     },
 )
 def latent_exposure(returns: pd.DataFrame, production: pd.DataFrame, level="lot_id", min_returns: int = 2,
                     alpha: float = 0.01, min_ppm: float | None = None, weibull: dict | tuple | str | None = None,
-                    maturity: float | None = None, unit_cost: float | None = None,
+                    maturity_quarters=12, maturity_share: float = 0.9, unit_cost: float | None = None,
                     only_suspect: bool = True, as_of=None) -> KPIResult:
     """Exposition latente.
 
@@ -135,11 +140,15 @@ def latent_exposure(returns: pd.DataFrame, production: pd.DataFrame, level="lot_
         if miss:
             raise KeyError(f"latent_exposure : colonnes {miss} absentes de {name}.")
     ref = as_of_date(returns["return_date"], as_of=as_of)
+    from ..maturite import resoudre_maturite
+
+    mat_q, mat_info, mat_avert = resoudre_maturite(maturity_quarters, returns, pd.Period(ref, "Q"),
+                                                   part=maturity_share)
+    maturity = mat_q * 3                       # les délais Weibull sont exprimés en mois
     if isinstance(weibull, str):
         if weibull != "auto":
             raise ValueError("weibull doit être 'auto', un dict {'shape','scale'} ou un tuple (shape, scale).")
-        maturity = maturity or 36
-        weibull = maturity_projection(returns, production, maturity=maturity, as_of=ref).meta["weibull"]
+        weibull = maturity_projection(returns, production, maturity_quarters=mat_q, as_of=ref).meta["weibull"]
 
     p = production.assign(_q=qty(production))
     p["_age"] = months_between(p["prod_date"], ref).clip(lower=0)
@@ -159,7 +168,7 @@ def latent_exposure(returns: pd.DataFrame, production: pd.DataFrame, level="lot_
                                            median_prod_date=("prod_date", "median"))
     rr = returns.assign(_q=qty(returns)).groupby(level, dropna=False)["_q"].sum().rename("returned")
     t = g.join(rr, how="left").fillna({"returned": 0}).reset_index()
-    warnings = []
+    warnings = list(mat_avert)
     orphan = float(rr.sum() - t["returned"].sum())
     if orphan > 0:
         warnings.append(f"{orphan:.0f} retours non rattachés à un groupe de production "
@@ -191,7 +200,8 @@ def latent_exposure(returns: pd.DataFrame, production: pd.DataFrame, level="lot_
     sus = t[t["suspect"]]
     out = (sus if only_suspect else t).sort_values(["suspect", "expected_future_returns"],
                                                    ascending=False).reset_index(drop=True)
-    meta = {"method": method, "global_projected_ppm": float(global_rate * 1e6), "n_groups": int(len(t)),
+    meta = {"method": method, "maturity_quarters": mat_q, "maturity": mat_info,
+            "global_projected_ppm": float(global_rate * 1e6), "n_groups": int(len(t)),
             "n_suspect_groups": int(len(sus)),
             "expected_future_returns_total": float(sus["expected_future_returns"].sum()),
             "excess_future_returns_total": float(sus["excess_future_returns"].sum()),
@@ -207,7 +217,8 @@ def latent_exposure(returns: pd.DataFrame, production: pd.DataFrame, level="lot_
         plot = {"kind": "bar", "x": "group", "y": "expected_future_returns"}
     return KPIResult("latent_exposure", out, float(sus["in_field"].sum()), "unités", "Exposition latente",
                      latent_exposure.__doc__ or "",
-                     dict(level=level, min_returns=min_returns, alpha=alpha, min_ppm=min_ppm, maturity=maturity),
+                     dict(level=level, min_returns=min_returns, alpha=alpha, min_ppm=min_ppm,
+                          maturity_quarters=maturity_quarters),
                      meta=meta, plot_defaults=plot, warnings=warnings)
 
 
@@ -215,13 +226,13 @@ def latent_exposure(returns: pd.DataFrame, production: pd.DataFrame, level="lot_
 @kpi(
     "cohort_curves",
     label="Courbes de retour par cohorte",
-    description="PPM cumulé selon l'âge (mois depuis fabrication) pour chaque cohorte de production. "
+    description="PPM cumulé selon l'âge (trimestres depuis la fabrication) pour chaque cohorte de production. "
                 "Une cohorte récente qui monte plus vite que les anciennes = dérive précoce.",
     requires=("returns", "production"),
     category="Risque",
     params={"by": BY,
             "cohort_freq": {"type": "string", "default": "Q", "description": "Taille des cohortes ('M', 'Q', 'Y')."},
-            "max_age": {"type": ["integer", "null"], "description": "Âge maximum affiché (mois)."},
+            "max_age": {"type": ["integer", "null"], "description": "Âge maximum affiché (trimestres)."},
             "last_n_cohorts": {"type": ["integer", "null"], "description": "Ne garder que les N dernières cohortes."},
             "as_of": AS_OF},
 )
@@ -235,12 +246,14 @@ def cohort_curves(returns: pd.DataFrame, production: pd.DataFrame, by=None, coho
     p = add_period(production, "prod_date", cohort_freq, "cohort")
     r, k = keys(r, by + ["cohort"])
     p, _ = keys(p, by + ["cohort"])
-    r["age"] = np.floor(months_between(r["prod_date"], r["return_date"]).clip(lower=0)).astype(int)
+    from ..maturite import _age_trimestres
+
+    r["age"] = _age_trimestres(r["prod_date"], r["return_date"]).clip(lower=0).astype(int)
     prod = p.assign(_q=qty(p)).groupby(k, dropna=False)["_q"].sum().rename("produced").reset_index()
     if last_n_cohorts:
         keep = sorted(prod["cohort"].unique())[-last_n_cohorts:]
         prod = prod[prod["cohort"].isin(keep)]
-    prod["max_age"] = np.floor(months_between(prod["cohort"], ref)).astype(int).clip(lower=0)
+    prod["max_age"] = _age_trimestres(prod["cohort"], pd.Series(ref, index=prod.index)).astype(int).clip(lower=0)
     if max_age is not None:
         prod["max_age"] = prod["max_age"].clip(upper=max_age)
     grid = prod.loc[prod.index.repeat(prod["max_age"] + 1)].copy()
@@ -253,6 +266,7 @@ def cohort_curves(returns: pd.DataFrame, production: pd.DataFrame, by=None, coho
     t["cohort"] = t["cohort"].dt.to_period(cohort_freq).astype(str)
     t = drop_total(t.drop(columns=["max_age"])).reset_index(drop=True)
     plot = {"kind": "line", "x": "age", "y": "cum_ppm", "color": "cohort",
+            "labels": {"age": "Âge (trimestres depuis la fabrication)", "cum_ppm": "ppM cumulé"},
             "px_kwargs": {"facet_col": by[0]} if by else {}}
     return KPIResult("cohort_curves", t, None, "", "Courbes de retour par cohorte", "",
                      dict(by=by, cohort_freq=cohort_freq, as_of=str(ref.date())), plot_defaults=plot)
@@ -266,20 +280,32 @@ def cohort_curves(returns: pd.DataFrame, production: pd.DataFrame, by=None, coho
     requires=("returns", "production"),
     category="Risque",
     params={"by": BY,
-            "maturity": {"type": "number", "default": 36, "description": "Horizon de maturité en mois."},
+            "maturity_quarters": {"type": ["integer", "string", "null"], "default": 12,
+                                  "description": "Horizon de maturité en trimestres, ou 'auto' : âge auquel 90 % des "
+                                                 "retours sont arrivés (mesuré sur les données)."},
+            "maturity_share": {"type": "number", "default": 0.9,
+                               "description": "Avec maturity_quarters='auto' : part des retours arrivés qui définit la "
+                                              "maturité (0.9 = 90 %)."},
             "cohort_freq": {"type": "string", "default": "Q"},
             "max_factor": {"type": "number", "default": 10,
                            "description": "Facteur d'extrapolation maximum (évite l'explosion des cohortes très jeunes)."},
             "as_of": AS_OF},
 )
-def maturity_projection(returns: pd.DataFrame, production: pd.DataFrame, by=None, maturity: float = 36,
-                        cohort_freq: str = "Q", max_factor: float = 10, as_of=None) -> KPIResult:
+def maturity_projection(returns: pd.DataFrame, production: pd.DataFrame, by=None, maturity_quarters=12,
+                        cohort_freq: str = "Q", max_factor: float = 10, maturity_share: float = 0.9,
+                        as_of=None) -> KPIResult:
+    """PPM final projeté de chaque cohorte. ``maturity_quarters`` : horizon en trimestres ou ``'auto'``
+    (âge auquel 90 % des retours sont arrivés, voir :func:`qualikpi.maturite.maturite_auto`)."""
     if "prod_date" not in returns.columns:
         raise KeyError("maturity_projection : colonne 'prod_date' requise dans returns.")
     by = as_list(by)
     ref = as_of_date(returns["return_date"], as_of=as_of)
     r = returns.dropna(subset=["prod_date"])
-    warnings = []
+    from ..maturite import resoudre_maturite
+
+    mat_q, mat_info, warnings = resoudre_maturite(maturity_quarters, returns, pd.Period(ref, "Q"),
+                                                  part=maturity_share)
+    maturity = mat_q * 3                       # les délais Weibull sont exprimés en mois
     mature = r[r["prod_date"] <= ref - pd.DateOffset(months=int(maturity))]
     fit_src = mature if len(mature) >= 30 else r
     if fit_src is r:
@@ -310,10 +336,12 @@ def maturity_projection(returns: pd.DataFrame, production: pd.DataFrame, by=None
     t["cohort"] = t["cohort"].dt.to_period(cohort_freq).astype(str)
     t = drop_total(t.drop(columns=["median_prod_date"])).reset_index(drop=True)
     value = float((t["projected_ppm"] * t["produced"]).sum() / t["produced"].sum()) if t["produced"].sum() else None
-    meta = {"weibull": {"shape": shape, "scale": scale}, "maturity_months": maturity,
+    meta = {"weibull": {"shape": shape, "scale": scale}, "maturity_quarters": mat_q, "maturity": mat_info,
+            "maturity_months": maturity,
             "share_returned_by_12m_pct": float(weibull_cdf(12, shape, scale) / f_mat * 100)}
     plot = {"kind": "bar", "x": "cohort", "y": ["obs_ppm", "projected_ppm"], "barmode": "group",
             "px_kwargs": {"facet_row": by[0]} if by else {}}
     return KPIResult("maturity_projection", t, value, "PPM", "Taux de retour projeté à maturité", "",
-                     dict(by=by, maturity=maturity, cohort_freq=cohort_freq, as_of=str(ref.date())),
+                     dict(by=by, maturity_quarters=maturity_quarters, cohort_freq=cohort_freq,
+                          as_of=str(ref.date())),
                      meta=meta, plot_defaults=plot, warnings=warnings)

@@ -55,6 +55,8 @@ class KPIResult:
     meta: dict = field(default_factory=dict)
     plot_defaults: dict = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
+    #: ``{nom canonique: nom de l'utilisateur}`` quand le calcul a été fait avec un mapping (sinon vide)
+    noms: dict = field(default_factory=dict, repr=False)
 
     # ------------------------------------------------------------------ données
     def to_frame(self) -> pd.DataFrame:
@@ -141,12 +143,13 @@ class KPIResult:
         return figure_dict(tbl, spec)
 
     def plot(self, kind: str | None = None, x: str | None = None, y: str | list | None = None,
-             color: str | None = None, title: str | None = None, **px_kwargs):
+             color: str | None = None, title: str | None = None, highlight=None, **px_kwargs):
         """Graphe Plotly. Tout argument Plotly Express supplémentaire est transmis tel quel.
 
         ``kind`` : bar, line, scatter, area, table, heatmap, pareto, les graphes TEV (tev,
         tev_side_by_side, tev_overlay, tev_map) et les graphes spécifiques de ``qualikpi/figures.py``
-        (funnel, waterfall, cusum, sankey…). Si la spec porte des ``highlights``
+        (funnel, waterfall, cusum, sankey, law_l…). ``highlight`` : élément(s) mis en évidence sur les graphes
+        qui le gèrent (loi L : bulle jaune). Si la spec porte des ``highlights``
         (ex. ``tev(drift=True)``), une bulle est posée sur chaque point signalé.
         """
         try:
@@ -155,7 +158,7 @@ class KPIResult:
         except ImportError as e:  # pragma: no cover
             raise ImportError("plotly est requis : pip install 'qualikpi[plot]'") from e
 
-        spec = self.plot_spec(kind, x=x, y=y, color=color, title=title)
+        spec = self.plot_spec(kind, x=x, y=y, color=color, title=title, highlight=highlight)
         k = spec.pop("kind")
         extra = {**spec.pop("px_kwargs", {}), **px_kwargs}
         df = self.table.copy()
@@ -185,10 +188,10 @@ class KPIResult:
         if k == "pareto":
             xs, ys = spec["x"], spec["y"]
             fig = go.Figure()
-            fig.add_bar(x=df[xs], y=df[ys], name=ys)
+            fig.add_bar(x=df[xs].astype(str), y=df[ys], name=ys)
             fig.add_scatter(x=df[xs], y=df[spec.get("y2", "cum_share_pct")], name="cumul %",
                             yaxis="y2", mode="lines+markers")
-            fig.update_layout(title=spec.get("title"),
+            fig.update_layout(title=spec.get("title"), xaxis=dict(type="category"),
                               yaxis2=dict(overlaying="y", side="right", range=[0, 105], title="%"))
             return fig
 
@@ -202,6 +205,14 @@ class KPIResult:
         if k == "line":
             extra.setdefault("markers", True)
         fig = func(df, **args, **extra)
+        # codes faits de chiffres (CAI '753125') : catégories, sinon Plotly les place comme des nombres
+        from .viz import _codes_numeriques
+
+        for tr in fig.data:
+            if _codes_numeriques(list(tr.x) if tr.x is not None else None):
+                fig.update_xaxes(type="category")
+            if _codes_numeriques(list(tr.y) if tr.y is not None else None):
+                fig.update_yaxes(type="category")
         highlights = spec.get("highlights") or []
         if highlights:
             from .viz import highlight_items

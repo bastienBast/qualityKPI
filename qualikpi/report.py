@@ -244,9 +244,44 @@ def _sig(x) -> float | None:
 
 
 # --------------------------------------------------------------------------- analyses du package
-def analyse_package(engine: QualityKPI, perimeter: dict | None = None, within: str | None = "family",
+def analyse_package(engine: QualityKPI, perimeter: dict | None = None, within: str | None = None,
                     ref_quarter=None, exposure: str = "sales", analyses=None, sigma_red: float = 3.0,
                     sigma_orange: float = 2.0, market: str = "market") -> AnalysisReport:
+    """Bilan d'un périmètre ; voir :func:`_analyse_package`. Avec un mapping, le périmètre se donne avec ses
+    propres noms (``{"CAI": "753125"}``, ``within="PCP"``) et le bilan les affiche."""
+    from dataclasses import replace
+
+    from .noms import _motif, _traduire_texte, noms_affiches, traduire_resultat
+    from .schema import ColumnMapping
+
+    vers_canon = engine.mapping.noms_canoniques()
+    vers_user = engine.mapping.noms_utilisateur()
+    if not vers_canon:
+        return _analyse_package(engine, perimeter, within, ref_quarter, exposure, analyses, sigma_red,
+                                sigma_orange, market)
+    brut = QualityKPI.__new__(QualityKPI)          # mêmes tables, calcul avec les noms internes
+    brut.mapping, brut.tables, brut.defaults = ColumnMapping({}), engine.tables, engine.defaults
+    rapport = _analyse_package(
+        brut, {vers_canon.get(k, k): v for k, v in (perimeter or {}).items()} or None,
+        vers_canon.get(within, within), ref_quarter, exposure, analyses, sigma_red, sigma_orange,
+        vers_canon.get(market, market))
+    noms = noms_affiches(vers_user)
+    motif = _motif(noms)
+
+    def t(x):
+        return _traduire_texte(x, noms, motif) if isinstance(x, str) else x
+
+    sections = [replace(sec, title=t(sec.title),
+                        results=[(traduire_resultat(r, vers_user), k) for r, k in sec.results],
+                        insights=[replace(i, title=t(i.title), text=t(i.text)) for i in sec.insights])
+                for sec in rapport.sections]
+    return replace(rapport, perimeter_label=t(rapport.perimeter_label),
+                   reference_label=t(rapport.reference_label), sections=sections)
+
+
+def _analyse_package(engine: QualityKPI, perimeter: dict | None = None, within: str | None = None,
+                     ref_quarter=None, exposure: str = "sales", analyses=None, sigma_red: float = 3.0,
+                     sigma_orange: float = 2.0, market: str = "market") -> AnalysisReport:
     """Lance un ensemble d'analyses sur un périmètre et le compare à sa famille ; renvoie un :class:`AnalysisReport`.
 
     Entrées
@@ -254,7 +289,8 @@ def analyse_package(engine: QualityKPI, perimeter: dict | None = None, within: s
         - ``perimeter`` : ``{colonne: valeur(s)}``, ex. ``{"reference": "123456"}``. La première colonne sert aussi
           de dimension de comparaison (funnel, loi L, dive-in…). ``None`` : tout le jeu de données, sans
           comparaison à une famille (les niveaux viennent des signaux propres à chaque analyse).
-        - ``within`` : colonne de la famille (référence = autres valeurs du périmètre dans la même famille).
+        - ``within`` : colonne de regroupement, ex. ``"pcp"`` (référence = autres valeurs du périmètre dans le même
+          groupe). ``None`` (défaut) : référence = tout le reste des données chargées.
         - ``ref_quarter`` : trimestre de référence commun à toutes les analyses (défaut : dernier trimestre complet).
         - ``exposure`` : dénominateur des taux préféré (« sales » ou « production ») ; s'il ne porte pas les colonnes
           du périmètre, l'autre table est utilisée.
@@ -400,7 +436,7 @@ def analyse_package(engine: QualityKPI, perimeter: dict | None = None, within: s
 
     def a_funnel(sec):
         by = key or "reference"
-        r = eF.funnel(by=by, ref_quarter=ref, exposure="auto")
+        r = eF.funnel(by=by, ref_quarter=ref, exposure="auto", highlight=values)
         t = r.table
         if values is not None:
             row = t[t[by].isin(values)]
@@ -420,7 +456,7 @@ def analyse_package(engine: QualityKPI, perimeter: dict | None = None, within: s
     def a_law_l(sec):
         by = key or "reference"
         need_rates("law_l")
-        r = eF.law_l(by=by, ref_quarter=ref, exposure=rate_table)
+        r = eF.law_l(by=by, ref_quarter=ref, exposure=rate_table, highlight=values)
         t = r.table
         if values is not None:
             row = t[t[by].isin(values)]
@@ -528,10 +564,14 @@ def analyse_package(engine: QualityKPI, perimeter: dict | None = None, within: s
         sec.insights.append(Insight(lvl(s) if len(fl) else "vert", "anomaly_matrix", title, text, _sig(s)))
 
     def a_mix_rate(sec):
-        by = key if (key and key != within) else "family"
-        r = eF.mix_rate(by=by, ref_quarter=ref, exposure="auto")
+        by = key if (key and key != within) else within
+        if not by:
+            raise ValueError("effet mix / taux : donner un périmètre (perimeter) ou un regroupement (within)")
+        # même définition que la section IQLE : volume = moyenne des 3 dernières années glissantes
+        r = eF.mix_rate(by=by, ref_quarter=ref, exposure="auto", rate="iqle")
+        nom = r.meta["rate_label"]
         sec.results.append((r, [None]))
-        sec.insights.append(Insight("info", "mix_rate", f"Évolution du ppM {'de la famille' if fam else 'global'} : "
+        sec.insights.append(Insight("info", "mix_rate", f"Évolution de l'{nom} {'de la famille' if fam else 'global'} : "
                                                         f"{'+' if r.value >= 0 else ''}{fr(r.value)} ppM",
                                     r.meta["headline"]))
 

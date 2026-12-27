@@ -20,8 +20,9 @@ from .registry import REGISTRY, get_kpi, kpi, list_kpis
 from .result import KPIResult
 from .schema import CANONICAL, ColumnMapping
 from .report import AnalysisReport, Insight, analyse_package
+from .report_cgl import analyse_cgl
 
-__version__ = "0.8.0"
+__version__ = "0.10.0"
 
 
 def __getattr__(name):  # import paresseux : évite un double import avec ``python -m qualikpi.gallery``
@@ -30,4 +31,4 @@ def __getattr__(name):  # import paresseux : évite un double import avec ``pyth
         return getattr(gallery, name)
     raise AttributeError(f"module 'qualikpi' has no attribute {name!r}")
 __all__ = ["QualityKPI", "demo", "build_gallery", "KPIResult", "ColumnMapping", "CANONICAL", "REGISTRY", "kpi", "get_kpi", "list_kpis",
-           "analyse_package", "AnalysisReport", "Insight", *kpis.__all__]
+           "analyse_package", "analyse_cgl", "AnalysisReport", "Insight", *kpis.__all__]

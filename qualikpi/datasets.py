@@ -129,3 +129,88 @@ def make_synthetic(n_lots: int = 1500, months: int = 36, seed: int = 0,
 
     return {"returns": returns, "production": production, "sales": sales, "actions": actions,
             "deployments": deployments, "alerts": alerts}
+
+
+def make_synthetic_cgl(months: int = 48, seed: int = 0, end: str = "2026-11-30",
+                       bad_material: str = "G4", bad_factor: float = 4.0) -> dict[str, pd.DataFrame]:
+    """Jeu de données fictif pour les KPI CGL : retours (codes CGL / MACRO remplis en partie), production par CGL,
+    nomenclature des CGL et production classique.
+
+    Signaux injectés :
+    - la matière ``bad_material`` du composant ``BANDE`` a ×``bad_factor`` de retours ;
+    - 60 % des retours ont un CGL, 20 % seulement un MACRO (même code), 20 % aucun ; 3 % portent un code absent de
+      la production ;
+    - F_PRODUCTION : le CAI ``000119`` n'existe pas dans PROD_CGL, le CAI ``000101`` y est 30 % plus élevé.
+    """
+    rng = np.random.default_rng(seed)
+    end_m = pd.Period(pd.Timestamp(end), "M")
+    mois = pd.period_range(end_m - (months - 1), end_m, freq="M")
+    sites = ["A1", "B2"]
+    cais = [f"{100 + i:06d}" for i in range(20)]
+    materials = {"BANDE": ["G1", "G2", "G3", "G4"], "FLANC": ["F1", "F2"], "NAPPE": ["N1", "N2", "N3"],
+                 "TRINGLE": ["T1"]}
+    # nomenclature : chaque CGL prend une matière par composant (BANDE sur deux postes)
+    comp_rows, cgl_of = [], {}
+    n = 0
+    for cai in cais:
+        for site in sites:
+            for _ in range(int(rng.integers(2, 4))):
+                n += 1
+                code = f"CGL{n:04d}"
+                cgl_of.setdefault((cai, site), []).append(code)
+                for comp, mats in materials.items():
+                    mat = mats[int(rng.integers(len(mats)))]
+                    for post in (["P1", "P2"] if comp == "BANDE" else ["P1"]):
+                        comp_rows.append({"CGL_C": code, "POST_C": f"{comp[:2]}{post}", "COMPONENT_TYPE": comp,
+                                          "MATERIAL_C": mat})
+    components = pd.DataFrame(comp_rows)
+    bad = set(components.loc[(components["COMPONENT_TYPE"] == "BANDE") & (components["MATERIAL_C"] == bad_material),
+                             "CGL_C"])
+
+    # production par CGL et retours (âge au retour : loi géométrique, moyenne ~10 mois)
+    prod_rows, ret_rows = [], []
+    for (cai, site), codes in cgl_of.items():
+        for code in codes:
+            base = rng.uniform(2_000, 8_000)
+            for m in mois:
+                qte = int(rng.poisson(base))
+                prod_rows.append({"YEAR_MONTH": int(m.strftime("%Y%m")), "CAI": cai, "PLANT_C": site, "CGL_C": code,
+                                  "PROD_QT": qte})
+                lam = qte * 300e-6 * (bad_factor if code in bad else 1.0)
+                for _ in range(int(rng.poisson(lam))):
+                    age = int(rng.geometric(0.1)) - 1
+                    rm = m + age
+                    if rm > end_m:
+                        continue
+                    ret_rows.append({"RETURN_DT": rm.to_timestamp() + pd.Timedelta(days=int(rng.integers(0, 28))),
+                                     "MANUFACT_YEAR_MONTH": int(m.strftime("%Y%m")), "CAI": cai,
+                                     "MANUFACT_PLANT_C": site, "_code": code, "ITEM_NB": 1})
+    prod_cgl = pd.DataFrame(prod_rows)
+    returns = pd.DataFrame(ret_rows)
+    u = rng.random(len(returns))
+    code = returns.pop("_code")
+    code = code.where(rng.random(len(returns)) > 0.03, "CGL9999")          # code absent de la production
+    returns["CGL_C"] = np.where(u < 0.6, code, None)
+    returns["MACRO_CGL_C"] = np.where((u >= 0.6) & (u < 0.8), code, np.where(u < 0.6, code, None))
+    returns["RD_DAMAGE_GROUP_C"] = rng.choice(["R1", "R2", "R3"], len(returns))
+
+    # production classique : mêmes volumes par CAI × usine × mois, à un léger bruit près
+    prod = prod_cgl.groupby(["YEAR_MONTH", "CAI", "PLANT_C"], as_index=False)["PROD_QT"].sum()
+    prod["RUNNING_PROD_QT"] = (prod["PROD_QT"] * rng.normal(1, 0.02, len(prod))).round()
+    prod.loc[prod["CAI"] == "000101", "RUNNING_PROD_QT"] = (prod.loc[prod["CAI"] == "000101", "PROD_QT"] / 1.3).round()
+    prod = prod.drop(columns="PROD_QT")
+    extra = prod[prod["CAI"] == "000100"].assign(CAI="000119")
+    prod_cgl = prod_cgl[prod_cgl["CAI"] != "000119"]
+    production = pd.concat([prod, extra], ignore_index=True)
+    return {"returns": returns, "cgl_production": prod_cgl, "cgl_components": components, "production": production}
+
+
+#: Rôles des colonnes Oracle du jeu fictif CGL (mêmes noms que BI1_F_CLIENT_RETURN, BI1_F_PROD_CGL…)
+ROLES_CGL = {
+    "returns": {"return_date": "RETURN_DT", "prod_date": "MANUFACT_YEAR_MONTH", "quantity": "ITEM_NB",
+                "reference": "CAI", "site": "MANUFACT_PLANT_C", "cgl": "CGL_C", "macro_cgl": "MACRO_CGL_C"},
+    "production": {"prod_date": "YEAR_MONTH", "reference": "CAI", "site": "PLANT_C", "quantity": "RUNNING_PROD_QT"},
+    "cgl_production": {"prod_date": "YEAR_MONTH", "reference": "CAI", "site": "PLANT_C", "cgl": "CGL_C",
+                       "quantity": "PROD_QT"},
+    "cgl_components": {"cgl": "CGL_C", "component": "COMPONENT_TYPE", "material": "MATERIAL_C", "post": "POST_C"},
+}
