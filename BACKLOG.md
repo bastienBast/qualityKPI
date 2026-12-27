@@ -158,6 +158,11 @@ Idées validées, pas encore planifiées. Une section par sujet ; l'ordre ne fix
   - comparaison des systèmes (« la v2 aurait vu cette dérive 3 mois plus tôt que la v1 ») ;
   - sert aussi à calibrer les seuils (boucle de retour) avec l'historique des actions, sans attendre les statuts
     de la webapp ; et de **référence à battre** pour le modèle prédictif.
+- **Différence avec le modèle prédictif** : le rejeu évalue des règles fixes (rien n'est appris) ; le gradient
+  boosting apprend une règle à partir des données. Même jeu de données, questions complémentaires.
+- **Sorties du rejeu = variables du modèle** : Z Delta N, CUSUM, émergence… calculés au rejeu entrent comme
+  variables du modèle prédictif, qui apprend quand faire confiance à chaque algorithme.
+- **Ordre** : 1) rejeu historique + indicateur « action assez tôt ? » ; 2) modèle prédictif, comparé au rejeu.
 - **Indicateur « action assez tôt ? »** par action :
   - date de première détection possible = premier mois où un algorithme devient significatif au rejeu ;
   - délai de réaction = date de l'action − date de première détection ; « à temps » si sous un délai cible
