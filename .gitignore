@@ -22,3 +22,5 @@ comparaison/
 
 # bilans HTML du banc d'essai (données de la base)
 sandbox/bilan*.html
+rejeu_fixe/
+rejeu_stat/

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "qualikpi"
-version = "0.10.0"
+version = "0.11.0"
 description = "KPI de suivi des retours clients pour un service qualité industriel (pandas, Plotly, agents Dataiku)."
 readme = "README.md"
 requires-python = ">=3.9"
@@ -17,6 +17,8 @@ dev = ["pytest>=7", "plotly>=5.0"]
 azure = ["azure-identity>=1.15", "azure-storage-file-datalake>=12.14"]
 # run d'alerte (qualikpi.alerting, reprise de bibeye run_alert) : connexion Oracle
 alerting = ["oracledb>=2", "python-dateutil>=2.8"]
+# projection TEV bayésienne en MCMC (tev_bayes(method="mcmc"), qualikpi.bayes.TEVModel)
+bayes = ["pymc>=5", "arviz>=0.15"]
 
 [project.scripts]
 qualikpi-gallery = "qualikpi.gallery:main"

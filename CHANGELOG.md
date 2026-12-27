@@ -3,6 +3,26 @@
 Format : une section par version, la plus récente en haut. Chaque ajout de fonction ou de KPI
 complète la section « Non publié » ; elle prend un numéro de version au moment de la fusion.
 
+## 0.11.0 — 2026-12-27
+
+### Ajouté
+- **Projection TEV bayésienne** : KPI `tev_bayes`, en plus de `chain_ladder` et `maturity_projection` (inchangés).
+  Modèle du `TEVModel` de bibeye : proportion `p` de pneus qui reviendront × délai de retour Weibull, censure des
+  pneus pas encore revenus. Cohortes et âges en trimestres ou en mois (`unit`), intervalles au niveau `confidence`
+  (95 % par défaut) sur le ppM projeté, le taux sous-jacent et `p`, courbes par âge dans `meta["curves"]`.
+  - `method="rapide"` (défaut, sans PyMC) : Bayes empirique, forme / échelle communes au groupe, `p` par cohorte
+    ramené vers le groupe, loi a posteriori exacte sur une grille.
+  - `method="mcmc"` : `TEVModel` par cohorte, repli automatique en cas de non-convergence (R-hat, ESS,
+    divergences) ou de cohorte trop jeune : forme / échelle du groupe, puis méthode rapide ; méthode réellement
+    utilisée dans les colonnes `method`, `level`, `convergence`.
+  - Groupe avec trop peu de retours : loi de délai de l'ensemble du périmètre (`level="ensemble"`).
+  - Graphe `tev_bayes` (observé + à venir, intervalle, contour gris pour les replis).
+- Module `qualikpi.bayes` : `TEVModel` repris de bibeye et corrigé (`approx=True` lève une erreur au lieu de la
+  renvoyer, Metropolis sans paramètres refusés, `coarse_fit` robuste, priors sans `eval` : valeur fixe ou
+  `(loi, paramètres)`, diagnostics de convergence, échantillonnage par défaut 4 × (1 000 + 1 000)) ;
+  `beta_fitter` et `lognormal_fitter` avec garde-fous ; `bernard_cdf` (ancien `kaplan_meier_cdf` en comptages).
+- Dépendance facultative `qualikpi[bayes]` (PyMC, ArviZ), nécessaire seulement pour `method="mcmc"`.
+
 ## 0.10.0 — 2026-12-26
 
 ### Ajouté

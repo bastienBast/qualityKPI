@@ -14,6 +14,8 @@ KPI de suivi des retours clients pour un service qualité industriel, avec beauc
 pip install "qualikpi[plot] @ git+https://<ton-gitlab>/<groupe>/qualikpi.git@v0.1.0"
 # en local, pour le développement
 pip install -e ".[dev]" && pytest
+# projection TEV bayésienne en MCMC (facultatif)
+pip install -e ".[bayes]"
 ```
 
 Dataiku : ajoute la ligne ci-dessus dans les *Requested packages* d'un code env. Autre option : *Libraries → Import from Git* dans le projet.
@@ -112,6 +114,7 @@ Les dates sont converties automatiquement. Les booléens acceptent `1/0`, `OUI/N
 | `cusum` | Détection précoce d'une hausse durable du taux (CUSUM de Poisson, seuil calibré par simulation) | `q.cusum(reference_ppm=95)` |
 | `anomaly_matrix` | Cases ligne × colonne (CAI × zone) qui retournent plus que prévu par le niveau du CAI et de la zone | `q.anomaly_matrix(rows="reference", cols="market")` |
 | `chain_ladder` | Projection du ppM final des cohortes récentes (triangle de développement, intervalle 90 %) | `q.chain_ladder(horizon=12)` |
+| `tev_bayes` | Projection TEV bayésienne des cohortes (part qui reviendra × délai Weibull, censure), intervalle et repli automatique | `q.tev_bayes(by="reference", unit="M", horizon=36)` |
 | `defect_emergence` | Codes défaut dont la part dans les retours augmente nettement (12 derniers mois contre les 12 précédents) | `q.defect_emergence(code="root_cause")` |
 | `seasonality` | Profil saisonnier des retours et mois hors norme pour leur saison | `q.seasonality()` |
 | `criteria_screening` | Dive-in : classe les critères des retours (pays, véhicule, kilométrage…) qui distinguent une cible de sa famille | `q.criteria_screening(by="reference", target="123456")` |
@@ -185,6 +188,36 @@ compare le CAI 123456 à toutes les autres références ; `b=[...]` choisit une 
 Exemple complet : `examples/exemple_comparaison_tev.py`.
 Exemple complet : `examples/taux_retour_atb.py`.
 
+## Projection TEV bayésienne (`tev_bayes`)
+
+Reprise du modèle TEV bayésien de bibeye (`TEVModel`) : une proportion `p` des pneus reviendra un jour, avec un
+délai de retour Weibull ; les pneus pas encore revenus sont censurés. Le KPI `tev_bayes` **s'ajoute** à
+`chain_ladder` et `maturity_projection`, qui restent inchangés.
+
+```python
+res = q.tev_bayes(by="reference", unit="M", horizon=36)               # rapide (défaut), sans PyMC
+res = q.tev_bayes(method="mcmc", draws=1000, tune=1000, chains=4)      # MCMC : pip install qualikpi[bayes]
+res.table[["cohort", "projected_ppm", "lower_ppm", "upper_ppm", "method", "level", "convergence"]]
+```
+
+- **Unité** : `unit="Q"` (trimestre) ou `"M"` (mois), la même pour les cohortes de fabrication et les âges ;
+  `horizon` dans cette unité. Le triangle est construit à partir de `returns` (`prod_date`, `return_date`) et de
+  `production` (`prod_date`, `quantity`).
+- **Intervalles** (`confidence`, 95 % par défaut) : `lower_ppm` / `upper_ppm` pour le ppM projeté (retours encore à
+  venir), `rate_lower_ppm` / `rate_upper_ppm` pour le taux sous-jacent de la cohorte, `return_probability_lower`
+  / `_upper` pour `p`. `meta["curves"]` : ppM cumulé par âge avec son intervalle, cohorte par cohorte.
+- **`method="rapide"`** (défaut, Bayes empirique) : forme et échelle Weibull communes aux cohortes du groupe,
+  `p` de chaque cohorte ramené vers celui du groupe (prior bêta estimé sur les cohortes avancées, borné par
+  `dispersion_min`), loi a posteriori exacte sur une grille. Quelques secondes, jamais de non-convergence.
+- **`method="mcmc"`** : `TEVModel` par cohorte. Repli automatique, indiqué dans `method`, `level` et
+  `convergence` : non-convergence (R-hat, ESS, divergences) ou cohorte trop jeune (`mcmc_maturity_min`) →
+  forme et échelle du groupe fixées, `p` tiré vers le groupe ; si cela échoue aussi → méthode rapide.
+- **Niveau du dessus** : un groupe de moins de `min_returns` retours prend la loi de délai de l'ensemble du
+  périmètre (`level="ensemble"`, avertissement).
+- **Alerte** : `above_reference` quand le taux d'une cohorte en cours dépasse la variabilité habituelle entre
+  cohortes du groupe (`reference_upper_ppm`) et que sa borne basse dépasse le niveau habituel (`reference_ppm`).
+- Le modèle seul : `from qualikpi.bayes import TEVModel` (priors : nombre fixe ou `("Beta", {...})`, sans `eval`).
+
 ## Analyses de diagnostic
 
 Huit analyses pour comprendre **où, quand et pourquoi** le taux de retour bouge. Toutes suivent les conventions des
@@ -200,6 +233,7 @@ dans `meta["headline"]`. Chaque analyse a son graphe dédié (`res.plot()` ou `r
 | `cusum` | Une dérive lente commence-t-elle ? | ppM mensuel + statistique CUSUM et seuil |
 | `anomaly_matrix` | Un CAI retourne-t-il anormalement dans une seule zone ? | carte CAI × zone, cases encadrées |
 | `chain_ladder` | Combien de retours vont encore arriver sur les cohortes récentes ? | barres observé + projeté, intervalle 90 % |
+| `tev_bayes` | Même question avec le modèle TEV bayésien : quelle cohorte finira au-dessus du niveau habituel ? | barres observé + projeté, intervalle au choix (95 % par défaut) |
 | `defect_emergence` | Un type de défaut prend-il de la place dans les retours ? | pente « avant → maintenant » |
 | `seasonality` | Le niveau de ce mois est-il normal pour la saison ? | profil saisonnier + carte année × mois |
 

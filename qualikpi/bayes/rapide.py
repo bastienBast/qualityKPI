@@ -1,0 +1,199 @@
+"""TEV bayésien rapide (Bayes empirique), sans MCMC ni PyMC.
+
+Même modèle que :class:`~qualikpi.bayes.tev_model.TEVModel` (proportion ``p`` × délai Weibull, censure), mais :
+
+1. forme et échelle de la Weibull **communes** à toutes les cohortes d'un groupe (CAI, sculpture…), estimées par
+   maximum de vraisemblance (``p`` de chaque cohorte profilé) ; leur incertitude vient de la courbure de la
+   vraisemblance (approximation normale en log) ;
+2. ``p`` propre à chaque cohorte, avec un prior bêta estimé sur les cohortes déjà avancées du groupe : une cohorte
+   récente (peu de recul) est ramenée vers le niveau du groupe, une cohorte avancée garde sa valeur ;
+3. loi a posteriori de ``p`` calculée exactement sur une grille (pas d'échantillonnage, pas de non-convergence),
+   pour chaque tirage de (forme, échelle) : l'intervalle reprend les deux incertitudes.
+
+Quelques secondes pour un groupe, au lieu de plusieurs minutes par cohorte en MCMC.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+from scipy.optimize import minimize
+
+from .tev_model import weibull_cdf
+
+__all__ = ["Cohorte", "ajuster_weibull_commun", "prior_beta", "projeter_rapide"]
+
+_GRILLE = np.logspace(-9, np.log10(0.999), 800)          # valeurs possibles de p (échelle log)
+
+
+@dataclass
+class Cohorte:
+    """Une cohorte de fabrication : retours par âge observé (0 … hindsight − 1) et production."""
+    nom: str
+    counts: np.ndarray
+    n: float
+    hindsight: int
+    extra: dict = field(default_factory=dict)
+
+    @property
+    def retours(self) -> float:
+        return float(np.asarray(self.counts, float)[: self.hindsight].sum())
+
+
+def _neg_loglik_profil(theta, cohortes):
+    """− log-vraisemblance profilée en ``p`` (p̂ = R / (n·F(h)), borné à 1), pour θ = (log forme, log échelle)."""
+    k, lam = np.exp(theta)
+    total = 0.0
+    for c in cohortes:
+        r = np.asarray(c.counts, float)[: c.hindsight]
+        R = r.sum()
+        if R <= 0 or c.n <= 0:
+            continue                                      # p̂ = 0 : contribution nulle
+        a = np.arange(c.hindsight, dtype=float)
+        d = weibull_cdf(a + 1, lam, k) - weibull_cdf(a, lam, k)
+        Fh = weibull_cdf(float(c.hindsight), lam, k)
+        if Fh <= 0:
+            return 1e300
+        p = min(R / (c.n * Fh), 1 - 1e-12)
+        nz = r > 0
+        total += np.sum(r[nz] * np.log(np.maximum(d[nz], 1e-300))) + R * np.log(p) \
+            + (c.n - R) * np.log(max(1 - p * Fh, 1e-300))
+    return -total
+
+
+def _hessienne(f, x, eps=1e-3):
+    n = len(x)
+    H = np.zeros((n, n))
+    for i in range(n):
+        for j in range(i, n):
+            e_i, e_j = np.eye(n)[i] * eps, np.eye(n)[j] * eps
+            v = (f(x + e_i + e_j) - f(x + e_i - e_j) - f(x - e_i + e_j) + f(x - e_i - e_j)) / (4 * eps * eps)
+            H[i, j] = H[j, i] = v
+    return H
+
+
+def ajuster_weibull_commun(cohortes: list[Cohorte], min_retours: int = 20) -> dict | None:
+    """Forme et échelle communes (maximum de vraisemblance) et leur covariance (log). None si impossible."""
+    utiles = [c for c in cohortes if c.retours > 0 and c.n > 0]
+    if sum(c.retours for c in utiles) < min_retours or not any(c.hindsight >= 2 for c in utiles):
+        return None
+    h_med = float(np.median([c.hindsight for c in utiles]))
+    f = lambda th: _neg_loglik_profil(th, utiles)                 # noqa: E731
+    best = None
+    for k0 in (0.8, 2.0):
+        for l0 in (h_med, h_med * 4):
+            res = minimize(f, np.log([k0, max(l0, 0.5)]), method="Nelder-Mead",
+                           options={"xatol": 1e-6, "fatol": 1e-8, "maxiter": 4000})
+            if np.isfinite(res.fun) and (best is None or res.fun < best.fun):
+                best = res
+    if best is None:
+        return None
+    theta = best.x
+    k, lam = np.exp(theta)
+    if not (0.05 < k < 50 and 1e-3 < lam < 1e6):
+        return None
+    cov, statut = None, "ok"
+    try:
+        H = _hessienne(f, theta)
+        cov = np.linalg.inv(H)
+        if not np.all(np.isfinite(cov)) or np.any(np.linalg.eigvalsh(cov) <= 0):
+            cov, statut = None, "courbure non exploitable (forme / échelle sans incertitude)"
+    except np.linalg.LinAlgError:
+        cov, statut = None, "courbure non exploitable (forme / échelle sans incertitude)"
+    return {"shape": float(k), "scale": float(lam), "theta": theta, "cov": cov, "statut": statut,
+            "retours": float(sum(c.retours for c in utiles)), "cohortes": len(utiles)}
+
+
+def prior_beta(cohortes: list[Cohorte], shape: float, scale: float, maturite_min: float = 0.5,
+               dispersion_min: float = 0.3) -> dict:
+    """Prior bêta de ``p`` estimé sur les cohortes avancées (part déjà vue F(h) ≥ ``maturite_min``).
+
+    Moyenne = p pondéré par la production ; dispersion = variance entre cohortes, bruit binomial retiré.
+    ``dispersion_min`` : écart relatif minimal supposé entre cohortes (coefficient de variation). Il borne la
+    force du prior pour qu'une cohorte récente qui dérive ne soit jamais entièrement ramenée au niveau du
+    groupe. Moins de 3 cohortes avancées : prior faible (une pseudo-observation) centré sur le niveau du groupe."""
+    p_hat, poids, bruit = [], [], []
+    tot_R = tot_nF = 0.0
+    for c in cohortes:
+        Fh = float(weibull_cdf(float(c.hindsight), scale, shape))
+        if c.n <= 0 or Fh <= 0:
+            continue
+        tot_R += c.retours
+        tot_nF += c.n * Fh
+        if Fh >= maturite_min:
+            ph = min(c.retours / (c.n * Fh), 1.0)
+            p_hat.append(ph)
+            poids.append(c.n)
+            bruit.append(max(ph, 1e-12) * (1 - ph) / (c.n * Fh))
+    m = float(np.clip(tot_R / tot_nF if tot_nF > 0 else 1e-6, 1e-9, 0.5))
+    faible = {"alpha": 1.0, "beta": (1 - m) / m, "mean": m, "force": "faible", "cohortes_avancees": len(p_hat),
+              "cv_entre_cohortes": None}
+    if len(p_hat) < 3:
+        return faible
+    p_hat, w = np.array(p_hat), np.array(poids, float)
+    mw = float(np.clip(np.average(p_hat, weights=w), 1e-9, 0.5))
+    v_entre = float(np.average((p_hat - mw) ** 2, weights=w)) - float(np.mean(bruit))
+    cv = float(np.sqrt(v_entre) / mw) if v_entre > 0 else 0.0     # écart relatif réel entre cohortes
+    if v_entre <= 0:
+        kappa = 1e9                                                  # cohortes homogènes : prior très informatif
+    else:
+        kappa = mw * (1 - mw) / v_entre - 1
+    kappa_max = (1 - mw) / (mw * dispersion_min ** 2) - 1
+    kappa = float(np.clip(kappa, 1.0 / mw, max(kappa_max, 1.0 / mw)))
+    return {"alpha": mw * kappa, "beta": (1 - mw) * kappa, "mean": mw, "force": "estimée",
+            "cohortes_avancees": len(p_hat), "cv_entre_cohortes": cv}
+
+
+def _tirer_p(R, n, Fh, alpha, beta, rng):
+    """Un tirage de p par valeur de F(h) (vecteur), depuis la loi a posteriori calculée sur la grille."""
+    g = _GRILLE[None, :]
+    Fh = np.asarray(Fh, float)[:, None]
+    logp = (R + alpha - 1) * np.log(g) + (n - R) * np.log(np.maximum(1 - g * Fh, 1e-300)) \
+        + (beta - 1) * np.log1p(-g) + np.log(g)                         # + log g : grille en échelle log
+    logp -= logp.max(axis=1, keepdims=True)
+    w = np.exp(logp)
+    cdf = np.cumsum(w, axis=1)
+    cdf /= cdf[:, -1:]
+    u = rng.random((Fh.shape[0], 1))
+    i = np.minimum((cdf < u).sum(axis=1), _GRILLE.size - 1)
+    pas = np.log(_GRILLE[1] / _GRILLE[0])
+    return np.minimum(_GRILLE[i] * np.exp(rng.uniform(-pas / 2, pas / 2, i.size)), 0.999)
+
+
+def projeter_rapide(cohortes: list[Cohorte], horizon: int, weib: dict, prior: dict, confidence: float = 0.95,
+                    n_tirages: int = 1000, seed: int = 0) -> list[dict]:
+    """PPM cumulé à ``horizon`` de chaque cohorte (médiane et intervalle) et courbe par âge."""
+    rng = np.random.default_rng(seed)
+    if weib.get("cov") is not None:
+        th = rng.multivariate_normal(weib["theta"], weib["cov"], size=n_tirages)
+        shapes, scales = np.exp(th[:, 0]), np.exp(th[:, 1])
+    else:
+        shapes = np.full(n_tirages, weib["shape"])
+        scales = np.full(n_tirages, weib["scale"])
+    a = (1 - confidence) / 2
+    ages = np.arange(horizon + 1, dtype=float)
+    sorties = []
+    for c in cohortes:
+        r = np.asarray(c.counts, float)[: c.hindsight]
+        R = float(r.sum())
+        h = int(c.hindsight)
+        Fh = weibull_cdf(float(h), scales, shapes)
+        p = _tirer_p(R, c.n, Fh, prior["alpha"], prior["beta"], rng) if c.n > 0 else np.zeros(n_tirages)
+        passe = np.concatenate([[0.0], np.cumsum(r)])
+        courbe = np.empty((n_tirages, ages.size))
+        for j, age in enumerate(ages):
+            if age <= h:
+                courbe[:, j] = passe[int(age)]
+            else:
+                courbe[:, j] = R + c.n * p * (weibull_cdf(age, scales, shapes) - Fh)
+        courbe = courbe / c.n * 1e6 if c.n > 0 else np.full_like(courbe, np.nan)
+        lo, med, hi = np.quantile(courbe, [a, 0.5, 1 - a], axis=0)
+        sorties.append({
+            "ppm_lower": float(lo[-1]), "ppm_median": float(med[-1]), "ppm_upper": float(hi[-1]),
+            "return_probability": float(np.median(p)), "return_probability_lower": float(np.quantile(p, a)),
+            "return_probability_upper": float(np.quantile(p, 1 - a)),
+            "shape": float(np.median(shapes)), "scale": float(np.median(scales)),
+            "courbe": {"median": med.round(3).tolist(), "lower": lo.round(3).tolist(),
+                       "upper": hi.round(3).tolist()},
+        })
+    return sorties

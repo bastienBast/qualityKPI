@@ -358,6 +358,67 @@ def chain_ladder_figure(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
     return {"data": traces, "layout": layout}
 
 
+@register_figure("tev_bayes")
+def tev_bayes_figure(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
+    """ppM observé (plein) + retours encore à venir (hachuré) par cohorte, intervalle du modèle TEV bayésien."""
+    ref = spec.get("reference_ppm")
+    horizon = spec.get("horizon", 20)
+    unite = "trimestres" if spec.get("unit", "Q") == "Q" else "mois"
+    pct = int(round(float(spec.get("confidence", 0.95)) * 100))
+    by = [c for c in (spec.get("by") or []) if c in df.columns]
+    df = df[df["projected_ppm"].notna()]
+    above = df["above_reference"].astype(bool).to_numpy()
+    finies = df["finished_above"].astype(bool).to_numpy()
+    repli = df["method"].astype(str).str.contains("repli|groupe").to_numpy()
+    obs_col = [RED if a else (ORANGE if f else BLUE) for a, f in zip(above, finies)]
+    remaining = (df["projected_ppm"] - df["observed_ppm"]).clip(lower=0)
+    err_up = (df["upper_ppm"] - df["projected_ppm"]).clip(lower=0)
+    err_dn = (df["projected_ppm"] - df["lower_ppm"]).clip(lower=0)
+    x = [" ".join([*(str(v) for v in row[:-1]), str(row[-1])]) for row in df[by + ["cohort"]].itertuples(index=False)]
+
+    def num(v):
+        return None if not np.isfinite(v) else round(float(v), 3)
+
+    traces = [
+        {"type": "bar", "x": x, "y": _col(df, "observed_ppm"), "name": "ppM déjà observé",
+         "marker": {"color": obs_col}, "hovertemplate": "%{x}<br>observé %{y:.0f} ppM<extra></extra>"},
+        {"type": "bar", "x": x, "y": [num(v) for v in remaining],
+         "name": f"retours à venir (projection à {horizon} {unite})",
+         "marker": {"color": ["rgba(220,38,38,0.18)" if a else "rgba(37,99,235,0.15)" for a in above],
+                    "line": {"color": [RED if a else (GREY if r else BLUE) for a, r in zip(above, repli)],
+                             "width": 1.2},
+                    "pattern": {"shape": "/", "fgcolor": "#6b7280", "size": 7}},
+         "error_y": {"type": "data", "symmetric": False, "array": [num(v) for v in err_up],
+                     "arrayminus": [num(v) for v in err_dn], "color": DARK, "thickness": 1.3, "width": 4},
+         "customdata": [[_fr(p, 0), _fr(lo, 0), _fr(hi, 0), str(m)] for p, lo, hi, m in
+                        zip(df["projected_ppm"], df["lower_ppm"], df["upper_ppm"], df["method"])],
+         "hovertemplate": "%{x}<br>projeté %{customdata[0]} ppM<br>intervalle " + str(pct)
+                          + " % : %{customdata[1]} – %{customdata[2]}<br>méthode : %{customdata[3]}<extra></extra>"},
+    ]
+    shapes, notes = [], []
+    if ref is not None and np.isfinite(ref):
+        shapes.append({"type": "line", "xref": "paper", "yref": "y", "x0": 0, "x1": 1, "y0": ref, "y1": ref,
+                       "line": {"color": DARK, "width": 1.5, "dash": "dash"}})
+        notes.append({"x": 0, "y": ref, "xref": "paper", "yref": "y", "showarrow": False, "xanchor": "left",
+                      "yanchor": "bottom", "text": f"niveau habituel {_fr(ref, 0)} ppM", "font": {"size": 11}})
+        haut = df["reference_upper_ppm"].dropna() if "reference_upper_ppm" in df.columns else pd.Series(dtype=float)
+        if len(haut) and np.isfinite(haut.iloc[0]):
+            shapes.append({"type": "line", "xref": "paper", "yref": "y", "x0": 0, "x1": 1, "y0": float(haut.iloc[0]),
+                           "y1": float(haut.iloc[0]), "line": {"color": GREY, "width": 1.2, "dash": "dot"}})
+    layout["barmode"] = "stack"
+    layout["xaxis"].update({"title": {"text": "Cohorte de fabrication"}, "type": "category"})
+    layout["yaxis"].update({"title": {"text": f"ppM cumulé à {horizon} {unite}"}})
+    layout["shapes"] = shapes
+    layout["annotations"] = notes + [_note(
+        f"Modèle TEV bayésien : part des pneus qui reviendront × délai de retour Weibull ; barres d'erreur = "
+        f"intervalle {pct} %.<br>Rouge : cohorte en cours dont le taux de retour dépasse nettement la variabilité "
+        f"habituelle entre cohortes (pointillé) ; orange : cohorte terminée au-dessus.<br>"
+        f"Contour gris : projection obtenue par une méthode de repli (non-convergence).", -0.2)]
+    layout["legend"] = {"orientation": "h", "y": 1.1}
+    layout["margin"].update({"b": 140, "t": 80})
+    return {"data": traces, "layout": layout}
+
+
 @register_figure("slope")
 def slope_figure(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
     """Part de chaque code défaut : période précédente → période récente ; les codes émergents en rouge."""

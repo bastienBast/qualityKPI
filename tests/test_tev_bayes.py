@@ -1,0 +1,178 @@
+"""Projection TEV bayésienne : modèle TEVModel (bibeye corrigé), méthode rapide, KPI tev_bayes et replis."""
+import json
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from qualikpi import QualityKPI
+from qualikpi.bayes import (Cohorte, TEVModel, ajuster_weibull_commun, beta_fitter, bernard_cdf, lognormal_fitter,
+                            prior_beta, projeter_rapide, weibull_cdf)
+from qualikpi.datasets import make_synthetic
+
+FORME, ECHELLE, P = 1.8, 8.0, 6e-3
+
+
+def _cohortes(n_cohortes=17, derive=None, seed=3):
+    """Cohortes simulées : la plus ancienne a ``n_cohortes`` périodes de recul, la plus récente 1."""
+    rng = np.random.default_rng(seed)
+    out = []
+    for i in range(n_cohortes):
+        n = int(rng.integers(20000, 40000))
+        p = P * (derive if (derive and i == n_cohortes - 3) else 1.0)
+        counts = TEVModel.generate_returns(FORME, ECHELLE, p, 30, n, seed=seed * 100 + i)
+        out.append(Cohorte(str(i), counts, n, n_cohortes - i))
+    return out
+
+
+def _attendu(c, p, horizon=20):
+    """ppM à horizon : retours observés + retours encore attendus avec les vrais paramètres."""
+    h = c.hindsight
+    obs = c.counts[:min(h, horizon)].sum()
+    if h >= horizon:
+        return obs / c.n * 1e6
+    return (obs + c.n * p * (weibull_cdf(horizon, ECHELLE, FORME) - weibull_cdf(h, ECHELLE, FORME))) / c.n * 1e6
+
+
+# ------------------------------------------------------------------ outils repris de bibeye
+def test_weibull_et_rangs_de_bernard():
+    assert weibull_cdf(0, 8, 1.8) == 0
+    assert weibull_cdf(8, 8, 1.8) == pytest.approx(1 - np.exp(-1))
+    assert weibull_cdf(-1, 8, 1.8, shift=0) == 0                      # pas de valeur négative avant le décalage
+    cdf = bernard_cdf([2, 0, 3])
+    assert cdf[-1] == pytest.approx((5 - 0.3) / 5.4) and np.all(np.diff(cdf) >= 0)
+
+
+def test_beta_fitter_garde_fous():
+    a = beta_fitter(np.array([0.001, 0.001, 0.001]))                  # variance nulle : prior faible, pas d'erreur
+    assert a["alpha"] > 0 and a["beta"] > 0
+    assert a["alpha"] / (a["alpha"] + a["beta"]) == pytest.approx(0.001)
+    b = beta_fitter(np.array([0.0, 0.9, 0.1, 1.0]))                   # trop dispersé : paramètres restent positifs
+    assert b["alpha"] > 0 and b["beta"] > 0
+    ln = lognormal_fitter(np.array([7.0, 8.0, 9.0]))
+    assert set(ln) == {"mu", "sigma"} and ln["sigma"] > 0
+
+
+def test_tevmodel_corrections_sans_pymc():
+    m = TEVModel(TEVModel.generate_returns(FORME, ECHELLE, P, 20, 30000, seed=1), 30000, 12)
+    forme, echelle, p = m.coarse_fit()
+    assert np.isfinite([forme, echelle, p]).all() and 0 < p <= 1
+    with pytest.raises(NotImplementedError):
+        m.fit(approx=True)                                            # bibeye renvoyait l'erreur sans la lever
+    with pytest.raises(RuntimeError):
+        m.predict([1, 2])                                             # pas encore ajusté
+
+
+def test_tevmodel_priors_sans_eval():
+    pm = pytest.importorskip("pymc")
+    m = TEVModel([5, 3], 1000, 2)
+    with pytest.raises(ValueError):
+        m._prior(pm, "shape", "pm.Uniform('shape', 0, 1)", ("Uniform", {}), 1.0)     # texte : refusé
+    with pytest.raises(ValueError):
+        m._prior(pm, "shape", ("Exec", {}), ("Uniform", {}), 1.0)                      # loi non autorisée
+    assert m._prior(pm, "shape", 1.7, ("Uniform", {}), 1.0) == 1.7                     # valeur fixe
+
+
+# ------------------------------------------------------------------ méthode rapide
+def test_rapide_retrouve_la_loi_et_couvre_la_verite():
+    cohortes = _cohortes()
+    w = ajuster_weibull_commun(cohortes)
+    assert w["shape"] == pytest.approx(FORME, rel=0.15) and w["scale"] == pytest.approx(ECHELLE, rel=0.15)
+    pr = prior_beta(cohortes, w["shape"], w["scale"])
+    assert pr["mean"] == pytest.approx(P, rel=0.15) and pr["force"] == "estimée"
+    out = projeter_rapide(cohortes, 20, w, pr, confidence=0.95)
+    dans = [o["ppm_lower"] <= _attendu(c, P) <= o["ppm_upper"] for c, o in zip(cohortes, out)]
+    assert np.mean(dans) >= 0.8
+    for o in out:
+        assert o["ppm_lower"] <= o["ppm_median"] <= o["ppm_upper"]
+        assert len(o["courbe"]["median"]) == 21
+
+
+def test_rapide_cohorte_recente_ramenee_mais_pas_effacee():
+    sans = projeter_rapide(*_args(_cohortes()))
+    avec_c = _cohortes(derive=3.0)
+    avec = projeter_rapide(*_args(avec_c))
+    i = len(avec_c) - 3                                               # cohorte qui dérive (3 périodes de recul)
+    assert avec[i]["ppm_median"] > 1.5 * sans[i]["ppm_median"]        # la dérive reste visible
+
+
+def _args(cohortes):
+    w = ajuster_weibull_commun(cohortes)
+    return cohortes, 20, w, prior_beta(cohortes, w["shape"], w["scale"])
+
+
+def test_rapide_impossible_sans_retours():
+    vides = [Cohorte(str(i), np.zeros(5), 1000, 5) for i in range(3)]
+    assert ajuster_weibull_commun(vides) is None
+
+
+# ------------------------------------------------------------------ KPI
+@pytest.fixture(scope="module")
+def q():
+    return QualityKPI(**make_synthetic(seed=0))
+
+
+def test_kpi_tev_bayes(q):
+    res = q.tev_bayes()
+    t = res.table
+    for col in ("cohort", "projected_ppm", "lower_ppm", "upper_ppm", "rate_ppm", "rate_lower_ppm",
+                "return_probability_lower", "method", "level", "convergence", "reference_ppm",
+                "reference_upper_ppm", "above_reference"):
+        assert col in t.columns
+    ok = t["projected_ppm"].notna()
+    assert ok.all()
+    assert (t["lower_ppm"] <= t["projected_ppm"] + 1e-9).all() and (t["projected_ppm"] <= t["upper_ppm"] + 1e-9).all()
+    assert (t["projected_ppm"] >= t["observed_ppm"] - 1e-9).all()
+    assert set(t["method"]) <= {"bayes empirique", "observé"}
+    assert res.value == t["above_reference"].sum()
+    assert len(res.meta["curves"]) == len(t) and res.meta["headline"]
+    json.dumps(res.to_dict())
+    json.dumps(res.to_plotly_dict())
+
+
+def test_kpi_mois_par_reference_et_niveau_ensemble(q):
+    res = q.tev_bayes(by="reference", unit="M", horizon=36, confidence=0.9)
+    t = res.table
+    assert t["cohort"].str.match(r"^\d{4}-\d{2}$").all()
+    assert {"groupe", "ensemble"} >= set(t["level"]) and "ensemble" in set(t["level"])
+    assert any("loi de l'ensemble" in w for w in res.warnings)
+    assert res.params["confidence"] == 0.9
+    # un intervalle à 90 % est plus étroit qu'à 99 %
+    large = q.tev_bayes(by="reference", unit="M", horizon=36, confidence=0.99).table
+    assert (large["upper_ppm"] - large["lower_ppm"]).median() > (t["upper_ppm"] - t["lower_ppm"]).median()
+
+
+def test_kpi_parametres_invalides(q):
+    with pytest.raises(ValueError):
+        q.tev_bayes(method="autre")
+    with pytest.raises(ValueError):
+        q.tev_bayes(unit="A")
+
+
+def test_projection_existante_inchangee(q):
+    """Le KPI s'ajoute : chain_ladder donne toujours le même résultat."""
+    avant = q.chain_ladder(n_boot=50).table
+    q.tev_bayes()
+    pd.testing.assert_frame_equal(avant, q.chain_ladder(n_boot=50).table)
+
+
+def test_repli_si_mcmc_impossible(q, monkeypatch):
+    """MCMC qui échoue partout : chaque cohorte en cours retombe sur la méthode rapide, journal conservé."""
+    def echec(self, *a, **k):
+        raise RuntimeError("non convergé")
+    monkeypatch.setattr(TEVModel, "fit", echec)
+    t = q.tev_bayes(method="mcmc").table
+    en_cours = t[t["status"] == "projetée"]
+    assert (en_cours["method"] == "bayes empirique (repli)").all()
+    assert en_cours["convergence"].str.contains("échec").all()
+    assert en_cours["projected_ppm"].notna().all()
+
+
+def test_mcmc_reel_une_cohorte():
+    pytest.importorskip("pymc")
+    m = TEVModel(TEVModel.generate_returns(FORME, ECHELLE, P, 20, 30000, seed=2), 30000, 10)
+    m.fit(priors={"shape": FORME, "scale": ECHELLE}, draws=300, tune=300, chains=2, cores=1, random_seed=1)
+    assert {"ok", "r_hat", "ess", "divergences"} <= set(m.convergence)
+    s = m.summary(20)
+    assert s["ppm_lower"] <= s["ppm_median"] <= s["ppm_upper"]
+    assert s["shape"] == FORME and s["scale"] == ECHELLE                # paramètres fixés : repli niveau groupe
