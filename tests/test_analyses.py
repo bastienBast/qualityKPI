@@ -99,7 +99,7 @@ def _mix_data(r_change=None, w_change=None):
 
 def test_mix_rate_effects_add_up_and_separate():
     q = _mix_data(r_change={"18": 90}, w_change={"16": 0.3, "17": 0.3, "18": 0.2, "19": 0.2})
-    res = q.mix_rate(ref_quarter="2025Q4")
+    res = q.mix_rate(by="family", ref_quarter="2025Q4")
     m = res.meta
     assert m["mix_effect"] + m["rate_effect"] + m["interaction"] == pytest.approx(m["ppm_1"] - m["ppm_0"])
     assert res.value == pytest.approx(m["ppm_1"] - m["ppm_0"])
@@ -111,7 +111,7 @@ def test_mix_rate_effects_add_up_and_separate():
 
 def test_mix_rate_pure_mix():
     q = _mix_data(w_change={"16": 0.1, "17": 0.3, "18": 0.2, "19": 0.4})
-    m = q.mix_rate(ref_quarter="2025Q4").meta
+    m = q.mix_rate(by="family", ref_quarter="2025Q4").meta
     assert m["rate_effect"] == pytest.approx(0, abs=1e-9) and m["mix_effect"] > 0
 
 
@@ -119,7 +119,7 @@ def test_mix_rate_pure_mix():
 def test_changepoint_finds_the_month():
     rng = np.random.default_rng(7)
     ret, prod = cohort_data(rng, defect=lambda m: 2.0 if m >= pd.Timestamp("2024-03-01") else 1.0)
-    res = QualityKPI(returns=ret, production=prod).production_changepoint(ref_quarter="2025Q4", age_months=12)
+    res = QualityKPI(returns=ret, production=prod).production_changepoint(ref_quarter="2025Q4", age_quarters=4)
     m = res.meta
     assert m["detected"] and m["direction"] == "hausse"
     found = pd.Period(m["change_month"], freq="M")
@@ -322,7 +322,7 @@ def test_split_target_uses_family(dq):
 
 
 def test_criteria_screening(dq):
-    res = dq.criteria_screening(target="123456")
+    res = dq.criteria_screening(target="123456", within="family")
     t = res.table.set_index("criterion")
     sig = set(res.meta["significant"])
     assert {"modèle véhicule", "pays", "constructeur", "code défaut", "kilométrage", "type de montage"} <= sig
@@ -391,7 +391,7 @@ def synth():
 
 @pytest.mark.parametrize("name", NEW_KPIS)
 def test_new_kpis_on_synthetic(synth, name):
-    res = synth.compute(name)
+    res = synth.compute(name, **({"by": "family"} if name == "mix_rate" else {}))
     assert res.meta.get("headline")
     assert res.meta["headline"] in res.to_markdown()
     fig = res.to_plotly_dict()
@@ -407,7 +407,7 @@ def test_figures_structure(dq):
     q = _matrix_data(3, local={("CAI3", "ASIA"): 2.5})
     heat = q.anomaly_matrix(ref_quarter="2025Q4").to_plotly_dict()
     assert heat["data"][0]["type"] == "heatmap" and len(heat["layout"]["shapes"]) == 1
-    wf = _mix_data(r_change={"18": 90}).mix_rate(ref_quarter="2025Q4").to_plotly_dict()
+    wf = _mix_data(r_change={"18": 90}).mix_rate(by="family", ref_quarter="2025Q4").to_plotly_dict()
     assert wf["data"][0]["type"] == "waterfall" and wf["data"][0]["measure"][0] == "absolute"
     cs = _cusum_data(4, shift_from="2025-01-01").cusum(ref_quarter="2025Q4", reference_ppm=50).to_plotly_dict()
     assert cs["layout"]["yaxis2"]["domain"] == [0, 0.42]
@@ -429,9 +429,11 @@ def test_cusum_auto_threshold_false_alarm_rate():
 
 def test_new_figures_valid_for_plotly(synth, dq):
     go = pytest.importorskip("plotly.graph_objects")
+    maille = {"mix_rate": {"by": "family"}}                          # KPI sans maille par défaut
     for name in NEW_KPIS:
-        go.Figure(synth.compute(name).to_plotly_dict())             # plotly valide chaque propriété
-        synth.compute(name).plot()
+        res = synth.compute(name, **maille.get(name, {}))
+        go.Figure(res.to_plotly_dict())                              # plotly valide chaque propriété
+        res.plot()
     go.Figure(dq.returns_flow(target="123456").to_plotly_dict())
 
 
@@ -471,7 +473,7 @@ def test_package_outputs(report, tmp_path):
 
 
 def test_package_cai_falls_back_to_production(synth):
-    rep = analyse_package(synth, perimeter={"reference": "D004"})
+    rep = analyse_package(synth, perimeter={"reference": "D004"}, within="family")
     assert "cusum" in rep.errors                       # ventes sans CAI : pas de CUSUM mensuel
     assert "iqle" in {s.analysis for s in rep.sections}  # taux calculés sur la production
     assert rep.reference_label == "autres reference de family D"
@@ -492,3 +494,109 @@ def test_package_agent_action(synth):
     out = handle_tool_call({"action": "package", "params": {"perimeter": {"family": "D"}, "analyses": ["iqle"]},
                             "format": "markdown"}, synth)
     assert "markdown" in out and out["headline"].startswith("family D")
+
+
+def test_mix_rate_par_cause_contribution():
+    """by présent seulement dans les retours (root_cause) : contribution de chaque cause, sans effet mix."""
+    from qualikpi.datasets import make_synthetic
+    t = make_synthetic(seed=0)
+    r = t["returns"].copy()
+    r.loc[r.index[:7], "root_cause"] = None
+    q = QualityKPI(returns=r, production=t["production"])
+    res = q.mix_rate(by="root_cause", ref_quarter="2025Q4")
+    tb = res.table
+    assert res.meta["mode"] == "contribution"
+    assert (tb["mix_effect"] == 0).all() and (tb["interaction"] == 0).all()
+    assert tb["rate_effect"].sum() == pytest.approx(res.value)
+    # ppM global = retours / volume total, sur chaque période
+    assert res.meta["ppm_1"] == pytest.approx(tb["returns_1"].sum() / tb["exposure_1"].iloc[0] * 1e6)
+    assert "Contribution" in res.label and "n'existe que dans les retours" in res.meta["headline"]
+    # une maille présente dans le dénominateur garde la décomposition mix / taux
+    assert q.mix_rate(by="reference", ref_quarter="2025Q4").meta["mode"] == "mix_rate"
+
+
+def test_mix_rate_cascade_contribution():
+    """La cascade démarre et finit aux vrais ppM globaux, et tout son chemin est dans l'axe."""
+    from qualikpi.datasets import make_synthetic
+    t = make_synthetic(seed=0)
+    q = QualityKPI(returns=t["returns"], production=t["production"])
+    res = q.mix_rate(by="root_cause", ref_quarter="2025Q4")
+    fig = res.to_plotly_dict()
+    tr = fig["data"][0]
+    assert tr["y"][0] == pytest.approx(res.meta["ppm_0"], rel=1e-6)
+    assert tr["y"][-1] == pytest.approx(res.meta["ppm_1"], rel=1e-6)
+    assert "Effet mix" not in tr["x"] and "Interaction" not in tr["x"]
+    lo, hi = fig["layout"]["yaxis"]["range"]
+    chemin = np.cumsum(tr["y"][:-1])
+    assert lo <= min(chemin.min(), tr["y"][-1]) and hi >= max(chemin.max(), tr["y"][-1])
+    assert "sans effet mix" in fig["layout"]["annotations"][0]["text"]
+    # mode habituel inchangé
+    tr2 = q.mix_rate(by="reference", ref_quarter="2025Q4").to_plotly_dict()["data"][0]
+    assert "Effet mix" in tr2["x"] and "Interaction" in tr2["x"]
+
+
+def test_dive_in_cible_donnee_en_nombre():
+    """target=753125 (nombre) retrouve le code texte '753125' au lieu de planter."""
+    t = make_synthetic(seed=0)
+    r = t["returns"].copy()
+    codes = r["reference"].unique()[:3]
+    r["reference"] = r["reference"].map({c: str(100001 + i) for i, c in enumerate(codes)}).fillna("999999")
+    q = QualityKPI(returns=r)
+    texte = q.criteria_screening(by="reference", target="100001")
+    nombre = q.criteria_screening(by="reference", target=100001)
+    assert nombre.table.equals(texte.table)
+    q.influential_strata(by="reference", target=100001)
+    from qualikpi._utils import as_list
+    assert as_list(753125) == [753125] and as_list("a") == ["a"] and as_list(["a", "b"]) == ["a", "b"]
+
+
+def test_simulation_loi_l_et_funnel():
+    import pytest
+    from qualikpi import QualityKPI
+    from qualikpi.datasets import make_synthetic
+    q = QualityKPI(**make_synthetic(seed=0))
+    base = q.law_l(by="reference")
+    top = base.table["reference"].iloc[0]
+    s = q.law_l(by="reference", improve=f"{top}: 50")
+    ligne = s.table[s.table["reference"] == top].iloc[0]
+    assert ligne["improved"] and ligne["ppm_sim"] <= ligne["ppm"] / 2 + 1 and ligne["rank_sim"] > ligne["rank"]
+    assert "Simulation" in s.meta["headline"] and s.meta["simulation"]["elements"][0]["rank"] == 1
+    assert s.table.loc[s.table["reference"] != top, "ppm_sim"].astype(float).equals(
+        s.table.loc[s.table["reference"] != top, "ppm"].astype(float))
+    fig = s.to_plotly_dict()
+    assert any("Position actuelle" in t.get("name", "") for t in fig["data"])
+    with pytest.raises(ValueError):
+        q.law_l(by="reference", improve=top)                 # % manquant
+    assert "absent" in " ".join(q.law_l(by="reference", improve="XXX", improvement_pct=10).warnings)
+    f = q.funnel(by="family", exposure="production", improve=["D"], improvement_pct=40)
+    d = f.table[f.table["family"] == "D"].iloc[0]
+    assert d["improved"] and d["ppm"] == pytest.approx(d["ppm_before"] * 0.6)
+    f.plot()
+
+
+def test_chain_ladder_cohortes_finies_au_dessus_en_orange():
+    from qualikpi import QualityKPI
+    from qualikpi.datasets import make_synthetic
+    q = QualityKPI(**make_synthetic(seed=0))
+    r = q.chain_ladder(exposure="production")
+    assert "finished_above" in r.table.columns and "finished_above" in r.meta
+    t = r.table.copy()
+    t.loc[t["status"] == "mûre", "finished_above"] = True
+    from qualikpi.figures import chain_ladder_figure, ORANGE
+    d = chain_ladder_figure(t, r.plot_defaults, {"xaxis": {}, "yaxis": {}, "margin": {}, "height": 500})
+    assert ORANGE in d["data"][0]["marker"]["color"]
+
+
+def test_mix_rate_definition_iqle():
+    """rate='iqle' : barres de début et de fin = IQLE du périmètre (volumes moyens des 3 dernières années)."""
+    q = QualityKPI(**{k: v for k, v in make_synthetic(seed=3).items() if k in ("returns", "sales")})
+    res = q.mix_rate(by="reference", ref_quarter="2024Q4", rate="iqle")
+    iq = q.iqle(ref_quarter="2024Q4").table.set_index("window")
+    assert res.meta["ppm_1"] == pytest.approx(iq.at[0, "ppm"])
+    assert res.meta["ppm_0"] == pytest.approx(iq.at[1, "ppm"])
+    m = res.meta
+    assert m["mix_effect"] + m["rate_effect"] + m["interaction"] == pytest.approx(m["ppm_1"] - m["ppm_0"])
+    assert res.meta["rate_label"] == "IQLE" and "IQLE global" in res.meta["headline"]
+    assert res.to_plotly_dict()["data"][0]["x"][0] == "IQLE avant"
+    simple = q.mix_rate(by="reference", ref_quarter="2024Q4")
+    assert simple.meta["rate_label"] == "ppM" and simple.meta["ppm_1"] != pytest.approx(m["ppm_1"])

@@ -64,10 +64,14 @@ def funnel_figure(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
         {"type": "scatter", "x": [x[0], x[-1]], "y": [mean, mean], "mode": "lines", "line": {"color": DARK, "width": 1.5},
          "name": f"ppM moyen ({_fr(mean, 0)})", "hoverinfo": "skip"},
     ]
+    surligne = spec.get("highlight")
+    cibles = ({str(v) for v in (surligne if isinstance(surligne, (list, tuple, set)) else [surligne])}
+              if surligne is not None else set())
+    est_cible = df[by].astype(str).isin(cibles)
     groups = [("dans la norme", BLUE, 7, False), ("en dessous", BLUE, 7, False),
               ("au-dessus 95 %", ORANGE, 9, False), ("au-dessus 99,8 %", RED, 11, True)]
     for status, color, size, label in groups:
-        g = df[df["status"] == status]
+        g = df[(df["status"] == status) & ~est_cible]           # l'élément surligné a son propre point
         if g.empty:
             continue
         tr = {"type": "scatter", "x": _col(g, "volume"), "y": _col(g, "ppm"), "name": status,
@@ -77,18 +81,49 @@ def funnel_figure(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
               "hovertemplate": "%{customdata[0]}<br>volume %{x:,.0f}<br>%{y:.0f} ppM<br>%{customdata[1]}σ"
                                "<extra></extra>"}
         if label:
-            tr["text"] = [str(v) for v in g[by]]
+            imp = g["improved"].astype(bool) if "improved" in g.columns else pd.Series(False, index=g.index)
+            tr["text"] = ["" if i else str(v) for v, i in zip(g[by], imp)]
             tr["textposition"] = "top right"
             tr["textfont"] = {"color": RED, "size": 11}
         traces.append(tr)
+    if cibles:
+        h = df[est_cible]
+        if not h.empty:
+            traces.append({"type": "scatter", "x": _col(h, "volume"), "y": _col(h, "ppm"), "mode": "markers+text",
+                           "name": ", ".join(str(v) for v in h[by]), "text": [str(v) for v in h[by]],
+                           "textposition": "top center", "textfont": {"size": 12, "color": "#111111"},
+                           "marker": {"size": 15, "color": LAW_L_HIGHLIGHT, "line": {"width": 2, "color": "#111111"}},
+                           "customdata": [[_fr(s), st] for s, st in zip(h["sigma"], h["status"])],
+                           "hovertemplate": "%{text}<br>volume %{x:,.0f}<br>%{y:.0f} ppM<br>%{customdata[0]}σ — "
+                                            "%{customdata[1]}<extra></extra>"})
+    notes = []
+    if spec.get("simulation") and "improved" in df.columns:
+        a = df[df["improved"].astype(bool)]
+        traces.append({"type": "scatter", "x": _col(a, "volume"), "y": _col(a, "ppm_before"), "mode": "markers",
+                       "name": "Position actuelle (avant amélioration)",
+                       "marker": {"size": 14, "color": "rgba(0,0,0,0)", "line": {"width": 2, "color": "#6b7280"}},
+                       "hovertext": [str(v) for v in a[by]],
+                       "hovertemplate": "%{hovertext} — aujourd'hui<br>%{y:.0f} ppM<extra></extra>"})
+        traces.append({"type": "scatter", "x": _col(a, "volume"), "y": _col(a, "ppm"), "mode": "markers+text",
+                       "name": "Avec l'amélioration", "text": [str(v) for v in a[by]],
+                       "textposition": "middle right", "textfont": {"size": 11, "color": "#111111"},
+                       "marker": {"size": 13, "color": LAW_L_HIGHLIGHT, "line": {"width": 2, "color": "#111111"}},
+                       "hovertemplate": "%{text} — simulé<br>%{y:.0f} ppM<extra></extra>"})
+        for _, r in a.iterrows():
+            notes.append({"x": float(np.log10(r["volume"])), "y": float(r["ppm"]),
+                          "ax": float(np.log10(r["volume"])), "ay": float(r["ppm_before"]),
+                          "xref": "x", "yref": "y", "axref": "x", "ayref": "y", "showarrow": True, "arrowhead": 3,
+                          "arrowsize": 1.3, "arrowwidth": 2, "arrowcolor": "#1E8A3E", "standoff": 8,
+                          "startstandoff": 8, "text": ""})
+        df = pd.concat([df, a.assign(ppm=a["ppm_before"])])        # axe assez haut pour l'ancienne position
     ymax = max(float(df["ppm"].max()) * 1.15, mean * 3)
     layout["xaxis"].update({"type": "log", "title": {"text": "Volume sur la fenêtre (échelle log)"}})
     layout["yaxis"].update({"title": {"text": "ppM"}, "range": [0, ymax]})
     layout["legend"] = {"orientation": "h", "y": -0.18}
     layout["annotations"] = [_note("L'entonnoir se resserre quand le volume augmente : un petit volume peut avoir un "
                                    "ppM élevé par hasard. Seuls les points hors de la zone sont de vraies anomalies.",
-                                   -0.32)]
-    layout["margin"]["b"] = 110
+                                   -0.42 if notes else -0.32)] + notes
+    layout["margin"]["b"] = 140 if notes else 110
     return {"data": traces, "layout": layout}
 
 
@@ -96,28 +131,56 @@ def funnel_figure(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
 def waterfall_figure(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
     """Cascade : ppM période 0 → effet mix → effets taux des segments → interaction → ppM période 1."""
     by = spec.get("by", "segment")
-    p0 = df["returns_0"].sum() / df["exposure_0"].sum() * 1e6
-    p1 = df["returns_1"].sum() / df["exposure_1"].sum() * 1e6
+    contribution = spec.get("mode") == "contribution"
+    # ppM global : donné par le KPI (en mode contribution, chaque ligne porte le volume TOTAL : ne pas le sommer)
+    p0 = spec.get("ppm_0")
+    p1 = spec.get("ppm_1")
+    if p0 is None or p1 is None:
+        if contribution:
+            p0, p1 = float(df["ppm_0"].sum()), float(df["ppm_1"].sum())
+        else:
+            p0 = df["returns_0"].sum() / df["exposure_0"].sum() * 1e6
+            p1 = df["returns_1"].sum() / df["exposure_1"].sum() * 1e6
     rates = df.set_index(by)["rate_effect"]
     main = rates.reindex(rates.abs().sort_values(ascending=False).index)
     shown, rest = main.iloc[:7], main.iloc[7:]
-    items = [("ppM avant", p0, "absolute"), ("Effet mix", float(df["mix_effect"].sum()), "relative")]
-    items += [(f"Taux {k}", float(v), "relative") for k, v in shown.items()]
+    prefixe = "" if contribution else "Taux "
+    nom = spec.get("rate_label", "ppM")
+    items = [(f"{nom} avant", p0, "absolute")]
+    if not contribution:
+        items.append(("Effet mix", float(df["mix_effect"].sum()), "relative"))
+    items += [(f"{prefixe}{k}", float(v), "relative") for k, v in shown.items()]
     if len(rest):
-        items.append((f"Taux autres ({len(rest)})", float(rest.sum()), "relative"))
-    items += [("Interaction", float(df["interaction"].sum()), "relative"), ("ppM après", p1, "total")]
+        items.append((f"{prefixe}autres ({len(rest)})", float(rest.sum()), "relative"))
+    if not contribution:
+        items.append(("Interaction", float(df["interaction"].sum()), "relative"))
+    items.append((f"{nom} après", p1, "total"))
     trace = {"type": "waterfall", "x": [i[0] for i in items], "y": [round(i[1], 4) for i in items],
              "measure": [i[2] for i in items],
              "text": [(_fr(v) if m != "relative" else f"{'+' if v >= 0 else ''}{_fr(v)}") for _, v, m in items],
              "textposition": "outside", "connector": {"line": {"color": GREY, "width": 1}},
              "increasing": {"marker": {"color": RED}}, "decreasing": {"marker": {"color": GREEN}},
              "totals": {"marker": {"color": DARK}}, "showlegend": False}
-    lo = min(p0, p1) - abs(p1 - p0) * 0.6 - 0.05 * max(p0, p1)
-    hi = max(p0, p1) + abs(p1 - p0) * 0.4 + 0.08 * max(p0, p1)
-    layout["yaxis"].update({"title": {"text": "ppM"}, "range": [max(lo, 0), hi]})
+    # axe : tout le chemin de la cascade doit être visible (pas seulement le début et la fin)
+    niveaux, cumul = [p0, p1], p0
+    for _, v, m in items[1:-1]:
+        cumul += v
+        niveaux.append(cumul)
+    bas, haut = min(niveaux), max(niveaux)
+    marge = max(haut - bas, 0.05 * haut, 1e-9)
+    layout["yaxis"].update({"title": {"text": "ppM" if nom == "ppM" else f"{nom} (ppM)"},
+                            "range": [max(bas - 0.6 * marge, 0), haut + 0.25 * marge]})
     layout["xaxis"]["title"] = {"text": ""}
-    layout["annotations"] = [_note("Rouge : fait monter le ppM, vert : le fait baisser. Effet mix = changement de "
-                                   f"répartition des volumes entre {by} ; effet taux = évolution du ppM d'un {by}.")]
+    if contribution:
+        texte = (f"Rouge : fait monter le {nom}, vert : le fait baisser. {by} n'existe que dans les retours : chaque "
+                 f"barre est la contribution d'un {by} à l'évolution du {nom} (ses retours ÷ volume total), sans effet "
+                 "mix.")
+    else:
+        texte = (f"Rouge : fait monter le {nom}, vert : le fait baisser. Effet mix = changement de "
+                 f"répartition des volumes entre {by} ; effet taux = évolution du {nom} d'un {by}.")
+    if nom != "ppM":
+        texte += " Volume = moyenne des 3 dernières années glissantes (définition de l'IQLE)."
+    layout["annotations"] = [_note(texte)]
     layout["margin"]["b"] = 90
     return {"data": [trace], "layout": layout}
 
@@ -125,9 +188,9 @@ def waterfall_figure(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
 @register_figure("changepoint")
 def changepoint_figure(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
     """ppM par mois de fabrication, niveaux avant / après et date de la rupture."""
-    age = spec.get("age_months", 6)
+    age = spec.get("age_quarters", 2)
     traces = [{"type": "scatter", "x": _dates(df["month"]), "y": _col(df, "ppm"), "mode": "markers",
-               "marker": {"color": BLUE, "size": 8}, "name": f"ppM à {age} mois d'âge",
+               "marker": {"color": BLUE, "size": 8}, "name": f"ppM à {age} trimestres d'âge",
                "hovertemplate": "fabrication %{x|%m/%Y}<br>%{y:.0f} ppM<extra></extra>"}]
     shapes, notes = [], []
     if (df["segment"] == "après").any():
@@ -250,7 +313,9 @@ def chain_ladder_figure(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
     horizon = spec.get("horizon", 12)
     above = df["above_reference"].astype(bool).to_numpy()
     recent = (df["status"] == "trop récente").to_numpy()
-    obs_col = [RED if a else (GREY if r else BLUE) for a, r in zip(above, recent)]
+    finies = df["finished_above"].astype(bool).to_numpy() if "finished_above" in df.columns \
+        else np.zeros(len(df), bool)
+    obs_col = [RED if a else (ORANGE if f else (GREY if r else BLUE)) for a, f, r in zip(above, finies, recent)]
     remaining = (df["projected_ppm"] - df["observed_ppm"]).clip(lower=0)
     err_up = (df["upper_ppm"] - df["projected_ppm"]).clip(lower=0)
     err_dn = (df["projected_ppm"] - df["lower_ppm"]).clip(lower=0)
@@ -283,11 +348,13 @@ def chain_ladder_figure(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
     layout["xaxis"].update({"title": {"text": "Trimestre de fabrication"}, "type": "category"})
     layout["yaxis"].update({"title": {"text": f"ppM cumulé à {horizon} trimestres"}})
     layout["shapes"] = shapes
-    layout["annotations"] = notes + [_note("Le profil de développement des cohortes anciennes est appliqué aux récentes "
-                                           "(sans hypothèse de loi). Rouge : cohorte qui finira nettement au-dessus du "
-                                           "niveau habituel ; gris : trop récente pour projeter.", -0.3)]
+    layout["annotations"] = notes + [_note(
+        "Le profil de développement des cohortes anciennes est appliqué aux récentes (sans hypothèse de loi).<br>"
+        "Rouge : cohorte en cours qui finira nettement au-dessus du niveau habituel (bas de l'intervalle au-dessus "
+        "de la ligne).<br>Orange : cohorte terminée au-dessus (même règle) ; gris : trop récente pour projeter.",
+        -0.2)]
     layout["legend"] = {"orientation": "h", "y": 1.1}
-    layout["margin"].update({"b": 110, "t": 80})
+    layout["margin"].update({"b": 140, "t": 80})
     return {"data": traces, "layout": layout}
 
 
@@ -472,4 +539,395 @@ def sankey_figure(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
     layout["margin"].update({"t": 90, "b": 60})
     for k_ in ("xaxis", "yaxis"):
         layout.pop(k_, None)
+    return {"data": [trace], "layout": layout}
+
+
+# =========================================================================== taux de retour ATB
+LAW_L_POINT, LAW_L_HIGHLIGHT, LAW_L_MEAN, LAW_L_3SIGMA = "#1F4B99", "#F5C400", "#64748B", "#C0392B"
+
+
+def _ligne_jusqu_en_bas(pente: float, origine: float, x_debut: float, x_droite: float, y_bas: float, n: int = 400):
+    """Droite y = pente·x + origine tracée en log-log, de x_debut jusqu'à son passage sous y_bas."""
+    x_bas = (y_bas - origine) / pente if pente else np.inf
+    x_fin = max(x_droite, x_bas) if np.isfinite(x_bas) and x_bas > 0 else x_droite
+    x_debut = max(float(x_debut), 1e-12)
+    x_fin = max(float(x_fin), x_debut * (1 + 1e-6))
+    x = np.logspace(np.log10(x_debut), np.log10(x_fin), n)
+    y = pente * x + origine
+    garde = y >= y_bas
+    if not garde.any():
+        return [], []
+    dernier = np.where(garde)[0][-1]
+    x, y = x[: dernier + 1], y[: dernier + 1]
+    if np.isfinite(x_bas) and x_bas > 0 and x_bas >= x[-1] * 0.999:
+        x, y = np.append(x, x_bas), np.append(y, y_bas)
+    return [round(float(v), 6) for v in x], [round(float(v), 6) for v in y]
+
+
+@register_figure("law_l")
+def law_l_figure(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
+    """Loi L comme dans la webapp ATB : nuage log-log ppM × retours, une bulle par élément (taille ∝ √ventes,
+    numéro = rang), droite des moyennes et droite +3σ. ``spec["highlight"]`` : élément(s) affiché(s) en jaune.
+
+    Éléments affichés : dans le périmètre (ventes > seuil) avec retours et ppM > 0 (échelle log).
+    """
+    by = spec.get("by") or "element"
+    mu_ret, mu_ppm, sigma_ret = spec.get("mu_ret"), spec.get("mu_ppm"), spec.get("sigma_ret")
+    surligne = spec.get("highlight")
+    surligne = set(map(str, surligne if isinstance(surligne, (list, tuple, set)) else [surligne])) \
+        if surligne is not None else set()
+    couleur_surligne = spec.get("highlight_color", LAW_L_HIGHLIGHT)
+
+    d = df.copy()
+    simulation = bool(spec.get("simulation")) and "ppm_sim" in d.columns
+    if simulation:            # bulles à leur position simulée ; l'ancienne position est gardée pour la flèche
+        d["_ppm_avant"] = pd.to_numeric(d["ppm"], errors="coerce")
+        d["_ret_avant"] = pd.to_numeric(d["returns"], errors="coerce")
+        d["_rang_avant"] = d["rank"]
+        for c in ("returns", "ppm", "fct_l", "rank"):
+            d[c] = d[f"{c}_sim"]
+    for c in ("sales", "returns", "ppm", "fct_l"):
+        d[c] = pd.to_numeric(d.get(c), errors="coerce")
+    garde = d.get("in_scope", True) & (d["returns"] > 0) & (d["ppm"] > 0) & d["sales"].notna()
+    d = d[garde]
+    if d.empty or mu_ret is None or mu_ppm is None:
+        layout["annotations"] = [_note("Loi L non affichable : il faut des éléments au-dessus du seuil de ventes "
+                                       "avec des retours et un ppM non nuls sur la dernière année glissante "
+                                       "(échelle log). Voir les avertissements.", 0.5)]
+        layout["xaxis"].update({"visible": False})
+        layout["yaxis"].update({"visible": False})
+        return {"data": [], "layout": layout}
+
+    # taille des bulles : racine des ventes, ramenée entre 12 et 55 px (comme l'appli ATB)
+    racine = np.sqrt(np.clip(d["sales"].to_numpy(float), 0, None))
+    tailles = 12 + (racine - racine.min()) / (racine.max() - racine.min() + 1e-9) * (55 - 12)
+
+    ameliores = d[d["improved"].astype(bool)] if simulation and "improved" in d.columns else d.iloc[0:0]
+    x_min = float(min(d["ppm"].min(), ameliores["_ppm_avant"].min() if len(ameliores) else np.inf))
+    x_max = float(max(d["ppm"].max(), ameliores["_ppm_avant"].max() if len(ameliores) else -np.inf))
+    y_min = float(min(d["returns"].min(), ameliores["_ret_avant"].min() if len(ameliores) else np.inf))
+    y_max = float(max(d["returns"].max(), ameliores["_ret_avant"].max() if len(ameliores) else -np.inf))
+    x_axe_min = 10 ** (np.floor(np.log10(x_min)) - spec.get("left_decades", 1))
+    x_axe_max = 10 ** (np.ceil(np.log10(x_max)) + spec.get("right_decades", 0))
+    y_axe_min = max(10 ** (np.floor(np.log10(y_min)) - spec.get("bottom_decades", 1)), 1e-12)
+
+    pente = -float(mu_ret) / float(mu_ppm)
+    x_moy, y_moy = _ligne_jusqu_en_bas(pente, float(mu_ret), x_axe_min, x_max, y_axe_min)
+    sigma_ok = sigma_ret is not None and pd.notna(sigma_ret) and len(d) >= 2
+    origine_3s = float(mu_ret) + 3.0 * float(sigma_ret) if sigma_ok else float(mu_ret)
+    x_3s, y_3s = _ligne_jusqu_en_bas(pente, origine_3s, x_axe_min, x_max, y_axe_min) if sigma_ok else ([], [])
+    y_axe_max = 10 ** np.ceil(np.log10(max(y_max, origine_3s)))
+
+    rangs = ["" if pd.isna(r) else str(int(r)) for r in d.get("rank", pd.Series([pd.NA] * len(d), index=d.index))]
+    noms = [str(v) for v in d[by]] if by in d.columns else [str(i) for i in d.index]
+    if len(ameliores):          # un élément simulé est toujours mis en évidence
+        surligne = surligne | {str(v) for v in ameliores[by]}
+    en_jaune = [n in surligne for n in noms]
+    if any(en_jaune):           # bulles jaunes dessinées en dernier : jamais cachées par les autres
+        ordre = np.argsort(np.array(en_jaune, dtype=int), kind="stable")
+        d = d.iloc[ordre]
+        tailles, rangs = tailles[ordre], [rangs[i] for i in ordre]
+        noms, en_jaune = [noms[i] for i in ordre], [en_jaune[i] for i in ordre]
+    points = {
+        "type": "scatter", "x": _col(d, "ppm"), "y": _col(d, "returns"), "mode": "markers+text",
+        "text": rangs, "textposition": "middle center",
+        "textfont": {"family": "Arial Black", "size": 11,
+                     "color": ["#111111" if j else "#FFFFFF" for j in en_jaune]},
+        "hovertext": noms,
+        "customdata": [[float(s), float(r), float(p), None if pd.isna(f) else round(float(f), 3), rg]
+                       for s, r, p, f, rg in zip(d["sales"], d["returns"], d["ppm"], d["fct_l"], rangs)],
+        "hovertemplate": ("<b>%{hovertext}</b><br>Ventes : %{customdata[0]:,.0f}<br>Retours : %{customdata[1]:,.0f}"
+                          "<br>ppM : %{customdata[2]:,.0f}<br>FctL : %{customdata[3]:.3f}<br>Rang : %{customdata[4]}"
+                          "<extra></extra>"),
+        "marker": {"size": [round(float(t), 1) for t in tailles], "opacity": 0.85,
+                   "color": [couleur_surligne if j else LAW_L_POINT for j in en_jaune],
+                   "line": {"width": [2 if j else 0 for j in en_jaune], "color": "#111111"}},
+        "name": f"{by} (ventes > {_fr(spec.get('sales_threshold', 0), 0)})", "showlegend": False,
+    }
+    traces = [
+        points,
+        {"type": "scatter", "x": x_moy, "y": y_moy, "mode": "lines", "name": "Droite des moyennes",
+         "hoverinfo": "skip", "line": {"color": LAW_L_MEAN}},
+        {"type": "scatter", "x": x_3s, "y": y_3s, "mode": "lines", "name": "+3 sigma", "hoverinfo": "skip",
+         "line": {"color": LAW_L_3SIGMA, "dash": "dash"}},
+    ]
+    fleches = []
+    if len(ameliores):
+        traces.insert(0, {
+            "type": "scatter", "x": _col(ameliores, "_ppm_avant"), "y": _col(ameliores, "_ret_avant"),
+            "mode": "markers+text", "name": "Position actuelle (avant amélioration)",
+            "text": ["" if pd.isna(r) else str(int(r)) for r in ameliores["_rang_avant"]],
+            "textposition": "middle center", "textfont": {"size": 10, "color": "#6b7280"},
+            "hovertext": [str(v) for v in ameliores[by]],
+            "hovertemplate": "<b>%{hovertext}</b> — aujourd'hui<br>%{x:,.0f} ppM · %{y:,.0f} retours<extra></extra>",
+            "marker": {"size": 22, "color": "rgba(0,0,0,0)", "line": {"width": 2, "color": "#6b7280"},
+                       "symbol": "circle"}})
+        for _, r in ameliores.iterrows():
+            if pd.isna(r["_ppm_avant"]) or r["_ppm_avant"] <= 0 or r["_ret_avant"] <= 0:
+                continue
+            fleches.append({"x": float(np.log10(r["ppm"])), "y": float(np.log10(r["returns"])),
+                            "ax": float(np.log10(r["_ppm_avant"])), "ay": float(np.log10(r["_ret_avant"])),
+                            "xref": "x", "yref": "y", "axref": "x", "ayref": "y", "showarrow": True,
+                            "arrowhead": 3, "arrowsize": 1.3, "arrowwidth": 2, "arrowcolor": "#1E8A3E",
+                            "standoff": 12, "startstandoff": 12, "text": ""})
+    axe = {"type": "log", "ticks": "outside", "showgrid": True, "gridcolor": "rgba(0,0,0,0.08)",
+           "dtick": 1, "tickmode": "linear", "minor": {"showgrid": False}}
+    taux = spec.get("rate_label", "IQLE")
+    layout["xaxis"] = {**axe, "title": {"text": f"{taux} (ppM)"},
+                       "range": [float(np.log10(x_axe_min)), float(np.log10(x_axe_max))]}
+    layout["yaxis"] = {**axe, "title": {"text": "Retours"},
+                       "range": [float(np.log10(y_axe_min)), float(np.log10(y_axe_max))]}
+    layout["legend"] = {"orientation": "h", "y": -0.18}
+    layout["height"] = spec.get("height", 560)
+    if not sigma_ok:
+        traces = traces[:2]
+        layout["annotations"] = [_note(
+            f"Un seul élément au-dessus du seuil de ventes ({_fr(spec.get('sales_threshold', 0), 0)}) : σ, FctL, "
+            "rang et droite +3σ non calculables. Ajoute des ventes / de la production sur d'autres éléments, "
+            "ou baisse sales_threshold.", 1.08)]
+    # légende : une entrée bleue pour les éléments, une jaune seulement si un élément est mis en évidence
+    # (sinon la légende prendrait la couleur de la première bulle)
+    traces.append({"type": "scatter", "x": [None], "y": [None], "mode": "markers", "name": points["name"],
+                   "marker": {"color": LAW_L_POINT, "size": 12}, "hoverinfo": "skip"})
+    if fleches:
+        layout["annotations"] = layout.get("annotations", []) + fleches + [_note(
+            "Simulation : cercle vide = position actuelle, flèche = position avec l'amélioration ; droites et "
+            "rangs recalculés avec la simulation.", -0.27)]
+        layout["margin"]["b"] = max(layout["margin"].get("b", 0), 110)
+    if any(en_jaune):
+        analyses = ", ".join(n for n, j in zip(noms, en_jaune) if j)
+        traces.append({"type": "scatter", "x": [None], "y": [None], "mode": "markers",
+                       "name": f"Analysé : {analyses}", "hoverinfo": "skip",
+                       "marker": {"color": couleur_surligne, "size": 12, "line": {"width": 2, "color": "#111111"}}})
+    return {"data": traces, "layout": layout}
+
+
+# =========================================================================== IQLE projeté
+@register_figure("iqle_projection")
+def iqle_projection_figure(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
+    """IQLE observé (barres) et projeté : losange + intervalle 90 % (à maturité) ou barre hachurée (prévision)."""
+    from .viz import PALETTE
+
+    by, mode, nom = spec.get("by"), spec.get("mode", "maturity"), spec.get("indicator", "IQLE")
+    d = df.copy()
+    groupes = list(dict.fromkeys(d[by].astype(str))) if by and by in d.columns else ["TOTAL"]
+    if not (by and by in d.columns):
+        d["_g"] = "TOTAL"
+        by = "_g"
+    d[by] = d[by].astype(str)
+    ordre = (d[["window", "label"]].drop_duplicates().sort_values("window", ascending=False)["label"].tolist())
+    traces = []
+    for i, g in enumerate(groupes):
+        c = PALETTE[i % len(PALETTE)]
+        x = d[(d[by] == g) & (d["window"] >= 0)].sort_values("window", ascending=False)
+        traces.append({"type": "bar", "x": _col(x, "label"), "y": _col(x, "ppm"), "name": g,
+                       "legendgroup": g, "offsetgroup": g, "marker": {"color": c},
+                       "hovertemplate": f"{g}<br>%{{x}}<br>observé : %{{y:.0f}} ppM<extra></extra>"})
+        if mode == "maturity" and "ppm_proj" in x.columns:
+            p = x[x["ppm_proj"].notna()]
+            traces.append({
+                "type": "scatter", "mode": "markers", "x": _col(p, "label"), "y": _col(p, "ppm_proj"),
+                "name": f"{g} à maturité", "legendgroup": g, "offsetgroup": g, "showlegend": False,
+                "marker": {"symbol": "diamond", "size": 12, "color": "#111827", "line": {"color": "white", "width": 1.5}},
+                "error_y": {"type": "data", "symmetric": False, "color": "#111827", "thickness": 1.6, "width": 6,
+                            "array": [round(float(h - v), 3) for h, v in zip(p["ppm_proj_high"], p["ppm_proj"])],
+                            "arrayminus": [round(float(v - lo), 3) for lo, v in zip(p["ppm_proj_low"], p["ppm_proj"])]},
+                "customdata": [[float(lo), float(hi), float(sh) * 100 if pd.notna(sh) else 0]
+                               for lo, hi, sh in zip(p["ppm_proj_low"], p["ppm_proj_high"], p["share_projected"])],
+                "hovertemplate": f"{g}<br>%{{x}}<br>à maturité : %{{y:.0f}} ppM [%{{customdata[0]:.0f}} – "
+                                 "%{customdata[1]:.0f}]<br>dont %{customdata[2]:.0f} % de retours encore à venir"
+                                 "<extra></extra>"})
+        if mode == "next_year" and "ppm_proj" in d.columns:
+            f = d[(d[by] == g) & (d["window"] < 0)].sort_values("window", ascending=False)
+            if len(f):
+                v, lo, hi = (f[k].astype(float).tolist() for k in ("ppm_proj", "ppm_proj_low", "ppm_proj_high"))
+                traces.append({
+                    "type": "bar", "x": _col(f, "label"), "y": v, "name": f"{g} prévision", "legendgroup": g,
+                    "offsetgroup": g, "showlegend": False,
+                    "marker": {"color": "white", "line": {"color": c, "width": 2},
+                               "pattern": {"shape": "/", "fgcolor": c, "solidity": 0.35}},
+                    "error_y": {"type": "data", "symmetric": False, "array": [h - x for h, x in zip(hi, v)],
+                                "arrayminus": [x - b for b, x in zip(lo, v)], "color": c, "thickness": 1.6,
+                                "width": 6},
+                    "customdata": [[b, h] for b, h in zip(lo, hi)],
+                    "hovertemplate": f"{g}<br>%{{x}}<br>prévision : %{{y:.0f}} ppM [%{{customdata[0]:.0f}} – "
+                                     "%{customdata[1]:.0f}]<extra></extra>"})
+    legende = ("◆ à maturité (tous les retours des ventes du dénominateur arrivés), trait : intervalle 90 %"
+               if mode == "maturity" else "barres hachurées : prévision des années glissantes à venir (scénario), "
+                                          "trait : intervalle 90 %")
+    layout.update({"barmode": "group", "scattermode": "group", "bargap": 0.25})
+    layout["xaxis"].update({"title": {"text": "Année glissante"}, "type": "category",
+                            "categoryorder": "array", "categoryarray": ordre})
+    layout["yaxis"]["title"] = {"text": f"{nom} (ppM)"}
+    layout["annotations"] = [_note(legende)]
+    layout["margin"]["b"] = max(layout["margin"].get("b", 0), 90)
+    return {"data": traces, "layout": layout}
+
+
+# =========================================================================== fabrication (CGL, matières)
+@register_figure("cgl_completion")
+def cgl_completion_figure(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
+    """Barres empilées CGL / MACRO seul / aucun code (en % des retours) et courbe des retours exploitables."""
+    x = spec.get("x", "period")
+    xs = [str(v) for v in df[x]]
+    traces = []
+    for col, name, color in (("pct_with_cgl", "CGL renseigné", GREEN), ("pct_macro_only", "MACRO seulement", ORANGE),
+                             ("pct_no_code", "Aucun code", LIGHT_GREY)):
+        traces.append({"type": "bar", "x": xs, "y": _col(df, col), "name": name, "marker": {"color": color},
+                       "customdata": _col(df, "returns"),
+                       "hovertemplate": "%{x}<br>" + name + " : %{y:.1f} %<br>%{customdata:,.0f} retours"
+                                                            "<extra></extra>"})
+    if spec.get("found", True) and "pct_found" in df.columns:
+        traces.append({"type": "scatter", "x": xs, "y": _col(df, "pct_found"), "mode": "lines+markers",
+                       "name": "Exploitables (retrouvés dans PROD_CGL)", "line": {"color": DARK, "width": 2},
+                       "hovertemplate": "%{x}<br>exploitables : %{y:.1f} %<extra></extra>"})
+    layout["barmode"] = "stack"
+    layout["xaxis"].update({"type": "category", "title": {"text": x}})
+    layout["yaxis"].update({"title": {"text": "% des retours"}, "range": [0, 102]})
+    layout["annotations"] = [_note("Seuls les retours exploitables (code CGL, sinon MACRO, retrouvé dans la production "
+                                   "par CGL pour la même usine) entrent dans les ppM par CGL et par matière.", -0.32)]
+    layout["margin"]["b"] = 110
+    return {"data": traces, "layout": layout}
+
+
+@register_figure("prod_compare")
+def prod_compare_figure(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
+    """Production mensuelle PROD_CGL et F_PRODUCTION (courbes) et écart en % (barres, axe de droite)."""
+    tol = float(spec.get("tolerance_pct", 10))
+    x = _dates(df["month"])
+    gap = df["gap_pct"].to_numpy(float)
+    colors = [GREY if not np.isfinite(g) or abs(g) <= tol else (RED if g > 0 else BLUE) for g in gap]
+    traces = [
+        {"type": "bar", "x": x, "y": [None if not np.isfinite(g) else round(float(g), 2) for g in gap],
+         "name": "Écart PROD_CGL / F_PRODUCTION (%)", "yaxis": "y2", "marker": {"color": colors, "opacity": 0.45},
+         "hovertemplate": "%{x|%m/%Y}<br>écart %{y:.1f} %<extra></extra>"},
+        {"type": "scatter", "x": x, "y": _col(df, "production"), "mode": "lines+markers", "name": "F_PRODUCTION",
+         "line": {"color": DARK, "width": 2}, "hovertemplate": "%{x|%m/%Y}<br>F_PRODUCTION %{y:,.0f}<extra></extra>"},
+        {"type": "scatter", "x": x, "y": _col(df, "prod_cgl"), "mode": "lines+markers", "name": "PROD_CGL",
+         "line": {"color": GREEN, "width": 2, "dash": "dot"},
+         "hovertemplate": "%{x|%m/%Y}<br>PROD_CGL %{y:,.0f}<extra></extra>"},
+    ]
+    lim = max(tol * 2, float(np.nanmax(np.abs(gap))) * 1.1 if np.isfinite(gap).any() else tol * 2)
+    layout["yaxis"].update({"title": {"text": "Pneus produits"}, "rangemode": "tozero"})
+    layout["yaxis2"] = {"overlaying": "y", "side": "right", "title": {"text": "Écart (%)"}, "showgrid": False,
+                        "range": [-lim, lim], "zeroline": True, "zerolinecolor": "#d1d5db",
+                        "tickformat": ".0f", "ticksuffix": " %", "nticks": 7}
+    layout["xaxis"].update({"title": {"text": "Mois de fabrication"}})
+    layout["annotations"] = [_note(f"Barres grises : écart ≤ {_fr(tol, 0)} % ; rouges : PROD_CGL au-dessus ; bleues : "
+                                   f"PROD_CGL en dessous de F_PRODUCTION.", -0.3)]
+    layout["margin"].update({"b": 110, "r": 70})
+    return {"data": traces, "layout": layout}
+
+
+@register_figure("prod_gaps")
+def prod_gaps_figure(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
+    """Écart PROD_CGL / F_PRODUCTION par groupe (CAI × usine…), les 25 plus gros écarts en volume."""
+    by = spec.get("by") or []
+    d = df.head(25).iloc[::-1]
+    labels = [" · ".join(str(v) for v in row) for row in d[by].astype(str).to_numpy()] if by else list(map(str,
+                                                                                                         d.index))
+    color = {"proche": GREY, "absent de PROD_CGL": BLUE, "absent de F_PRODUCTION": ORANGE}
+    traces = [{"type": "bar", "orientation": "h", "y": labels, "x": _col(d, "gap"),
+               "marker": {"color": [color.get(s, RED) for s in d["status"]]},
+               "customdata": [[_fr(a, 0), _fr(b, 0), _fr(g), s] for a, b, g, s in
+                              d[["prod_cgl", "production", "gap_pct", "status"]].to_numpy()],
+               "hovertemplate": "%{y}<br>PROD_CGL %{customdata[0]}<br>F_PRODUCTION %{customdata[1]}<br>"
+                                "écart %{customdata[2]} %<br>%{customdata[3]}<extra></extra>", "showlegend": False}]
+    layout["xaxis"].update({"title": {"text": "PROD_CGL − F_PRODUCTION (pneus)"}})
+    layout["yaxis"].update({"type": "category", "automargin": True})
+    h = 170 + 22 * len(d)
+    layout["height"] = h
+    layout["margin"]["b"] = 110
+    layout["annotations"] = [_note("Rouge : écart au-delà de la tolérance ; bleu : absent de PROD_CGL ; orange : "
+                                   "absent de F_PRODUCTION ; gris : proche.", -75 / (h - 160))]
+    return {"data": traces, "layout": layout}
+
+
+@register_figure("material_map")
+def material_map_figure(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
+    """Une ligne par matière, regroupées par composant : ppM rapporté à celui du composant (échelle log), barre
+    d'erreur 95 %, taille ∝ production, couleur = statut du funnel."""
+    cc, mc = spec.get("component", "component"), spec.get("material", "material")
+    d = df[df["volume"] > 0].rename(columns={cc: "component", mc: "material"}).copy()
+    d["_y"] = d["component"].astype(str) + " · " + d["material"].astype(str)
+    order = list(d["_y"])[::-1]
+    cp = d["component_ppm"].where(d["component_ppm"] > 0)
+    floor = 0.05
+    d["_r"] = (d["ppm"] / cp).clip(lower=floor)
+    lo = (d["lower_95"] / cp).clip(lower=floor)
+    hi = (d["upper_95"] / cp).clip(lower=floor)
+    vmax = float(d["volume"].max()) or 1.0
+    traces = [{"type": "scatter", "x": [1, 1], "y": [order[0], order[-1]], "mode": "lines",
+               "line": {"color": DARK, "width": 1, "dash": "dash"}, "name": "ppM du composant",
+               "hoverinfo": "skip"}] if order else []
+    groups = [("dans la norme", BLUE), ("en dessous", GREEN), ("au-dessus 95 %", ORANGE), ("au-dessus 99,8 %", RED)]
+    for status, color in groups:
+        g = d[d["status"] == status]
+        if g.empty:
+            continue
+        traces.append({
+            "type": "scatter", "mode": "markers", "name": status, "y": list(g["_y"]),
+            "x": [round(float(v), 4) for v in g["_r"]],
+            "error_x": {"type": "data", "symmetric": False, "color": "#cbd5e1", "thickness": 1.2,
+                        "array": [round(float(h - r), 4) for h, r in zip(hi[g.index], g["_r"])],
+                        "arrayminus": [round(float(r - l_), 4) for l_, r in zip(lo[g.index], g["_r"])]},
+            "marker": {"color": color, "opacity": 0.85, "line": {"width": 1, "color": "white"},
+                       "size": [8 + 22 * float(np.sqrt(v / vmax)) for v in g["volume"]]},
+            "customdata": [[_fr(p, 0), _fr(c, 0), _fr(v, 0), _fr(r_, 0), int(n), _fr(s)] for p, c, v, r_, n, s in
+                           g[["ppm", "component_ppm", "volume", "returns", "n_cgl", "sigma"]].to_numpy()],
+            "hovertemplate": "%{y}<br>%{customdata[0]} ppM (composant : %{customdata[1]})<br>×%{x:.2f}<br>"
+                             "production %{customdata[2]} · %{customdata[3]} retours · %{customdata[4]} CGL<br>"
+                             "%{customdata[5]}σ<extra></extra>"})
+    ticks = [0.1, 0.25, 0.5, 0.75, 1, 1.33, 2, 4, 10]
+    layout["xaxis"].update({"type": "log", "title": {"text": "ppM de la matière ÷ ppM du composant (log)"},
+                            "tickvals": ticks, "ticktext": [f"×{_fr(t, 2 if t not in (0.5, 1, 2, 4, 10) else 1)}"
+                                                            for t in ticks]})
+    layout["yaxis"].update({"type": "category", "categoryorder": "array", "categoryarray": order,
+                            "automargin": True})
+    h = 240 + 26 * len(d)
+    pa = h - 50 - 170                                   # hauteur de la zone de tracé
+    layout["height"] = h
+    layout["legend"] = {"orientation": "h", "y": -70 / pa, "yanchor": "top", "x": 0}
+    layout["annotations"] = [_note("Chaque matière est comparée aux autres matières du même composant ; taille = "
+                                   "production, trait = zone normale à 95 % pour ce volume.<br>Un retour compte pour toutes les "
+                                   "matières de son CGL : association, pas cause.", -100 / pa) | {"yanchor": "top"}]
+    layout["margin"]["b"] = 170
+    return {"data": traces, "layout": layout}
+
+
+@register_figure("material_treemap")
+def material_treemap_figure(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
+    """Treemap composant → matière : surface = production, couleur = ppM rapporté au composant (rouge = plus)."""
+    cc, mc = spec.get("component", "component"), spec.get("material", "material")
+    d = df[df["volume"] > 0].rename(columns={cc: "component", mc: "material"})
+    ids, labels, parents, values, colors, hover = [], [], [], [], [], []
+    for comp, g in d.groupby("component", sort=False):
+        ids.append(f"c::{comp}")
+        labels.append(str(comp))
+        parents.append("")
+        values.append(float(g["volume"].sum()))
+        colors.append(0.0)
+        hover.append(f"{comp}<br>production {_fr(g['volume'].sum(), 0)} · {_fr(g['returns'].sum(), 0)} retours<br>"
+                     f"{_fr(g['component_ppm'].iloc[0], 0)} ppM")
+        for _, r in g.iterrows():
+            ratio = r["ratio"] if np.isfinite(r["ratio"]) and r["ratio"] > 0 else 1.0
+            ids.append(f"m::{comp}::{r['material']}")
+            labels.append(str(r["material"]))
+            parents.append(f"c::{comp}")
+            values.append(float(r["volume"]))
+            colors.append(float(np.clip(np.log2(ratio), -2, 2)))
+            hover.append(f"{r['material']} ({comp})<br>{_fr(r['ppm'], 0)} ppM, ×{_fr(ratio, 2)} le composant<br>"
+                         f"production {_fr(r['volume'], 0)} ({_fr(r['share_volume'], 0)} %) · {_fr(r['returns'], 0)} "
+                         f"retours<br>{r['status']}")
+    trace = {"type": "treemap", "ids": ids, "labels": labels, "parents": parents, "values": values,
+             "branchvalues": "total", "hovertext": hover, "hoverinfo": "text", "textinfo": "label",
+             "marker": {"colors": colors, "colorscale": [[0, BLUE], [0.5, "#f8fafc"], [1, RED]], "cmin": -2,
+                        "cmax": 2, "cmid": 0, "showscale": True,
+                        "colorbar": _ratio_colorbar("ppM ÷ composant", (0.25, 0.5, 1, 2, 4))}}
+    layout.pop("xaxis", None)
+    layout.pop("yaxis", None)
+    layout["height"] = 520
+    layout["margin"] = {"l": 10, "r": 10, "t": 50, "b": 40}
+    layout["annotations"] = [_note("Surface = production sur la fenêtre ; couleur = ppM de la matière rapporté à celui "
+                                   "de son composant (rouge : plus de retours).", -0.06)]
     return {"data": [trace], "layout": layout}

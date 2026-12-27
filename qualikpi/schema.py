@@ -33,6 +33,8 @@ CANONICAL: dict[str, dict[str, bool]] = {
         "detection_date": False,
         "severity": False,
         "quantity": False,
+        "cgl": False,
+        "macro_cgl": False,
     },
     "production": {
         "lot_id": False,
@@ -42,6 +44,7 @@ CANONICAL: dict[str, dict[str, bool]] = {
         "family": False,
         "step": False,
         "machine": False,
+        "cgl": False,
         "quantity": True,
     },
     "sales": {
@@ -78,6 +81,21 @@ CANONICAL: dict[str, dict[str, bool]] = {
         "site": False,
         "family": False,
     },
+    # production par code CGL (ex. BI1_F_PROD_CGL) : remplace ``production`` pour les KPI CGL / matière
+    "cgl_production": {
+        "prod_date": True,
+        "cgl": True,
+        "site": False,
+        "reference": False,
+        "quantity": True,
+    },
+    # nomenclature d'un CGL (ex. BI1_R_CGL_COMPONENT) : une ligne par poste, avec son composant et sa matière
+    "cgl_components": {
+        "cgl": True,
+        "component": True,
+        "material": True,
+        "post": False,
+    },
 }
 
 TABLES = tuple(CANONICAL)
@@ -109,6 +127,31 @@ def to_bool(s: pd.Series) -> pd.Series:
     return s.map(conv).astype("boolean")
 
 
+def to_date(s: pd.Series) -> pd.Series:
+    """Convertit en date. Gère les mois au format AAAAMM (nombre ou texte, ex. 202405) : un mois invalide
+    (999912, 202413, vide…) devient une date inconnue (NaT). Sinon conversion classique."""
+    if pd.api.types.is_datetime64_any_dtype(s):
+        return s
+    texte = s.astype("string").str.strip().str.replace(r"\.0$", "", regex=True)
+    non_vide = texte.dropna()
+    non_vide = non_vide[non_vide != ""]
+    chiffres = non_vide.str.fullmatch(r"\d+")
+    # nombres (ou textes de chiffres) : jamais lus comme un « temps Unix » (sinon 202405 -> 1970-01-01).
+    # AAAAMM si c'est la forme dominante, AAAAMMJJ sinon ; une valeur d'une autre forme (0, 9999…) -> date inconnue.
+    if len(non_vide) and (pd.api.types.is_numeric_dtype(s) or chiffres.mean() >= 0.9):
+        six = non_vide.str.fullmatch(r"\d{6}").mean()
+        huit = non_vide.str.fullmatch(r"\d{8}").mean()
+        if huit > six:
+            return pd.to_datetime(texte.where(texte.str.fullmatch(r"\d{8}").fillna(False)), format="%Y%m%d",
+                                  errors="coerce")
+        forme = texte.str.fullmatch(r"\d{6}").fillna(False)
+        annee = pd.to_numeric(texte.str[:4], errors="coerce")
+        mois = pd.to_numeric(texte.str[4:6], errors="coerce")
+        ok = forme & annee.between(1900, 2200) & mois.between(1, 12)
+        return pd.to_datetime(texte.where(ok) + "01", format="%Y%m%d", errors="coerce")
+    return pd.to_datetime(s, errors="coerce")
+
+
 @dataclass
 class ColumnMapping:
     """Mapping ``{table: {colonne_canonique: colonne_utilisateur}}``.
@@ -122,6 +165,14 @@ class ColumnMapping:
 
     Les colonnes non mappées gardent leur nom (si elles portent déjà le nom
     canonique, elles sont reconnues directement).
+
+    Un rôle peut pointer vers **plusieurs colonnes** : elles sont additionnées (ex. quantité vendue =
+    ``["SALES_FIRST_USE_QT", "SALES_REPLACE_QT", "SALES_PROVISIONING_QT"]``) et gardées telles quelles.
+    Les dates au format mois AAAAMM (``MANUFACT_YEAR_MONTH = 202405``) sont converties ; un mois invalide
+    (999912) devient une date inconnue.
+
+    Avec un mapping, :class:`QualityKPI` affiche **les noms de l'utilisateur** : paramètres
+    (``by="CAI"``), colonnes des résultats, graphes et textes (voir :meth:`noms_utilisateur`).
     """
 
     mapping: dict[str, dict[str, str]] = field(default_factory=dict)
@@ -141,20 +192,45 @@ class ColumnMapping:
     def to_dict(self) -> dict:
         return {k: dict(v) for k, v in self.mapping.items()}
 
+    def noms_utilisateur(self) -> dict[str, str]:
+        """``{nom canonique: nom de l'utilisateur}`` pour les rôles mappés sur une seule colonne.
+
+        Si un rôle porte des noms différents selon les tables (ex. ``site``), le premier rencontré dans
+        l'ordre returns, sales, production… est gardé pour l'affichage.
+        """
+        out: dict[str, str] = {}
+        for table in TABLES:
+            for canon, user in self.mapping.get(table, {}).items():
+                if isinstance(user, str) and canon != user:
+                    out.setdefault(canon, user)
+        return out
+
+    def noms_canoniques(self) -> dict[str, str]:
+        """``{nom de l'utilisateur: nom canonique}``, toutes tables confondues."""
+        return {user: canon for table in self.mapping.values() for canon, user in table.items()
+                if isinstance(user, str) and canon != user}
+
     def apply(self, table: str, df: pd.DataFrame | None, validate: bool = True) -> pd.DataFrame | None:
         """Renomme, type les dates/booléens et valide une table."""
         if df is None:
             return None
         if table not in CANONICAL:
             raise ValueError(f"Table inconnue '{table}'. Tables possibles : {TABLES}")
-        rename = {user: canon for canon, user in self.mapping.get(table, {}).items() if user in df.columns}
-        missing_user = [u for c, u in self.mapping.get(table, {}).items() if u not in df.columns]
+        m = self.mapping.get(table, {})
+        simples = {canon: user for canon, user in m.items() if isinstance(user, str)}
+        sommes = {canon: list(user) for canon, user in m.items() if not isinstance(user, str)}
+        rename = {user: canon for canon, user in simples.items() if user in df.columns}
+        missing_user = [u for u in simples.values() if u not in df.columns] + \
+                       [u for cols in sommes.values() for u in cols if u not in df.columns]
         if missing_user and validate:
             raise KeyError(f"[{table}] colonnes mappées absentes du jeu de données : {missing_user}")
         out = df.rename(columns=rename).copy()
+        for canon, cols in sommes.items():   # rôle = somme de plusieurs colonnes, gardées telles quelles
+            presentes = [c for c in cols if c in out.columns]
+            out[canon] = out[presentes].apply(pd.to_numeric, errors="coerce").fillna(0).sum(axis=1)
         for col in out.columns:
             if col in DATE_COLUMNS and not pd.api.types.is_datetime64_any_dtype(out[col]):
-                out[col] = pd.to_datetime(out[col], errors="coerce")
+                out[col] = to_date(out[col])
             elif col in BOOL_COLUMNS:
                 out[col] = to_bool(out[col])
         if validate:

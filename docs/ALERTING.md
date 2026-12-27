@@ -1,0 +1,267 @@
+# qualikpi.alerting — run d'alerte (reprise de bibeye `run_alert`)
+
+Détection hebdomadaire de dérives sur les retours chargés : deux règles (Delta N, CSBO+), le contexte des
+retours, puis l'écriture dans Oracle. Reprise **à l'identique** de bibeye (branche master), rangée dans la
+trame qualikpi : noms de colonnes Oracle, requêtes `.sql` lisibles, aucun identifiant dans le repo.
+
+`import qualikpi` ne charge jamais `alerting` : les utilisateurs des KPI n'ont rien à installer de plus.
+
+## Installation
+
+```bash
+pip install -e ".[alerting]"        # oracledb (mode thin : pas de client Oracle), python-dateutil
+```
+
+PyMC, openturns, matplotlib, six, SQLAlchemy et cx_Oracle ne sont **plus nécessaires** : `run_alert` ne
+s'en servait pas (ils n'étaient chargés que par `bibeye/__init__.py`).
+
+## Connexion
+
+Aucun identifiant dans le code. Dans l'ordre :
+
+1. variables `QUALIKPI_ORACLE_USER`, `QUALIKPI_ORACLE_DSN` (`hote:port/service`), `QUALIKPI_ORACLE_PASSWORD`,
+   `QUALIKPI_ORACLE_SCHEMA` (facultative) ;
+2. fichier `QUALIKPI_ALERTING_CFG`, sinon `~/.config/qualikpi_alerting.cfg`, sinon **`~/.config/bibeye.cfg`**
+   (l'ancien fichier fonctionne tel quel : sections `[DATABASE]`, `[TABLE] @db_scheme`, `[SPEC] @deflang`).
+
+```ini
+[DATABASE]
+host = …
+port = 1521
+sid = …              ; ou service = …
+user = …
+password = …         ; facultatif (sinon variable d'environnement, sinon demandé au clavier)
+
+[ALERTING]
+schema = BI1_DM
+langue = FRFR
+```
+
+Le fichier contient un mot de passe : `chmod 600`, et jamais dans un repo.
+
+**Sur ton poste, pour la recette** : sans fichier .cfg, `run_alert` reprend la connexion du banc d'essai,
+`sandbox/oracle.py` (USER, DSN, SCHEMA ; le mot de passe est demandé au lancement s'il n'y est pas). Un autre
+fichier : `run_alert --oracle-py chemin/vers/oracle.py`. Le schéma utilisé est rappelé au lancement.
+
+## Lancer
+
+```bash
+run_alert                                   # calcul + écriture (run hebdo)
+run_alert --sans-export                     # calcul seul, aperçu dans la console
+run_alert --date-chargement 2026-12-01 --date-alerte 15/12/2026
+run_alert --annuler ~/.qualikpi/journal_alerting/20261222_100000_alertes.json
+```
+
+Script hebdo (même forme que `scripts/user/run_alert.sh` de bibeye) :
+
+```bash
+#!/bin/bash
+miniconda_dir=$(dirname $(readlink -f $0))
+source activate $miniconda_dir/miniconda/qualikpi
+run_alert
+```
+
+Code de sortie 0 si tout va bien, 1 sinon ; l'erreur est ajoutée à `~/python_log.log` (`--log` pour changer).
+
+## Version 2 : référence cluster, seuils en écarts-types, plusieurs algorithmes, synthèse
+
+`run_alert --version v2` (la v1, validée, reste la version par défaut et ne change pas).
+
+| | v1 | v2 |
+|---|---|---|
+| Maille | CAI × zone × RD × vie | **identique** |
+| Référence Delta N | la catégorie TB × ligne produit, **CAI compris** | le **cluster** (CLUSTER_RESULT), **sans le CAI** ; sans cluster connu : la catégorie TB × ligne produit, sans le CAI |
+| Seuil Delta N | en retours (THRESHOLD_DELTAN) | en **écarts-types** (STAT, 3 par défaut) + au moins 3 retours le dernier mois ; FIXE reste possible |
+| Paramétrage | ligne produit × zone × ARD × vie, correspondance exacte | 9 filtres cumulables (CAI, ligne produit, catégorie, sculpture, cluster, zone, ARD, RD, vie), vide ou `*` = tout, la ligne la plus précise s'applique |
+
+### Les algorithmes
+
+| Algorithme | Compare | Maille | Déclenche si (réglage par défaut) |
+|---|---|---|---|
+| `DELTA_N` | la part du RD dans les retours du CAI à celle de son **cluster** (même zone, vie, âge), **sans le CAI** | zone | **STAT par défaut** : z 6 trimestres et z dernier mois > Z_THRESHOLD (3), ≥ MIN_RETURNS (3) retours le dernier mois ; FIXE (si demandé) : retours en trop > THRESHOLD (5) |
+| `CSBO` | les retours Q/L/Z (ARD 3, 4, 9) du dernier mois à un seuil | zone | CS > THRESHOLD (5) |
+| `CUSUM` | la part du RD dans les retours du CAI à **son propre passé** (mois 6 à 17), mois après mois, **à âge égal** | zone | cumul S > THRESHOLD (5), dernier mois au-dessus de l'attendu, ≥ MIN_RETURNS (3) retours du RD le dernier mois |
+| `EMERGENCE` | les 3 derniers mois aux 12 précédents, **à âge égal** | zone | observé / attendu ≥ THRESHOLD (1,5), écart > Z_THRESHOLD (3), ≥ MIN_RETURNS (5) retours récents ; RD absent avant = « nouveau » (999) |
+| `COHORTE` | un **trimestre de fabrication** du CAI à ses autres fabrications, **à âge égal** (tranches de 6 mois) ; retours seuls, pas de production | zone | observé / attendu ≥ THRESHOLD (1,5), écart > Z_THRESHOLD (3), ≥ MIN_RETURNS (5) retours du RD dans le trimestre |
+| `FUNNEL` | le **taux brut** du RD (retours 18 mois / ventes 18 mois) à celui du cluster sans le CAI ; limites selon le volume. Biais assumé : un CAI en fin de vie paraît plus haut | zone, vies N et C | rapport ≥ THRESHOLD (1,5), z > Z_THRESHOLD (3), ≥ MIN_RETURNS (5) retours du RD |
+| `PROJECTION` | les **3 dernières cohortes** au cluster de la même cohorte (même âge) ; ppM **projeté à maturité** (5 ans) avec la courbe du cluster | zone, vies N et C | rapport ≥ THRESHOLD (1,5), z > Z_THRESHOLD (3), ≥ MIN_RETURNS (5) retours de la cohorte |
+
+Pour tous : alerte seulement si des retours du RD ont été **chargés le dernier mois** (CREATION_DT).
+
+**Fenêtres** : Delta N, CUSUM, EMERGENCE, COHORTE et FUNNEL partagent **une seule lecture** : les retours des 18
+derniers mois en **date de retour** (RETURN_DT), rangés par mois de retour. Les derniers mois sont incomplets
+(retours pas encore chargés), mais ces règles comparent des parts ou des taux au cluster sur la même fenêtre.
+PROJECTION lit 6 ans de retours **agrégés dans Oracle** par CAI × zone × RD × vie × année de fabrication × année
+d'âge (`sql/v2/retours_projection_v2.sql`). Le run affiche la **durée** de chaque étape.
+
+**À âge égal** (CUSUM, EMERGENCE, COHORTE) : un RD tardif pèse plus dans les retours de pneus âgés. Chaque règle
+calcule l'attendu tranche d'âge par tranche d'âge (retours de la période à cet âge × part de référence du RD au même
+âge, lissée vers le cluster ou le CAI toutes tranches confondues quand elle repose sur peu de retours) et compare
+l'observé à cet attendu ; la variance compte aussi l'incertitude de la référence. Tranches : classes de Delta N
+(0-1, 1-3, 3-5, 5+ ans) pour CUSUM et EMERGENCE, 6 mois pour COHORTE.
+
+Tous travaillent par **groupe de dommage (RD)** : une alerte dit quel RD dérive. CUSUM et EMERGENCE rangent les
+retours par **mois glissants de chargement** (le mois 0 = le dernier mois chargé) : c'est l'arrivée de nouveaux
+retours qui déclenche l'alerte. Détail des calculs : `qualikpi/alerting/v2.py` et `historique.py`.
+
+### Le paramétrage
+
+- **`BI1_R_ALERT_PARAM_V2`** (seuils) : filtres `CAI`, `PRODUCT_LINE_TB`, `CATEGORY_TB`, `SCULPTURE_C`,
+  `CLUSTER_RESULT`, `GEOGRAPHIC_AREA_C`, `ARD_DAMAGE_GROUP_C`, `RD_DAMAGE_GROUP_C`, `LIFE_TYPE` (vide ou `*` = toutes les valeurs,
+  plusieurs remplis = cumul ; CAI : les zéros de tête retirés par Excel sont tolérés) ; `RULE` (DELTA_N, CSBO, CUSUM, EMERGENCE), `METHOD` (FIXE, STAT : Delta N seulement),
+  `THRESHOLD`, `Z_THRESHOLD`, `MIN_RETURNS` (sens selon l'algorithme : tableau ci-dessus ; colonne vide = réglage
+  par défaut de l'algorithme), `ACTIVE` (0 = pas d'alerte sur ce périmètre), `COMMENTS`. La ligne la plus précise
+  s'applique : d'abord le niveau produit le plus fin rempli (CAI > sculpture > cluster > catégorie > ligne
+  produit), puis le nombre de filtres remplis, puis le RD avant l'ARD ; à égalité, la plus petite `PARAM_ID`
+  (avertissement). Une ligne
+  sur un CAI précis l'emporte donc toujours.
+- **`BI1_R_ALERT_SCOPE_V2`** (choix des algorithmes) : mêmes filtres + `RULES`, la liste des algorithmes à faire
+  tourner sur ce périmètre (`DELTA_N;CUSUM`). **Aucune ligne, ou RULES vide : tous les algorithmes tournent.**
+  La ligne la plus précise décide. Table absente : tous tournent (avertissement).
+
+Les filtres choisissent **quel réglage** s'applique ; ils ne changent ni la maille (toujours CAI × zone) ni la
+référence (toujours le cluster sans le CAI).
+
+### Ce qui est écrit
+
+| Table | Contenu |
+|---|---|
+| `BI1_F_ALERT_BOARD_V2` | **la synthèse** : une ligne par CAI × zone × RD × vie ; `RULES_TRIGGERED` (ex. `DELTA_N + CUSUM`), `NB_RULES`, la valeur de chaque algorithme (`DELTA_N`, `Z_6Q`, `CS`, `CUSUM`, `EMERGENCE`), `RETURN_NB` et `QLZ_PERCENTAGE` du dernier mois. Triée par `NB_RULES` décroissant : plusieurs algorithmes d'accord = alerte plus solide |
+| `BI1_F_ALERT_RULE_V2` | une ligne par algorithme déclenché : `RULE`, `VALUE`, `SCORE` (écarts-types), seuil appliqué, `PARAM_ID`, `INFO` (phrase lisible : « part du RD 27 % le dernier mois contre 8 % en référence, hausse depuis 5 mois »). Sert aussi à ne pas relever une alerte le même mois (par algorithme) |
+| `BI1_F_ALERT_DELTA_N_V2` | détail Delta N par classe d'âge |
+
+### Mise en place
+
+`qualikpi/alerting/sql/v2/creer_tables_v2.sql` crée les 5 tables (à lancer dans SQL Developer) et recopie
+l'ancien paramétrage dans la v2 : Delta N en STAT (l'ancien seuil reste dans THRESHOLD pour repasser en FIXE), CSBO+ en FIXE avec les mêmes seuils. **Si tu avais déjà lancé une version précédente
+du script**, supprime d'abord les tables v2 (`DROP TABLE … PURGE`) : `BI1_F_ALERT_BOARD_V2` a changé.
+
+Table des clusters : `[ALERTING] table_clusters = …` dans le .cfg, `QUALIKPI_TABLE_CLUSTERS` ou
+`--table-clusters` (colonnes CAI et CLUSTER_RESULT) ; sans elle, CLUSTER_RESULT est vide et une ligne de
+paramètres qui filtre sur un cluster ne s'applique à rien.
+
+Tester sans rien écrire :
+```bash
+run_alert --version v2 --sans-export
+run_alert --version v2 --forcer-methode FIXE --sans-export           # seuil fixe partout, lignes comprises
+run_alert --version v2 --sans-export --diagnostic diag_delta_n.csv   # toutes les cases Delta N, triées par z
+run_alert --version v2 --rejouer 01/12/2026,08/12/2026,15/12/2026 --sortie rejeu_v2
+```
+Le rejeu de la v2 se compare par défaut à la production (v1) : la synthèse v2 est à la même maille que le tableau
+v1 ; on compare **qui** est en alerte (« les deux », « seulement en base », « seulement au rejeu ») avec, pour
+chaque alerte, les algorithmes qui l'ont levée de chaque côté (`RULES_BASE` : DELTA_N / CSBO de la v1 ;
+`RULES_TRIGGERED_REJEU` : algorithmes v2). `--base v1-recalcul` compare à la v1 recalculée le même jour (utile quand la base n'a rien ce jour-là), et
+`--sans-historique` fait partir les deux versions de zéro (sans les alertes déjà levées dans le mois). `--base v2` compare aux
+tables _V2, valeurs comprises. Plusieurs dates : rejouées dans l'ordre, les alertes d'une semaine rejouée
+comptent comme déjà levées pour les suivantes ; `synthese.csv` résume semaine par semaine.
+
+FUNNEL et PROJECTION lisent les ventes (`sql/v2/ventes_alertes_v2.sql` : BI1_F_SALES, premières montes +
+remplacement + provisioning, par CAI × zone × mois) ; ce sont des ventes de pneus neufs, donc ces deux règles
+portent sur les types de vie N et C. Un algorithme coupé partout dans `alert_scope_v2` ne lit pas ses données.
+
+## Sans droits pour créer les tables v2 dans Oracle : tables en CSV (Azure ou dossier local)
+
+Les **retours** restent lus dans Oracle ; les tables propres à la v2 sont des CSV (`qualikpi/alerting/stockage.py`) :
+`alert_param_v2.csv` (seuils), `alert_scope_v2.csv` (choix des algorithmes), et, écrits par le run,
+`alert_rule_v2.csv`, `alert_board_v2.csv`, `alert_delta_n_v2.csv`. Séparateur « ; », dates JJ/MM/AAAA : ils
+s'ouvrent et se modifient dans Excel (virgule décimale acceptée).
+
+Emplacement : `--tables-v2` ou, une fois pour toutes, dans le .cfg :
+```ini
+[ALERTING]
+tables_v2 = azure://COMPTE/CONTENEUR/dossier/alerting_v2     ; ou un dossier local : C:\Users\moi\alerting_v2
+clusters  = azure://COMPTE/CONTENEUR/dossier/clusters.csv    ; fichier ou dossier de .csv (CAI, CLUSTER_RESULT)
+```
+Azure : même connexion que les clusters du banc (ton compte, `pip install azure-identity
+azure-storage-file-datalake`) ; il faut le **droit d'écrire** dans le dossier, sinon utiliser un dossier local.
+
+```bat
+run_alert --version v2 --tables-v2 azure://… --initialiser-tables-v2   :: crée alert_param_v2 (repris de la v1) et alert_scope_v2
+run_alert --version v2 --tables-v2 azure://… --clusters azure://… --sans-export
+run_alert --version v2 --tables-v2 azure://… --clusters azure://…      :: écrit les 3 tables (historique)
+run_alert --version v2 --tables-v2 azure://… --effacer-jour 22/12/2026 :: annule le run du jour
+run_alert --version v2 --tables-v2 azure://… --rejouer 08/12/2026,15/12/2026 --sortie rejeu_v2
+```
+
+## Dans Dataiku (tester sur les données de production sans toucher à la production)
+
+`qualikpi.alerting.dataiku_dss` : le run v2 lit Oracle **par une connexion Dataiku** (son nom, aucun mot de
+passe dans le code) et écrit ses résultats dans des **datasets du projet** (PostgreSQL ou autre). Rien n'est
+écrit dans Oracle. Trois recettes prêtes à copier : `examples/dataiku_alerting_v2.py`.
+
+| Recette | Ce qu'elle fait |
+|---|---|
+| paramètres (une fois) | `parametres_v2_depuis_v1` : reprend BI1_R_ALERT_PARAM de la production au format v2 dans un dataset (`alert_param_v2`), à compléter ensuite |
+| run hebdo | `run_alert_dataiku(connexion_oracle=…, datasets={…}, sorties={…})` : écrit `alert_delta_n_v2`, `alert_rule_v2`, `alert_board_v2` **en historique** (relancer le même jour remplace les lignes de ce jour) |
+| comparaison | `rejouer_dataiku(connexion_oracle=…, jours=…)` : rejoue la v2 aux dates des runs de production et compare au tableau de production (BI1_F_ALERT_BOARD, lu dans Oracle) ; écrit les écarts dans un dataset |
+
+- `datasets` : tables d'entrée lues dans Dataiku plutôt que dans Oracle (`parametres_v2`, `perimetres_v2`,
+  `clusters`, …) : en production, les tables _V2 n'existent pas. Une entrée non citée est lue dans Oracle.
+- Les alertes déjà levées dans le mois sont relues dans le dataset de sortie `regles`.
+- Les requêtes sont celles du dossier `sql/` ; comme `SQLExecutor2` ne prend pas de variables liées, les valeurs
+  (dates, listes de CAI) y sont écrites en littéraux SQL. Elles viennent des données, jamais d'une saisie.
+- Code env : qualikpi + pandas, numpy, scipy, python-dateutil (oracledb n'est pas nécessaire).
+
+## Rejouer un run passé et comparer à la production
+
+```bash
+run_alert --rejouer 15/12/2026                  # rejeu + comparaison, rien n'est écrit
+run_alert --rejouer 15/12/2026 --sortie rejeu   # + les tables en CSV (rejeu, base, écarts)
+```
+
+Le rejeu voit la base telle qu'elle était ce jour-là : seulement les retours déjà chargés à cette date
+(`TRUNC(CREATION_DT) <= jour`), dates de dernier retour / chargement calculées sur eux, alertes déjà levées
+**avant** ce jour, `ALERT_DATE` = ce jour. Il compare ensuite aux lignes écrites en base avec cette
+`ALERT_DATE` (`BI1_F_ALERT_BOARD`, `BI1_F_ALERT_DELTA_N`) : pour chaque alerte, « identique »,
+« valeurs différentes », « seulement en base » ou « seulement au rejeu ».
+
+En Python : `rejouer(source, "15/12/2026")` (alertes seules) ou `rejouer_et_comparer(source, jour, sortie=…)`.
+
+À savoir pour lire les écarts :
+- la base a pu changer depuis ce jour-là (retours corrigés ou supprimés, référentiels, table de
+  paramètres) : le rejeu utilise les données d'aujourd'hui, filtrées à la date ;
+- la production tourne encore avec une version de bibeye antérieure à master : un écart peut venir de cette
+  version, pas de qualikpi.
+
+## Les règles
+
+| Règle | Fichier | En bref |
+|---|---|---|
+| Delta N | `delta_n.py` | un CAI a plus de retours d'un groupe de dommage que sa catégorie ne le laisse attendre (6 derniers trimestres) **et** ce mois-ci |
+| CSBO+ | `csbo.py` | trop de retours Q / L / Z (ARD 3, 4, 9) chargés sur le dernier mois |
+| Contexte | `contexte.py` | retours du dernier mois (total, part Q/L/Z) des CAI en alerte |
+| Enchaînement | `run.py` | Delta N + CSBO+, assemblage, contexte, écriture |
+
+Seuils : `BI1_R_ALERT_PARAM` (ligne produit × ARD × zone × type de vie), 5 par défaut. Une alerte déjà levée
+le même mois calendaire n'est pas relevée. Types de vie : N (neuf, `RETREAD_RANK = 0`), R (rechapé, `> 0`),
+C (carcasse, `>= 0`). Langue des référentiels : `FRFR` (comme bibeye ; qualikpi utilise `ENEN`).
+
+Correspondance des noms (bibeye → Oracle) : ZGEO → GEOGRAPHIC_AREA_C, GRD → RD_DAMAGE_GROUP_C,
+ARD → ARD_DAMAGE_GROUP_C, LP → PRODUCT_LINE_TB, CATEG → CATEGORY_TB, KIND → LIFE_TYPE, AAFAB → YEAR_NUM,
+AGE → AGE_MONTH, AGE_CLASS → FAMILY_AGE.
+
+## Ce qui change par rapport à bibeye master (sans changer les alertes)
+
+| bibeye master | qualikpi.alerting | Pourquoi |
+|---|---|---|
+| SQL construit par morceaux, valeurs collées dans le texte | `sql/*.sql` lisibles + binds | lisible, copiable dans SQL Developer, pas d'injection |
+| `cx_Oracle` + appels SQLAlchemy (`connect.engine`, `connect.execute`) | `oracledb` | le code master **plantait sur Oracle** (ces appels n'existent pas sur une connexion cx_Oracle) |
+| tableau des alertes avec `TEV_PERCENTAGE`, `TEV_ESP` | colonnes laissées vides (NULL) | l'alerte TEV n'existe plus : master plantait à l'écriture |
+| deux écritures validées séparément | une transaction + journal (`--annuler`) | tout ou rien |
+| `setup.py` : `bibeye.alerts:run_alert` | `qualikpi.alerting.run:main` | le module `alerts.py` n'existe plus |
+| mode test PostgreSQL, `pdb` | validation sur la recette Oracle, `--sans-export` | |
+| `df["col"].fillna(…, inplace=True)` | `df["col"] = df["col"].fillna(…)` | sans effet avec pandas 3 |
+
+Non repris (hors `run_alert`) : `set_priors`, `run-msy-projection`, `hierarchical.py`, `likelihood.py`,
+`tev_model.py`, les lectures / écritures de projections, `read_sales_for_alerts`.
+
+## Vérifications
+
+- `pytest tests/alerting` : règles sur des données d'essai (dérives injectées détectées, alerte du mois non
+  relevée), mise en forme des retours, SQL généré, lignes écrites, connexion.
+- **Reprise validée le 22/12/2026 sur la recette** : bibeye master (son propre SQL) et qualikpi.alerting,
+  lancés sur la même base, écrivaient exactement les mêmes lignes (15 dans BI1_F_ALERT_DELTA_N, 21 dans
+  BI1_F_ALERT_BOARD) ; écriture, relance du même mois (aucune alerte relevée) et annulation contrôlées. La
+  copie de référence de bibeye et le script `comparer_recette.py` ont ensuite été retirés : ils restent dans
+  l'historique Git (commit de la reprise) si une comparaison doit être refaite.
+- Avant chaque modification d'une règle : `run_alert --sans-export` avant / après sur la recette.

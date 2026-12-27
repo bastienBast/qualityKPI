@@ -10,7 +10,8 @@ Pour chaque année de fabrication présente dans les deux TEV et chaque âge :
 - ``gap`` = ``ratio >= ratio_threshold`` et ``p_value < alpha`` et retours cumulés de A ``>= min_returns``.
 
 Une année est signalée quand ``gap`` tient sur ``persistence`` âges consécutifs. Seul le sens
-« A plus haut que B » est signalé. Les deux TEV ayant la même date de référence, une année en cours est
+« A plus haut que B » est signalé. La détection d'écart est une option (``drift``) : sans elle, on compare les
+courbes et l'écart global, sans bulle ni encadré. Les deux TEV ayant la même date de référence, une année en cours est
 incomplète de la même façon des deux côtés : les points en pointillé sont comparables.
 """
 from __future__ import annotations
@@ -56,9 +57,12 @@ def gap_comment(g: dict, labels: tuple[str, str]) -> str:
             f"Écart visible dès {since}.")
 
 
-def _headline(gaps: list[dict], labels, global_ratio: float, global_p: float, alpha: float) -> str:
+def _headline(gaps: list[dict], labels, global_ratio: float, global_p: float, alpha: float,
+              drift: bool = True) -> str:
     la, lb = labels
-    if gaps:
+    if not drift:
+        head = ""
+    elif gaps:
         n = len(gaps)
         years = ", ".join(f"{g['cohort_year']} (×{_fr(g['ratio'])})" for g in gaps)
         head = f"{la} dépasse {lb} (référence) sur {n} année{'s' if n > 1 else ''} de fabrication : {years}."
@@ -67,18 +71,19 @@ def _headline(gaps: list[dict], labels, global_ratio: float, global_p: float, al
     if np.isfinite(global_ratio):
         sig = "écart significatif" if global_p < alpha else "écart non significatif"
         head += f" Toutes années confondues, {la} est à ×{_fr(global_ratio, 2)} de {lb} à âge égal ({sig})."
-    return head
+    return head.strip()
 
 
 def compare_tev(a: KPIResult, b: KPIResult, labels=("A", "B"), ratio_threshold: float = 1.5,
                 alpha: float = 0.01, min_returns: float = 5, persistence: int = 3,
-                layouts=LAYOUTS) -> KPIResult:
+                layouts=LAYOUTS, drift: bool = True) -> KPIResult:
     """Compare le TEV ``a`` au TEV de référence ``b`` et repère les années où ``a`` est plus haut.
 
     ``a`` et ``b`` sont deux résultats de :func:`tev` calculés avec le même ``ref_quarter`` et le même
     ``extra_age``. ``labels`` nomme A et B dans les textes et les graphes. ``layouts`` choisit les graphes
     proposés parmi ``"side_by_side"`` (côte à côte), ``"overlay"`` (superposé) et ``"map"`` (carte des
-    écarts) ; le premier est le graphe par défaut de ``.plot()``.
+    écarts) ; le premier est le graphe par défaut de ``.plot()``. ``drift=False`` : pas de détection d'écart
+    affichée (ni bulle, ni encadré sur la carte, ni avertissement) ; ``meta["gaps"]`` reste calculé.
 
     Retourne un ``KPIResult`` :
 
@@ -162,22 +167,22 @@ def compare_tev(a: KPIResult, b: KPIResult, labels=("A", "B"), ratio_threshold: 
         n_t = oa_t + ob_t
         share_t = expected_a / (expected_a + ob_t)
         global_p = float(min(1.0, 2 * min(binom.sf(oa_t - 1, n_t, share_t), binom.cdf(oa_t, n_t, share_t))))
-    headline = _headline(gaps, labels, global_ratio, global_p, alpha)
-    if gaps:
+    headline = _headline(gaps, labels, global_ratio, global_p, alpha, drift)
+    if gaps and drift:
         warnings.append(headline)
 
     since = lambda g: "la fabrication" if g["first_age"] == 0 else _quarters(g["first_age"])  # noqa: E731
-    plot = {"kind": f"tev_{layouts[0]}", "labels": list(labels),
+    plot = {"kind": f"tev_{layouts[0]}", "labels": list(labels), "drift": bool(drift),
             "gaps": [{"cohort_year": g["cohort_year"], "age": g["age"], "y": g["cum_ppm_a"],
                       "text": f"▲ {g['cohort_year']} : ×{_fr(g['ratio'])} vs {lb}<br>écart dès {since(g)}"}
-                     for g in gaps]}
+                     for g in gaps] if drift else []}
     ref = a.params.get("ref_quarter")
     return KPIResult(
         "tev_compare", m, None if not np.isfinite(global_ratio) else global_ratio, "×",
         f"TEV {la} comparé à {lb} (référence) — réf. {ref}", "",
         dict(labels=list(labels), ratio_threshold=ratio_threshold, alpha=alpha, min_returns=min_returns,
-             persistence=persistence, layouts=layouts, ref_quarter=ref),
-        meta={"gaps": gaps, "gap_headline": headline, "headline": headline, "labels": list(labels), "layouts": layouts,
+             persistence=persistence, layouts=layouts, ref_quarter=ref, drift=bool(drift)),
+        meta={"drift": bool(drift), "gaps": gaps, "gap_headline": headline, "headline": headline, "labels": list(labels), "layouts": layouts,
               "ref_quarter": ref, "global_ratio": global_ratio if np.isfinite(global_ratio) else None,
               "global_p_value": global_p if np.isfinite(global_p) else None},
         plot_defaults=plot, warnings=warnings)
@@ -213,6 +218,17 @@ def _values(v) -> list:
     return list(v) if isinstance(v, (list, tuple, set)) else [v]
 
 
+def split_ab(df: pd.DataFrame, by: str, a, b_by: str | None = None, b=None) -> tuple[pd.Series, pd.Series]:
+    """Masques (A, B) d'une table pour :func:`tev_compare` : A = ``by`` dans ``a`` ; B = ``b_by`` dans ``b``
+    (défaut : tout le reste), toujours sans les lignes de A."""
+    from .._utils import isin_codes
+
+    b_by = b_by or by
+    in_a = isin_codes(df[by], _values(a))
+    in_b = (df[b_by].notna() if b is None else isin_codes(df[b_by], _values(b))) & ~in_a
+    return in_a, in_b
+
+
 from ..registry import AS_OF, kpi  # noqa: E402
 
 
@@ -220,18 +236,24 @@ from ..registry import AS_OF, kpi  # noqa: E402
     "tev_compare",
     label="Comparaison de deux TEV (A contre la référence B)",
     description="Calcule le TEV d'un périmètre A (ex. un CAI) et celui d'un périmètre de référence B (par défaut "
-                "tout le reste), puis signale les années de fabrication où A a nettement plus de retours que B "
-                "au même âge (facteur ≥ ratio_threshold, significatif, sur plusieurs âges consécutifs).",
+                "tout le reste ; ou la sculpture du CAI sans ce CAI avec b_by='sculpture'). Option drift : "
+                "signale les années de fabrication où A a nettement plus de retours que B au même âge "
+                "(facteur ≥ ratio_threshold, significatif, sur plusieurs âges consécutifs).",
     requires=("returns",),
     optional=("sales", "production"),
     category="Taux de retour",
     params={
-        "by": {"type": "string", "default": "family",
-               "description": "Colonne qui définit les périmètres A et B (présente dans returns et le dénominateur)."},
+        "by": {"type": ["string", "null"], "default": None,
+               "description": "Colonne qui définit les périmètres A et B, obligatoire (ex. 'reference', 'pcp'), "
+                              "présente dans returns et le dénominateur."},
         "a": {"type": ["string", "number", "array", "null"], "default": None,
               "description": "Valeur(s) de 'by' pour A. Défaut : la valeur qui a le plus de retours."},
         "b": {"type": ["string", "number", "array", "null"], "default": None,
-              "description": "Valeur(s) de 'by' pour la référence B. Défaut : tout ce qui n'est pas A."},
+              "description": "Valeur(s) de 'b_by' pour la référence B, sans A. Défaut : tout ce qui n'est pas A "
+                             "(b_by = by), ou la valeur de b_by de A (ex. sa sculpture)."},
+        "b_by": {"type": ["string", "null"], "default": None,
+                 "description": "Colonne qui définit B, si elle diffère de 'by' (ex. by='reference', a='753125', "
+                                "b_by='sculpture' : le CAI contre sa sculpture, sans lui). Défaut : 'by'."},
         "ref_quarter": {"type": ["string", "null"],
                         "description": "Trimestre de référence, ex. '2025Q4'. Défaut : dernier trimestre complet."},
         "exposure": {"type": "string", "enum": ["sales", "production"], "default": "sales"},
@@ -241,24 +263,32 @@ from ..registry import AS_OF, kpi  # noqa: E402
         "alpha": {"type": "number", "default": 0.01},
         "persistence": {"type": "integer", "default": 3,
                         "description": "Nombre d'âges consécutifs en écart avant de signaler."},
+        "drift": {"type": "boolean", "default": False,
+                  "description": "Détecter et afficher les années où A dépasse B (bulles, encadrés, alerte)."},
         "layouts": {"type": "array", "items": {"type": "string", "enum": list(LAYOUTS)}, "default": list(LAYOUTS),
                     "description": "Graphes proposés : side_by_side, overlay, map."},
         "as_of": AS_OF,
     },
 )
 def tev_compare(returns: pd.DataFrame, sales: pd.DataFrame | None = None, production: pd.DataFrame | None = None,
-                by: str = "family", a=None, b=None, ref_quarter=None, exposure: str = "sales", extra_age: int = 1,
+                by: str | None = None, a=None, b=None, ref_quarter=None, exposure: str = "sales", extra_age: int = 1,
                 ratio_threshold: float = 1.5, alpha: float = 0.01, min_returns: float = 5, persistence: int = 3,
-                layouts=LAYOUTS, as_of=None) -> KPIResult:
+                layouts=LAYOUTS, drift: bool = False, b_by: str | None = None, as_of=None) -> KPIResult:
     """Compare le TEV du périmètre ``by in a`` à celui du périmètre de référence ``by in b`` (défaut : le reste).
 
     Même calcul et même résultat que :func:`compare_tev`, à partir des tables canoniques : pratique pour un agent
     ou un appel ``q.tev_compare(by="reference", a="123456")``. La colonne ``by`` doit exister dans ``returns``
     et dans la table d'exposition (``sales`` ou ``production``).
+
+    Un CAI contre sa sculpture, sans lui : ``q.tev_compare(by="reference", a="753125", b_by="sculpture")``
+    (B = la sculpture de 753125 ; ``b="18E"`` pour la donner). B ne contient jamais A.
     """
     from .._utils import qty
     from .rates import _resolve_ref, tev
 
+    if not by:
+        raise ValueError("tev_compare : 'by' est obligatoire : la colonne qui sépare A et B "
+                         "(ex. by='reference', a='123456').")
     exp = sales if exposure == "sales" else production
     if exp is None:
         raise ValueError(f"tev_compare : la table '{exposure}' est nécessaire avec exposure='{exposure}'.")
@@ -267,15 +297,22 @@ def tev_compare(returns: pd.DataFrame, sales: pd.DataFrame | None = None, produc
             raise KeyError(f"tev_compare : colonne '{by}' absente de {name} : impossible de séparer A et B.")
     if a is None:
         a = returns.assign(_q=qty(returns)).groupby(by)["_q"].sum().idxmax()
+    b_by = b_by or by
+    for name, df in (("returns", returns), (exposure, exp)):
+        if b_by not in df.columns:
+            raise KeyError(f"tev_compare : colonne '{b_by}' (b_by) absente de {name} : impossible de définir B.")
     av = _values(a)
-    in_a_r, in_a_e = returns[by].isin(av), exp[by].isin(av)
-    if b is None:
-        bv, in_b_r, in_b_e = None, ~in_a_r & returns[by].notna(), ~in_a_e & exp[by].notna()
-    else:
-        bv = _values(b)
-        if set(av) & set(bv):
-            raise ValueError("tev_compare : A et B ne doivent pas se recouvrir.")
-        in_b_r, in_b_e = returns[by].isin(bv), exp[by].isin(bv)
+    if b is None and b_by != by:
+        from .._utils import isin_codes
+
+        b = sorted(returns.loc[isin_codes(returns[by], av), b_by].dropna().unique().tolist())
+        if not b:
+            raise ValueError(f"tev_compare : A n'a pas de valeur de {b_by} : précise b.")
+    bv = None if b is None else _values(b)
+    if bv is not None and b_by == by and set(av) & set(bv):
+        raise ValueError("tev_compare : A et B ne doivent pas se recouvrir.")
+    in_a_r, in_b_r = split_ab(returns, by, av, b_by, bv)
+    in_a_e, in_b_e = split_ab(exp, by, av, b_by, bv)
     if not in_a_r.any() or not in_b_r.any():
         raise ValueError(f"tev_compare : aucun retour pour {'A' if not in_a_r.any() else 'B'} ({by}).")
 
@@ -286,8 +323,13 @@ def tev_compare(returns: pd.DataFrame, sales: pd.DataFrame | None = None, produc
     res_b = tev(returns[in_b_r], **{**tables, exposure: exp[in_b_e]}, ref_quarter=ref, exposure=exposure,
                 extra_age=extra_age)
     label_a = f"{by} = {', '.join(map(str, av))}"
-    label_b = f"{by} = {', '.join(map(str, bv))}" if bv is not None else f"autres valeurs de {by}"
+    if bv is None:
+        label_b = f"autres valeurs de {by}"
+    elif b_by == by:
+        label_b = f"{by} = {', '.join(map(str, bv))}"
+    else:
+        label_b = f"{b_by} = {', '.join(map(str, bv))} sans {label_a.split(' = ', 1)[1]}"
     out = compare_tev(res_a, res_b, labels=(label_a, label_b), ratio_threshold=ratio_threshold, alpha=alpha,
-                      min_returns=min_returns, persistence=persistence, layouts=layouts)
-    out.params.update(by=by, a=av, b=bv, exposure=exposure, extra_age=extra_age)
+                      min_returns=min_returns, persistence=persistence, layouts=layouts, drift=drift)
+    out.params.update(by=by, a=av, b=bv, b_by=b_by, exposure=exposure, extra_age=extra_age)
     return out

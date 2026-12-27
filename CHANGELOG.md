@@ -3,6 +3,152 @@
 Format : une section par version, la plus récente en haut. Chaque ajout de fonction ou de KPI
 complète la section « Non publié » ; elle prend un numéro de version au moment de la fusion.
 
+## 0.10.0 — 2026-12-26
+
+### Ajouté
+- `mix_rate(rate="iqle")` : décomposition de l'IQLE / IQLP (volume = moyenne des 3 dernières fenêtres, comme
+  `iqle`) au lieu du ppM simple ; `analyse_package` l'utilise, ses barres valent donc l'IQLE de sa section IQLE.
+- `funnel(highlight=...)` : élément(s) mis en évidence (point jaune cerclé, avec son nom), comme la loi L. Dans
+  `analyse_package`, le funnel et la loi L surlignent la cible du périmètre (ex. le CAI analysé).
+- **Analyse fabrication : CGL, composants, matières.** Deux nouvelles tables canoniques, `cgl_production`
+  (production par CGL × usine × mois, ex. BI1_F_PROD_CGL) et `cgl_components` (nomenclature, ex.
+  BI1_R_CGL_COMPONENT), et deux colonnes de retours, `cgl` et `macro_cgl` (code retenu : CGL, sinon MACRO).
+  - KPI `cgl_completion` (remplissage CGL / MACRO, part exploitable), `cgl_production_check` (PROD_CGL contre
+    F_PRODUCTION) et `cgl_materials` (funnel des matières de chaque composant).
+  - `analyse_cgl` (`qualikpi/report_cgl.py`) : bilan complet d'un périmètre (mêmes sorties que `analyse_package`),
+    avec IQLP / TEV / funnel / loi L recalculés avec PROD_CGL.
+  - Outils `cgl_returns`, `cgl_tables`, `material_tables` pour réutiliser tous les KPI au niveau CGL ou matière.
+  - Graphes `cgl_completion`, `prod_compare`, `prod_gaps`, `material_map`, `material_treemap`.
+  - Données fictives `make_synthetic_cgl()` / `ROLES_CGL` ; affichage Streamlit
+    `qualikpi.integrations.streamlit.afficher_rapport`.
+  - Requêtes du banc d'essai : `sandbox/sql/prod_cgl.sql`, `sandbox/sql/cgl_composants.sql`, colonnes `CGL_C` /
+    `MACRO_CGL_C` dans `retours.sql`.
+
+## 0.9.0 — 2026-12-20
+
+### Modifié (incompatible)
+- **Plus de maille « family » par défaut cachée.** La librairie n'impose aucun nom de colonne de regroupement :
+  `by` et `within` acceptent n'importe quelle colonne de vos données (`reference`, `pcp`, `sculpture`…).
+  - `law_l`, `mix_rate`, `tev_compare` : `by` est désormais **obligatoire** (message clair s'il manque).
+  - Dive-in (`criteria_screening`, `influential_strata`, `criteria_correlation`, `returns_flow`, `split_target`) et
+    `analyse_package` : `within` vaut `None` par défaut (témoin = tous les autres retours) ; passer `within="pcp"`
+    pour comparer au sein d'un groupe.
+
+### Ajouté
+- Graphe de la **loi L** au format de la webapp ATB (`kind="law_l"`, nouveau graphe par défaut de `law_l`) : nuage
+  log-log ppM × retours, une bulle par élément (taille ∝ √ventes, numéro = rang), droite des moyennes et droite
+  +3σ. Paramètre `highlight` (au calcul ou au tracé : `res.plot(highlight="123456")`) pour mettre un ou plusieurs
+  éléments en jaune. Avec un seul élément au-dessus du seuil, le graphe affiche la bulle, la droite des moyennes
+  et une note (σ, FctL, rang et +3σ non calculables) au lieu de rester vide.
+- `law_l` ne plante plus quand aucun élément du périmètre n'a de retour sur la dernière année glissante
+  (µRet = 0) : tableau sans score, avertissement qui donne la fenêtre et conseille un `ref_quarter` plus ancien.
+- **Maturité en trimestres** (`qualikpi/maturite.py`) : `maturity_projection` et `latent_exposure` prennent
+  `maturity_quarters` (au lieu de `maturity` en mois), `production_changepoint` prend `age_quarters` (au lieu de
+  `age_months`), `cohort_curves` compte l'âge en trimestres. `maturity_quarters="auto"` : âge auquel 90 % des
+  retours sont arrivés, estimé par une loi de Weibull tronquée (corrige le manque de recul).
+- **TEV projetée** : `tev(projection=True)` prolonge chaque année incomplète jusqu'à la maturité (chain-ladder,
+  ou Bornhuetter-Ferguson pour les années jeunes), avec un intervalle à 90 % (bootstrap + aléa de Poisson).
+  Graphe : pointillés, bande transparente, étiquette « année ≈ ppM [bas–haut] », trait de maturité.
+- **IQLE / IQLP projeté** : `iqle(projection=True | "maturity")` ajoute à chaque année glissante l'IQLE une fois
+  arrivés tous les retours des ventes du dénominateur (◆ + intervalle 90 %) ; `projection="next_year"` prévoit les
+  `forecast_years` (1 à 5) années glissantes suivantes (barres hachurées). Profil de délai mesuré sur tout le
+  périmètre, appliqué à chaque groupe ; le tableau ATB (`iqle_pivot`) affiche un bloc « IQLE À MATURITÉ » ou des colonnes « (prévision) »
+  (`projection=False` pour les masquer).
+- **Scénarios** (`iqle` en prévision, `tev`) : `future_volume` (volume annuel, `"+5%"` par an, ou par année /
+  trimestre : `"2027: 1200000; 2028Q1: 300000"`), `improvement_pct` (% de retours en moins) à partir de
+  `improvement_from` — uniquement sur ce qui sera vendu ou fabriqué, jamais sur l'existant. `tev(forecast_years=n)`
+  ajoute les années de fabrication futures en tirets (« 2027 (scénario) »). Intervalle : dispersion réelle du ppM
+  final des années mûres + aléa de Poisson. Donner un scénario active la projection.
+- `qualikpi.alerting` v2 : Delta N en **méthode STAT par défaut** (3 écarts-types, 3 retours le dernier mois) ; reprise du paramétrage v1 en STAT (seuil v1 gardé dans THRESHOLD), CSBO+ reste FIXE.
+- `qualikpi.alerting.dataiku_dss.rejouer_dataiku` : `version` (v1 ou v2), `version_base` « v1-recalcul », `sans_historique`, sortie `regles` (plan de test Dataiku).
+- `qualikpi.alerting` v2 : **fenêtres harmonisées** (18 mois en date de retour pour Delta N, CUSUM, EMERGENCE,
+  COHORTE et FUNNEL, une seule lecture partagée ; colonne RETURN_MONTH) ; CUSUM, EMERGENCE et COHORTE **à âge
+  égal** (attendu par tranche d'âge, part de référence lissée, variance avec l'incertitude de la référence) ;
+  FUNNEL sur 18 mois, présenté comme taux brut ; PROJECTION lit des retours **agrégés dans Oracle**
+  (`sql/v2/retours_projection_v2.sql`) ; durée de chaque étape affichée.
+- `qualikpi.alerting` v2 : algorithmes **COHORTE** (trimestre de fabrication anormal, retours seuls), **FUNNEL**
+  (taux de retour / ventes contre le cluster, limites selon le volume) et **PROJECTION** (cohortes récentes contre le
+  cluster au même âge, ppM projeté à maturité avec la courbe du cluster) ; lecture des ventes
+  (`sql/v2/ventes_alertes_v2.sql`) ; colonnes FUNNEL, PROJECTION, COHORTE dans la synthèse ; un algorithme coupé
+  partout ne lit pas ses données. Ménage : options `--methode-defaut`, `--z`, `--seuil`, `--min-retours` retirées
+  (les seuils se règlent dans alert_param_v2).
+- `qualikpi.alerting` rejeu : `--base v1-recalcul` (comparer à la v1 recalculée le même jour), `--sans-historique`, colonne `RULES_BASE` (algorithmes v1 de chaque alerte).
+- `qualikpi.alerting` v2 : **maille CAI × zone comme la v1** (le pays est retiré), **référence Delta N = le cluster
+  sans le CAI** (sinon la catégorie TB × ligne produit sans le CAI), filtres `CAI` et `RD_DAMAGE_GROUP_C` dans les paramètres (à la place de
+  `COUNTRY_C`), `*` = toutes les valeurs, une ligne sur un CAI précis l'emporte toujours (niveau produit le plus
+  fin d'abord). Tables v2 sans COUNTRY_C ni COUNTRIES : relancer creer_tables_v2.sql / --initialiser-tables-v2.
+- `qualikpi.alerting` v2 : `--forcer-methode` (même méthode Delta N partout, sans modifier les paramètres), `--diagnostic FICHIER.csv` (toutes les cases Delta N avec leurs z), CUSUM et EMERGENCE disent pourquoi ils ne trouvent rien.
+- `qualikpi.alerting.stockage` : tables v2 **en CSV hors d'Oracle** (dossier local ou Azure Data Lake Gen2), retours
+  toujours lus dans Oracle ; `--tables-v2`, `--clusters`, `--initialiser-tables-v2`, `--effacer-jour` ; mêmes
+  briques pour les datasets Dataiku.
+- `qualikpi.alerting.dataiku_dss` : run v2 **dans Dataiku** (lecture Oracle par le nom de la connexion Dataiku,
+  entrées lisibles dans des datasets, résultats écrits en historique dans des datasets du projet), rejeu et
+  comparaison à la production, reprise du paramétrage v1 ; recettes d'exemple `examples/dataiku_alerting_v2.py`.
+- `qualikpi.alerting` v2 : algorithmes **CUSUM** (hausse durable de la part d'un groupe de dommage contre le
+  passé du CAI) et **EMERGENCE** (groupe de dommage qui émerge sur 3 mois contre les 12 précédents, ou nouveau),
+  maille CAI × zone × RD × vie ; **choix des algorithmes par périmètre** (`BI1_R_ALERT_SCOPE_V2`, aucune ligne =
+  tous) ; une ligne par algorithme déclenché (`BI1_F_ALERT_RULE_V2`) et **synthèse** (`BI1_F_ALERT_BOARD_V2` :
+  `RULES_TRIGGERED`, `NB_RULES`, pays, valeur de chaque algorithme). `calculer_alertes(version="v2")` renvoie
+  désormais (détail, synthèse, règles). Colonne de réglage vide : défaut propre à l'algorithme.
+- `qualikpi.alerting` **v2** (`run_alert --version v2`, la v1 reste par défaut) : maille pays, paramétrage
+  `BI1_R_ALERT_PARAM_V2` (filtres cumulables ligne produit / catégorie / sculpture / cluster / zone / pays / ARD /
+  vie, la ligne la plus précise s'applique, exclusion par ACTIVE = 0), référence Delta N sans le CAI, méthode
+  **STAT** (z avec surdispersion, 6 trimestres et dernier mois) ou FIXE, tables `_V2`, script de création
+  `sql/v2/creer_tables_v2.sql`. Rejeu de plusieurs semaines, v2 comparée à la production v1.
+- `qualikpi.alerting` : **rejeu** d'un run passé et comparaison avec les alertes écrites en base ce jour-là
+  (`run_alert --rejouer JJ/MM/AAAA [--sortie dossier]`, `rejouer`, `rejouer_et_comparer`, `SourceAuJour`).
+- **`qualikpi.alerting`** : reprise du run d'alerte de bibeye (`run_alert`, branche master) — règles Delta N
+  et CSBO+, contexte des retours, écriture dans `BI1_F_ALERT_DELTA_N` et `BI1_F_ALERT_BOARD`. Noms de colonnes
+  Oracle, requêtes dans `qualikpi/alerting/sql/`, connexion oracledb sans identifiant dans le repo, une
+  transaction + journal pour annuler. Commande `run_alert`, extra `pip install -e ".[alerting]"`. Validée sur la
+  recette (mêmes alertes que bibeye master, requêtes comprises). Détails : `docs/ALERTING.md`.
+- Banc : table des clusters (CSV sur Azure Data Lake Gen2, `CAI` -> `CLUSTER_RESULT`) ajoutée aux retours,
+  ventes et production (`sandbox/donnees_azure.py`, configuration `sandbox/azure_config.py` non versionnée,
+  connexion par le compte Azure). Niveau d'analyse `CLUSTER_RESULT`, champ « Clusters chargés », code complet
+  de l'appel. Extra `pip install -e .[azure]`.
+- `chain_ladder` : les cohortes mûres finies au-dessus du niveau habituel (même règle : borne basse de
+  l'intervalle au-dessus) sont signalées en orange (colonne `finished_above`, `meta["finished_above"]`, phrase
+  de synthèse). La valeur clé compte toujours les cohortes en cours (rouges).
+- Correction : une colonne de mois AAAAMM numérique contenant une valeur d'une autre forme (0, 9999…) était lue
+  comme un temps Unix (toutes les dates en 1970-01). Ces valeurs deviennent des dates inconnues ; AAAAMMJJ est
+  aussi reconnu.
+- **Simulation d'amélioration sur la loi L et le funnel plot** : `improve` (un ou plusieurs éléments de `by` : CAI,
+  sculpture…) et `improvement_pct`, ou un % par élément (`improve="753125: 30; 552938: 50"`). Retours et ppM des
+  éléments baissés de X %, droites / limites, rangs et statuts recalculés ; colonnes `*_sim` (loi L) ou
+  `ppm_before` / `status_before` (funnel) ; graphe : cercle vide = position actuelle, flèche verte vers la
+  position simulée (bulle jaune).
+- `maturity_share` (0,9 par défaut) sur `iqle`, `tev`, `maturity_projection`, `latent_exposure` : avec
+  `maturity_quarters="auto"`, part des retours arrivés qui définit la maturité (0,99 = presque tous).
+- `qualikpi.traceur.colonnes_utilisees(q, nom, **params)` : calcule le KPI en relevant les colonnes réellement
+  lues, table par table, aux noms de l'utilisateur (suit les paramètres : by, within, code…). Le banc les marque
+  🔴 et les met en tête des tableaux d'entrée.
+- **Noms de colonnes de l'utilisateur partout** (`qualikpi/noms.py`) : avec un mapping (ex. `{"returns":
+  {"reference": "CAI"}}`), on appelle `q.law_l(by="CAI")` et les résultats (tableau, paramètres, graphe,
+  libellés, avertissements, erreurs, bilan `analyse_package`) affichent `CAI`. Un rôle peut additionner
+  plusieurs colonnes (quantité vendue = 3 colonnes) ; les mois AAAAMM sont convertis (999912 -> date inconnue).
+- Bac à sable : requêtes SQL sans alias (noms Oracle), rôles déclarés une seule fois dans `donnees_sql.ROLES`.
+- `jinja2` ajouté aux dépendances (tableaux colorés de `presentation`) ; tests des graphes Plotly mis à jour
+  pour les KPI dont la maille est désormais obligatoire.
+- Graphes : un code fait de chiffres (CAI `'753125'`, pays `'001'`…) est toujours affiché comme une catégorie
+  (une barre par code) et non comme un nombre (`viz.axes_codes_en_categories`, aussi appliqué par `res.plot()`).
+- Dive-in et `tev_compare` : un code donné en nombre (`target=753125`) retrouve le code texte `'753125'` au lieu
+  de planter (`as_list` accepte une valeur seule de n'importe quel type).
+- `mix_rate` accepte une colonne présente seulement dans les retours (ex. `by="root_cause"`) : contribution de
+  chaque valeur à l'évolution du ppM (pas d'effet mix, `meta["mode"] = "contribution"`). Cascade : vrais ppM
+  avant / après, axe qui montre tout le chemin, sans les barres mix et interaction dans ce mode.
+- `qualikpi.explications` : explication en clair de chaque KPI (à quoi il sert, calcul avec un exemple chiffré,
+  lecture) : `explication("iqle")` renvoie du Markdown ; un test vérifie que chaque KPI en a une.
+- `tev_compare` : paramètre `b_by` pour comparer un CAI à sa sculpture (ou famille…) sans lui
+  (`by="reference", a="753125", b_by="sculpture"` ; B ne contient jamais A) ; la détection d'écart devient
+  une option `drift` (éteinte par défaut ; `compare_tev(..., drift=True)` garde l'ancien comportement).
+- `presentation.tev_compare_recap(res, returns, freq)` : retours par période de A et de B côte à côte.
+- Titre du graphe TEV : « TEV - ref 2025Q2 » (le libellé de la valeur clé ne change pas).
+- `presentation.tev_recap(returns, freq="M"|"Q")` : tableau qui accompagne la TEV, retours par mois ou trimestre
+  comptés par date de retour et par date de fabrication (périodes vides à 0).
+- `qualikpi/presentation.py` : tableau IQLE / IQLP au format de la webapp ATB — `iqle_pivot` (TOTAL puis détail,
+  blocs SALES ou PRODUCTION / RETURNS / IQLE ou IQLP, année glissante la plus récente à droite), `iqle_couleurs`
+  (couleurs par colonne, indépendantes de l'outil d'affichage), `iqle_style` et `iqle_html` (export HTML coloré).
+
 ## 0.8.0 — 2026-12-16
 
 ### Ajouté

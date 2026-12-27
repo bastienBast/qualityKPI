@@ -51,6 +51,8 @@ Données d'exemple prêtes à l'emploi : `examples/data/*.csv` (séparateur `;`,
 | `detection_date` | non | date | date d'alerte (si différente du retour) |
 | `severity` | non | nombre (1 = faible) | gravité |
 | `quantity` | non | nombre | quantité (1 par défaut dans returns) |
+| `cgl` | non | texte | code CGL (fabrication) ; dans les retours, le plus précis |
+| `macro_cgl` | non | texte | code CGL plus large (mêmes codes) |
 
 Exemple :
 
@@ -71,6 +73,7 @@ Exemple :
 | `family` | non | texte | famille / gamme |
 | `step` | non | texte | étape process en cause |
 | `machine` | non | texte | machine / ligne en cause |
+| `cgl` | non | texte | code CGL (fabrication) ; dans les retours, le plus précis |
 | `quantity` | **oui** | nombre | quantité (1 par défaut dans returns) |
 
 Exemple :
@@ -159,6 +162,41 @@ Exemple :
 | AL0001 | 2025-07-16 | SPC | CN-SHY | False |
 | AL0002 | 2025-07-15 | SPC | ES-VIT | False |
 
+### `cgl_production`
+
+| Colonne canonique | Obligatoire | Type | Description |
+|---|---|---|---|
+| `prod_date` | **oui** | date | date de fabrication de la pièce / du lot |
+| `cgl` | **oui** | texte | code CGL (fabrication) ; dans les retours, le plus précis |
+| `site` | non | texte | usine |
+| `reference` | non | texte | référence produit (CAI…) |
+| `quantity` | **oui** | nombre | quantité (1 par défaut dans returns) |
+
+Exemple :
+
+| prod_date | reference | site | cgl | quantity |
+|---|---|---|---|---|
+| 2023-12-01 | 000100 | A1 | CGL0001 | 6915 |
+| 2024-01-01 | 000100 | A1 | CGL0001 | 6888 |
+| 2024-02-01 | 000100 | A1 | CGL0001 | 6830 |
+
+### `cgl_components`
+
+| Colonne canonique | Obligatoire | Type | Description |
+|---|---|---|---|
+| `cgl` | **oui** | texte | code CGL (fabrication) ; dans les retours, le plus précis |
+| `component` | **oui** | texte | type de composant du poste |
+| `material` | **oui** | texte | matière du poste |
+| `post` | non | texte | poste de la nomenclature |
+
+Exemple :
+
+| cgl | post | component | material |
+|---|---|---|---|
+| CGL0001 | BAP1 | BANDE | G3 |
+| CGL0001 | BAP2 | BANDE | G3 |
+| CGL0001 | FLP1 | FLANC | F2 |
+
 ## 3. KPI
 
 | KPI | Tables requises | Tables optionnelles | Valeur clé |
@@ -177,15 +215,15 @@ Exemple :
 | [`alert_precision`](#alert_precision) | alerts | — | Précision des alertes (%) |
 | [`iqle`](#iqle) | returns | sales, production | IQLE 2026Q3 (ppM 12 mois glissants) (ppM) |
 | [`law_l`](#law_l) | returns | sales, production | Loi L 2026Q3 — ppM moyen de la population (ppM) |
-| [`tev`](#tev) | returns | sales, production | TEV 2026Q3 — ppM cumulé de l'année 2025 (retours complets) (ppM) |
+| [`tev`](#tev) | returns | sales, production | TEV - ref 2026Q3 (ppM) |
 | [`constant_exposure`](#constant_exposure) | returns | sales, production | ppM à exposition constante (12 trimestres, dernière cohorte) — réf. 2026Q3 (ppM) |
 | [`tev_compare`](#tev_compare) | returns | sales, production | TEV family = C comparé à autres valeurs de family (référence) — réf. 2026Q3 (×) |
 | [`silence_index`](#silence_index) | returns, sales | — | Indice de silence (groupes silencieux) |
 | [`risk_priority`](#risk_priority) | returns | — | Score de priorité (max) (score) |
 | [`concentration`](#concentration) | returns | — | Concentration des causes (Gini) (Gini) |
 | [`funnel`](#funnel) | returns | sales, production | Funnel plot par reference — 10/2025 → 09/2026 (groupes) |
-| [`mix_rate`](#mix_rate) | returns | sales, production | Effet mix / effet taux par family — 10/2025 → 09/2026 contre 10/2024 → 09/2025 (ppM) |
-| [`production_changepoint`](#production_changepoint) | returns | production, sales | Rupture de production — ppM à 6 mois d'âge par mois de fabrication (×) |
+| [`mix_rate`](#mix_rate) | returns | sales, production | Effet mix / effet taux (ppM) par family — 10/2025 → 09/2026 contre 10/2024 → 09/2025 (ppM) |
+| [`production_changepoint`](#production_changepoint) | returns | production, sales | Rupture de production — ppM à 2 trimestres d'âge par mois de fabrication (×) |
 | [`cusum`](#cusum) | returns | sales, production | CUSUM (détection d'une hausse ×1,5) (groupes en alerte) |
 | [`anomaly_matrix`](#anomaly_matrix) | returns | sales, production | Matrice d'anomalies reference × market — 10/2025 → 09/2026 (cases) |
 | [`chain_ladder`](#chain_ladder) | returns | production, sales | Projection chain-ladder à 12 trimestres — réf. 2026Q3 (cohortes) |
@@ -195,6 +233,9 @@ Exemple :
 | [`influential_strata`](#influential_strata) | returns | — | Dive-in — strates influentes de reference D004 (strates) |
 | [`criteria_correlation`](#criteria_correlation) | returns | — | Dive-in — corrélations entre critères (groupes) |
 | [`returns_flow`](#returns_flow) | returns | — | Dive-in — parcours des retours de reference D004 (%) |
+| [`cgl_completion`](#cgl_completion) | returns, cgl_production | — | Remplissage des codes CGL / MACRO (% exploitables) |
+| [`cgl_production_check`](#cgl_production_check) | cgl_production, production | — | PROD_CGL comparée à F_PRODUCTION (%) |
+| [`cgl_materials`](#cgl_materials) | returns, cgl_production, cgl_components | — | ppM par matière et composant — 12 mois à fin 2026Q3 (matières) |
 
 ### ppm
 
@@ -540,7 +581,8 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 | `unit_cost` | number / null | — | Coût moyen d'un retour pour estimer le coût à risque. |
 | `only_suspect` | boolean | True |  |
 | `weibull` | string / null | — | 'auto' = projection Weibull des retours futurs (recommandé). |
-| `maturity` | number / null | — | Horizon de maturité en mois (défaut 36). |
+| `maturity_quarters` | integer / string / null | 12 | Horizon de maturité en trimestres, ou 'auto' : âge auquel 90 % des retours sont arrivés (mesuré sur les données). |
+| `maturity_share` | number | 0.9 | Avec maturity_quarters='auto' : part des retours arrivés qui définit la maturité (0.9 = 90 %). |
 | `as_of` | string / null | — | Date de référence ISO (défaut : dernière date des données). |
 
 **Appel**
@@ -591,10 +633,12 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
     "min_returns": 2,
     "alpha": 0.01,
     "min_ppm": null,
-    "maturity": 36
+    "maturity_quarters": 12
   },
   "meta": {
     "method": "weibull",
+    "maturity_quarters": 12,
+    "maturity": null,
     "global_projected_ppm": 333.8365778907427,
     "n_groups": 20,
     "n_suspect_groups": 2,
@@ -679,7 +723,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 
 ### cohort_curves
 
-**Courbes de retour par cohorte** : PPM cumulé selon l'âge (mois depuis fabrication) pour chaque cohorte de production. Une cohorte récente qui monte plus vite que les anciennes = dérive précoce.
+**Courbes de retour par cohorte** : PPM cumulé selon l'âge (trimestres depuis la fabrication) pour chaque cohorte de production. Une cohorte récente qui monte plus vite que les anciennes = dérive précoce.
 
 - Tables requises : `returns, production`
 
@@ -689,7 +733,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 |---|---|---|---|
 | `by` | string / array / null | — | Colonne(s) de regroupement, ex. 'family' ou ['site','family']. |
 | `cohort_freq` | string | Q | Taille des cohortes ('M', 'Q', 'Y'). |
-| `max_age` | integer / null | — | Âge maximum affiché (mois). |
+| `max_age` | integer / null | — | Âge maximum affiché (trimestres). |
 | `last_n_cohorts` | integer / null | — | Ne garder que les N dernières cohortes. |
 | `as_of` | string / null | — | Date de référence ISO (défaut : dernière date des données). |
 
@@ -728,7 +772,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
   },
   "meta": {},
   "warnings": [],
-  "n_rows": 100,
+  "n_rows": 36,
   "truncated": true,
   "columns": [
     "cohort",
@@ -743,17 +787,17 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
       "cohort": "2025Q1",
       "produced": 964897,
       "age": 0,
-      "returns": 5,
-      "cum_returns": 5,
-      "cum_ppm": 5.1819
+      "returns": 12,
+      "cum_returns": 12,
+      "cum_ppm": 12.4366
     },
     {
       "cohort": "2025Q1",
       "produced": 964897,
       "age": 1,
-      "returns": 14,
-      "cum_returns": 19,
-      "cum_ppm": 19.6912
+      "returns": 62,
+      "cum_returns": 74,
+      "cum_ppm": 76.6921
     }
   ]
 }
@@ -770,7 +814,8 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 | Paramètre | Type | Défaut | Description |
 |---|---|---|---|
 | `by` | string / array / null | — | Colonne(s) de regroupement, ex. 'family' ou ['site','family']. |
-| `maturity` | number | 36 | Horizon de maturité en mois. |
+| `maturity_quarters` | integer / string / null | 12 | Horizon de maturité en trimestres, ou 'auto' : âge auquel 90 % des retours sont arrivés (mesuré sur les données). |
+| `maturity_share` | number | 0.9 | Avec maturity_quarters='auto' : part des retours arrivés qui définit la maturité (0.9 = 90 %). |
 | `cohort_freq` | string | Q |  |
 | `max_factor` | number | 10 | Facteur d'extrapolation maximum (évite l'explosion des cohortes très jeunes). |
 | `as_of` | string / null | — | Date de référence ISO (défaut : dernière date des données). |
@@ -778,7 +823,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 **Appel**
 
 ```python
-res = q.maturity_projection(cohort_freq='Q', maturity=36)
+res = q.maturity_projection(cohort_freq='Q', maturity_quarters=12)
 ```
 
 **Sortie** : `res.table`
@@ -808,7 +853,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
   "description": "",
   "params": {
     "by": [],
-    "maturity": 36,
+    "maturity_quarters": 12,
     "cohort_freq": "Q",
     "as_of": "2026-11-29"
   },
@@ -817,6 +862,8 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
       "shape": 1.5850528014274048,
       "scale": 10.543946805970144
     },
+    "maturity_quarters": 12,
+    "maturity": null,
     "maturity_months": 36,
     "share_returned_by_12m_pct": 70.76384778083259
   },
@@ -1298,6 +1345,13 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 | `how` | string | outer | inner = groupes présents dans les retours ET le dénominateur. |
 | `multiplier` | number | 1000000 | 1e6 = ppM. |
 | `include_total` | boolean | True |  |
+| `projection` | boolean / string | False | Valeur projetée : 'maturity' (ou True) = IQLE une fois tous les retours des ventes du dénominateur arrivés ; 'next_year' = prévision de l'année glissante suivante. |
+| `maturity_quarters` | integer / string / null | None | Âge de maturité des retours, en trimestres, ou 'auto' (défaut). |
+| `maturity_share` | number | 0.9 | Avec maturity_quarters='auto' : part des retours arrivés qui définit la maturité (0.9 = 90 %, 0.99 = presque tous). |
+| `future_volume` | number / string / object / null | None | Scénario : volume à venir. Vide = celui des 12 derniers mois ; un nombre = volume annuel ; '+5%' = évolution par an ; {'2027': 1200000, '2028Q1': 300000} = par année ou trimestre. |
+| `improvement_pct` | number / null | None | Scénario : % de retours en moins (20 = −20 %) sur ce qui sera fabriqué ou vendu à partir de improvement_from (jamais sur l'existant). |
+| `improvement_from` | string / null | None | Trimestre de début de l'amélioration (ex. '2027Q1'). Défaut : le trimestre qui suit la référence. |
+| `forecast_years` | integer | 1 | Avec projection='next_year' : nombre d'années glissantes prévues (1 à 3). |
 | `as_of` | string / null | — | Date de référence ISO (défaut : dernière date des données). |
 
 **Appel**
@@ -1402,6 +1456,9 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 | `ddof` | integer | 1 | ddof de l'écart-type σL. |
 | `rank_by_abs` | boolean | True | Classer sur |FctL| (True) ou sur FctL (False). |
 | `how` | string | outer |  |
+| `highlight` | string / number / array / null | None | Élément(s) de 'by' mis en évidence (bulle jaune) sur le graphe. |
+| `improve` | string / number / array / object / null | None | Simulation : élément(s) de 'by' à améliorer. '753125' ou '753125, 552938' (avec improvement_pct), ou un % par élément : '753125: 30; 552938: 50'. |
+| `improvement_pct` | number / null | None | Simulation : % de retours en moins pour les éléments de improve. |
 | `as_of` | string / null | — | Date de référence ISO (défaut : dernière date des données). |
 
 **Appel**
@@ -1517,6 +1574,13 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 | `drift_alpha` | number | 0.01 | Seuil de significativité du test statistique. |
 | `drift_persistence` | integer | 2 | Nombre d'âges consécutifs en dérive avant de signaler. |
 | `drift_min_returns` | number | 5 | Retours cumulés minimum pour qu'un point compte. |
+| `projection` | boolean | False | Prolonge les années incomplètes jusqu'à la maturité (pointillés + bande d'incertitude à 90 %). |
+| `maturity_quarters` | integer / string / null | None | Âge final de la projection, en trimestres, ou 'auto' : âge auquel 90 % des retours sont arrivés. Défaut : 'auto'. |
+| `maturity_share` | number | 0.9 | Avec maturity_quarters='auto' : part des retours arrivés qui définit la maturité (0.9 = 90 %, 0.99 = presque tous). |
+| `future_volume` | number / string / object / null | None | Scénario : volume à venir. Vide = celui des 12 derniers mois ; un nombre = volume annuel ; '+5%' = évolution par an ; {'2027': 1200000, '2028Q1': 300000} = par année ou trimestre. |
+| `improvement_pct` | number / null | None | Scénario : % de retours en moins (20 = −20 %) sur ce qui sera fabriqué ou vendu à partir de improvement_from (jamais sur l'existant). |
+| `improvement_from` | string / null | None | Trimestre de début de l'amélioration (ex. '2027Q1'). Défaut : le trimestre qui suit la référence. |
+| `forecast_years` | integer | 0 | Années de fabrication futures ajoutées en projection (0 à 3) ; 1 dès qu'un scénario est donné. |
 | `as_of` | string / null | — | Date de référence ISO (défaut : dernière date des données). |
 
 **Appel**
@@ -1549,7 +1613,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 ```json
 {
   "kpi": "tev",
-  "label": "TEV 2026Q3 — ppM cumulé de l'année 2025 (retours complets)",
+  "label": "TEV - ref 2026Q3",
   "value": 224.4103,
   "unit": "ppM",
   "description": "",
@@ -1803,7 +1867,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 
 ### tev_compare
 
-**Comparaison de deux TEV (A contre la référence B)** : Calcule le TEV d'un périmètre A (ex. un CAI) et celui d'un périmètre de référence B (par défaut tout le reste), puis signale les années de fabrication où A a nettement plus de retours que B au même âge (facteur ≥ ratio_threshold, significatif, sur plusieurs âges consécutifs).
+**Comparaison de deux TEV (A contre la référence B)** : Calcule le TEV d'un périmètre A (ex. un CAI) et celui d'un périmètre de référence B (par défaut tout le reste ; ou la sculpture du CAI sans ce CAI avec b_by='sculpture'). Option drift : signale les années de fabrication où A a nettement plus de retours que B au même âge (facteur ≥ ratio_threshold, significatif, sur plusieurs âges consécutifs).
 
 - Tables requises : `returns` ; optionnelles : `sales, production`
 
@@ -1811,15 +1875,17 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 
 | Paramètre | Type | Défaut | Description |
 |---|---|---|---|
-| `by` | string | family | Colonne qui définit les périmètres A et B (présente dans returns et le dénominateur). |
+| `by` | string / null | None | Colonne qui définit les périmètres A et B, obligatoire (ex. 'reference', 'pcp'), présente dans returns et le dénominateur. |
 | `a` | string / number / array / null | None | Valeur(s) de 'by' pour A. Défaut : la valeur qui a le plus de retours. |
-| `b` | string / number / array / null | None | Valeur(s) de 'by' pour la référence B. Défaut : tout ce qui n'est pas A. |
+| `b` | string / number / array / null | None | Valeur(s) de 'b_by' pour la référence B, sans A. Défaut : tout ce qui n'est pas A (b_by = by), ou la valeur de b_by de A (ex. sa sculpture). |
+| `b_by` | string / null | None | Colonne qui définit B, si elle diffère de 'by' (ex. by='reference', a='753125', b_by='sculpture' : le CAI contre sa sculpture, sans lui). Défaut : 'by'. |
 | `ref_quarter` | string / null | — | Trimestre de référence, ex. '2025Q4'. Défaut : dernier trimestre complet. |
 | `exposure` | string | sales |  |
 | `extra_age` | integer | 1 |  |
 | `ratio_threshold` | number | 1.5 | Facteur minimum ppM A / ppM B pour signaler une année. |
 | `alpha` | number | 0.01 |  |
 | `persistence` | integer | 3 | Nombre d'âges consécutifs en écart avant de signaler. |
+| `drift` | boolean | False | Détecter et afficher les années où A dépasse B (bulles, encadrés, alerte). |
 | `layouts` | array | ['side_by_side', 'overlay', 'map'] | Graphes proposés : side_by_side, overlay, map. |
 | `as_of` | string / null | — | Date de référence ISO (défaut : dernière date des données). |
 
@@ -1873,15 +1939,18 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
       "overlay"
     ],
     "ref_quarter": "2026Q3",
+    "drift": false,
     "by": "family",
     "a": [
       "C"
     ],
     "b": null,
+    "b_by": "family",
     "exposure": "sales",
     "extra_age": 1
   },
   "meta": {
+    "drift": false,
     "gaps": [
       {
         "cohort_year": 2024,
@@ -1914,8 +1983,8 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
         "comment": "2026 : family = C a 2,2 fois plus de retours que autres valeurs de family (référence) au même âge (237 ppM contre 109 ppM à 3 trimestres). Écart visible dès le trimestre de fabrication."
       }
     ],
-    "gap_headline": "family = C dépasse autres valeurs de family (référence) sur 3 années de fabrication : 2024 (×1,6), 2025 (×1,7), 2026 (×2,2). Toutes années confondues, family = C est à ×1,68 de autres valeurs de family à âge égal (écart significatif).",
-    "headline": "family = C dépasse autres valeurs de family (référence) sur 3 années de fabrication : 2024 (×1,6), 2025 (×1,7), 2026 (×2,2). Toutes années confondues, family = C est à ×1,68 de autres valeurs de family à âge égal (écart significatif).",
+    "gap_headline": "Toutes années confondues, family = C est à ×1,68 de autres valeurs de family à âge égal (écart significatif).",
+    "headline": "Toutes années confondues, family = C est à ×1,68 de autres valeurs de family à âge égal (écart significatif).",
     "labels": [
       "family = C",
       "autres valeurs de family"
@@ -1927,9 +1996,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
     "global_ratio": 1.6795952952435158,
     "global_p_value": 1.1299246248593296e-28
   },
-  "warnings": [
-    "family = C dépasse autres valeurs de family (référence) sur 3 années de fabrication : 2024 (×1,6), 2025 (×1,7), 2026 (×2,2). Toutes années confondues, family = C est à ×1,68 de autres valeurs de family à âge égal (écart significatif)."
-  ],
+  "warnings": [],
   "n_rows": 40,
   "truncated": true,
   "columns": [
@@ -2268,7 +2335,10 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 | `months` | integer | 12 | Longueur de la fenêtre, en mois. |
 | `exposure` | string | auto |  |
 | `min_volume` | number | 0 | Volume minimum pour être placé. |
+| `improve` | string / number / array / object / null | None | Simulation : élément(s) de 'by' à améliorer. '753125' ou '753125, 552938' (avec improvement_pct), ou un % par élément : '753125: 30; 552938: 50'. |
+| `improvement_pct` | number / null | None | Simulation : % de retours en moins pour les éléments de improve. |
 | `as_of` | string / null | — | Date de référence ISO (défaut : dernière date des données). |
+| `highlight` | string / number / array / null | None | Élément(s) mis en évidence sur le graphe (ex. le CAI analysé). |
 
 **Appel**
 
@@ -2377,7 +2447,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 
 ### mix_rate
 
-**Effet mix / effet taux (pourquoi le ppM a bougé)** : Décompose l'évolution du ppM global entre deux fenêtres de 12 mois en effet mix (la répartition des ventes a changé vers des segments plus ou moins retournés), effets taux par segment (le ppM d'un segment a changé) et interaction.
+**Effet mix / effet taux (pourquoi le ppM a bougé)** : Décompose l'évolution du ppM global entre deux fenêtres de 12 mois en effet mix (la répartition des ventes a changé vers des segments plus ou moins retournés), effets taux par segment (le ppM d'un segment a changé) et interaction. Avec une colonne propre aux retours (ex. root_cause), donne la contribution de chaque valeur à l'évolution du ppM.
 
 - Tables requises : `returns` ; optionnelles : `sales, production`
 
@@ -2385,10 +2455,11 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 
 | Paramètre | Type | Défaut | Description |
 |---|---|---|---|
-| `by` | string | family | Colonne des segments (famille, dimension…). |
+| `by` | string / null | None | Colonne des segments, obligatoire. Présente aussi dans le dénominateur (ex. 'reference', 'pcp') : effet mix + effet taux. Seulement dans les retours (ex. 'root_cause') : contribution de chaque valeur à l'évolution du ppM. |
 | `ref_quarter` | string / null | — | Trimestre de référence, ex. '2025Q4'. Défaut : dernier trimestre complet. |
 | `months` | integer | 12 | Longueur de la fenêtre, en mois. |
 | `exposure` | string | auto |  |
+| `rate` | string | ppm | 'ppm' : retours ÷ volume des mêmes mois. 'iqle' : retours ÷ moyenne des volumes des 3 dernières fenêtres (définition de l'IQLE / IQLP), comme la KPI iqle. |
 | `as_of` | string / null | — | Date de référence ISO (défaut : dernière date des données). |
 
 **Appel**
@@ -2422,7 +2493,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 ```json
 {
   "kpi": "mix_rate",
-  "label": "Effet mix / effet taux par family — 10/2025 → 09/2026 contre 10/2024 → 09/2025",
+  "label": "Effet mix / effet taux (ppM) par family — 10/2025 → 09/2026 contre 10/2024 → 09/2025",
   "value": 146.8056,
   "unit": "ppM",
   "description": "",
@@ -2430,9 +2501,12 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
     "by": "family",
     "ref_quarter": "2026Q3",
     "months": 12,
-    "exposure": "sales"
+    "exposure": "sales",
+    "rate": 147.7644756164061
   },
   "meta": {
+    "mode": "mix_rate",
+    "rate_label": "ppM",
     "ppm_0": 317.84504365549344,
     "ppm_1": 464.65067395872614,
     "mix_effect": 4.410037010085787,
@@ -2463,9 +2537,9 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
   "rows": [
     {
       "family": "D",
-      "exposure_0": 452478,
+      "exposure_0": 452478.0,
       "returns_0": 265,
-      "exposure_1": 342898,
+      "exposure_1": 342898.0,
       "returns_1": 364,
       "ppm_0": 585.6638,
       "ppm_1": 1061.5402,
@@ -2478,9 +2552,9 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
     },
     {
       "family": "A",
-      "exposure_0": 1479269,
+      "exposure_0": 1479269.0,
       "returns_0": 235,
-      "exposure_1": 1315437,
+      "exposure_1": 1315437.0,
       "returns_1": 337,
       "ppm_0": 158.8622,
       "ppm_1": 256.1886,
@@ -2507,7 +2581,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 |---|---|---|---|
 | `ref_quarter` | string / null | — | Trimestre de référence, ex. '2025Q4'. Défaut : dernier trimestre complet. |
 | `exposure` | string | production |  |
-| `age_months` | integer | 6 | Âge (mois depuis la fabrication) auquel on compare les mois de fabrication. |
+| `age_quarters` | integer | 2 | Âge (trimestres depuis la fabrication) auquel on compare les mois de fabrication. |
 | `min_segment` | integer | 3 | Nombre minimum de mois de chaque côté. |
 | `alpha` | number | 0.01 |  |
 | `as_of` | string / null | — | Date de référence ISO (défaut : dernière date des données). |
@@ -2515,7 +2589,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 **Appel**
 
 ```python
-res = q.production_changepoint(age_months=6)
+res = q.production_changepoint(age_quarters=2)
 ```
 
 **Sortie** : `res.table`
@@ -2536,14 +2610,14 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 ```json
 {
   "kpi": "production_changepoint",
-  "label": "Rupture de production — ppM à 6 mois d'âge par mois de fabrication",
+  "label": "Rupture de production — ppM à 2 trimestres d'âge par mois de fabrication",
   "value": null,
   "unit": "×",
   "description": "",
   "params": {
     "ref_quarter": "2026Q3",
     "exposure": "production",
-    "age_months": 6,
+    "age_quarters": 2,
     "min_segment": 3,
     "alpha": 0.01
   },
@@ -2556,7 +2630,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
     "p_value": 0.8042160459600871,
     "sigma": -0.8567774180090267,
     "direction": null,
-    "headline": "Pas de rupture nette du taux de retour à 6 mois d'âge selon le mois de fabrication."
+    "headline": "Pas de rupture nette du taux de retour à 2 trimestres d'âge selon le mois de fabrication."
   },
   "warnings": [],
   "n_rows": 30,
@@ -2856,6 +2930,7 @@ res = q.chain_ladder()
 | `status` | texte |
 | `sigma` | nombre |
 | `above_reference` | booléen |
+| `finished_above` | booléen |
 
 Valeur clé sur les données d'exemple : `1` cohortes
 
@@ -2893,6 +2968,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
     "above": [
       "2026Q1"
     ],
+    "finished_above": [],
     "headline": "1 cohorte(s) finiraient nettement au-dessus du niveau habituel (479 ppM à 12 trimestres) : 2026Q1 (648 ppM)."
   },
   "warnings": [],
@@ -2910,7 +2986,8 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
     "maturity_pct",
     "status",
     "sigma",
-    "above_reference"
+    "above_reference",
+    "finished_above"
   ],
   "rows": [
     {
@@ -2925,7 +3002,8 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
       "maturity_pct": 100.0,
       "status": "mûre",
       "sigma": 0.0736,
-      "above_reference": false
+      "above_reference": false,
+      "finished_above": false
     },
     {
       "cohort": "2024Q1",
@@ -2939,7 +3017,8 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
       "maturity_pct": 99.2701,
       "status": "projetée",
       "sigma": -0.2091,
-      "above_reference": false
+      "above_reference": false,
+      "finished_above": false
     }
   ]
 }
@@ -3225,7 +3304,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 |---|---|---|---|
 | `by` | string | reference | Colonne qui définit la cible (ex. CAI). |
 | `target` | string / number / array / null | None | Valeur(s) de 'by' étudiée(s). Défaut : la plus retournée. |
-| `within` | string / null | family | Témoin = autres valeurs de 'by' de la même valeur de cette colonne (ex. famille). null : tous les autres retours. |
+| `within` | string / null | None | Colonne de regroupement (ex. 'pcp') : témoin = autres valeurs de 'by' du même groupe. null (défaut) : tous les autres retours. |
 | `criteria` | array / null | None | Critères à étudier. Défaut : toutes les colonnes utiles de la table des retours. |
 | `max_levels` | integer | 30 | Modalités gardées par critère. |
 | `bins` | integer | 5 | Classes pour les critères numériques. |
@@ -3252,7 +3331,7 @@ res = q.criteria_screening()
 | `sigma` | nombre |
 | `n_levels` | nombre |
 
-Valeur clé sur les données d'exemple : `1` critères
+Valeur clé sur les données d'exemple : `2` critères
 
 Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 
@@ -3260,7 +3339,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 {
   "kpi": "criteria_screening",
   "label": "Dive-in — critères qui distinguent reference D004",
-  "value": 1.0,
+  "value": 2.0,
   "unit": "critères",
   "description": "",
   "params": {
@@ -3268,7 +3347,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
     "target": [
       "D004"
     ],
-    "within": "family",
+    "within": null,
     "alpha": 0.01,
     "bins": 5,
     "max_levels": 30
@@ -3278,19 +3357,18 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
       "D004"
     ],
     "target_label": "reference D004",
-    "reference_label": "autres reference de family D",
-    "within_values": [
-      "D"
-    ],
+    "reference_label": "autres reference",
+    "within_values": null,
     "n_target": 116.0,
-    "n_reference": 670.0,
+    "n_reference": 3264.0,
     "significant": [
+      "family",
       "site"
     ],
-    "headline": "1 critère(s) sur 8 distinguent les retours de reference D004 de ceux des autres reference de family D : site (US-GVL : 32 % contre 13 %)."
+    "headline": "2 critère(s) sur 9 distinguent les retours de reference D004 de ceux des autres reference : family (D : 100 % contre 21 %); site (US-GVL : 32 % contre 15 %)."
   },
   "warnings": [],
-  "n_rows": 8,
+  "n_rows": 9,
   "truncated": true,
   "columns": [
     "criterion",
@@ -3306,27 +3384,27 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
   ],
   "rows": [
     {
+      "criterion": "family",
+      "cramer_v": 0.3425,
+      "p_value": 0.0,
+      "significant": true,
+      "top_modality": "D",
+      "share_target": 1.0,
+      "share_reference": 0.2053,
+      "lift": 4.8716,
+      "sigma": 8.0,
+      "n_levels": 4
+    },
+    {
       "criterion": "site",
-      "cramer_v": 0.2291,
+      "cramer_v": 0.1052,
       "p_value": 0.0,
       "significant": true,
       "top_modality": "US-GVL",
       "share_target": 0.319,
-      "share_reference": 0.1328,
-      "lift": 2.4012,
-      "sigma": 4.0972,
-      "n_levels": 5
-    },
-    {
-      "criterion": "machine",
-      "cramer_v": 0.0946,
-      "p_value": 0.1343,
-      "significant": false,
-      "top_modality": "M3",
-      "share_target": 0.3017,
-      "share_reference": 0.2388,
-      "lift": 1.2635,
-      "sigma": 1.1488,
+      "share_reference": 0.1501,
+      "lift": 2.1247,
+      "sigma": 3.9188,
       "n_levels": 5
     }
   ]
@@ -3345,7 +3423,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 |---|---|---|---|
 | `by` | string | reference | Colonne qui définit la cible (ex. CAI). |
 | `target` | string / number / array / null | None | Valeur(s) de 'by' étudiée(s). Défaut : la plus retournée. |
-| `within` | string / null | family | Témoin = autres valeurs de 'by' de la même valeur de cette colonne (ex. famille). null : tous les autres retours. |
+| `within` | string / null | None | Colonne de regroupement (ex. 'pcp') : témoin = autres valeurs de 'by' du même groupe. null (défaut) : tous les autres retours. |
 | `criteria` | array / null | None | Critères à étudier. Défaut : toutes les colonnes utiles de la table des retours. |
 | `max_levels` | integer | 30 | Modalités gardées par critère. |
 | `bins` | integer | 5 | Classes pour les critères numériques. |
@@ -3377,7 +3455,7 @@ res = q.influential_strata()
 | `sigma` | nombre |
 | `score` | nombre |
 
-Valeur clé sur les données d'exemple : `1` strates
+Valeur clé sur les données d'exemple : `6` strates
 
 Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 
@@ -3385,7 +3463,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 {
   "kpi": "influential_strata",
   "label": "Dive-in — strates influentes de reference D004",
-  "value": 1.0,
+  "value": 6.0,
   "unit": "strates",
   "description": "",
   "params": {
@@ -3393,7 +3471,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
     "target": [
       "D004"
     ],
-    "within": "family",
+    "within": null,
     "max_criteria": 6,
     "redundancy": 0.6,
     "min_share": 0.1,
@@ -3404,19 +3482,18 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
       "D004"
     ],
     "target_label": "reference D004",
-    "reference_label": "autres reference de family D",
-    "within_values": [
-      "D"
-    ],
+    "reference_label": "autres reference",
+    "within_values": null,
     "criteria": [
+      "family",
       "site"
     ],
     "represented": {},
-    "headline": "« site = US-GVL » concentre 32 % des retours de reference D004 contre 13,3 % pour les autres reference de family D (×2,4)."
+    "headline": "« family = D » concentre 100 % des retours de reference D004 contre 20,5 % pour les autres reference (×4,9)."
   },
   "warnings": [],
-  "n_rows": 1,
-  "truncated": false,
+  "n_rows": 6,
+  "truncated": true,
   "columns": [
     "strata",
     "criterion_1",
@@ -3432,17 +3509,30 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
   ],
   "rows": [
     {
-      "strata": "site = US-GVL",
-      "criterion_1": "site",
-      "value_1": "US-GVL",
+      "strata": "family = D",
+      "criterion_1": "family",
+      "value_1": "D",
       "criterion_2": null,
       "value_2": null,
+      "n_target": 116.0,
+      "share_target": 1.0,
+      "share_reference": 0.2053,
+      "lift": 4.8716,
+      "sigma": 8.0,
+      "score": 1.5834
+    },
+    {
+      "strata": "family = D × site = US-GVL",
+      "criterion_1": "family",
+      "value_1": "D",
+      "criterion_2": "site",
+      "value_2": "US-GVL",
       "n_target": 37.0,
       "share_target": 0.319,
-      "share_reference": 0.1328,
-      "lift": 2.4012,
-      "sigma": 4.0972,
-      "score": 0.2794
+      "share_reference": 0.0273,
+      "lift": 11.6978,
+      "sigma": 8.0,
+      "score": 0.7845
     }
   ]
 }
@@ -3461,7 +3551,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 | `criteria` | array / null | None | Critères à étudier. Défaut : toutes les colonnes utiles de la table des retours. |
 | `by` | string / null | None | Avec 'target' : limite aux critères qui distinguent la cible. |
 | `target` | string / number / array / null | None | Valeur(s) de 'by' étudiée(s). Défaut : la plus retournée. |
-| `within` | string / null | family | Témoin = autres valeurs de 'by' de la même valeur de cette colonne (ex. famille). null : tous les autres retours. |
+| `within` | string / null | None | Colonne de regroupement (ex. 'pcp') : témoin = autres valeurs de 'by' du même groupe. null (défaut) : tous les autres retours. |
 | `max_criteria` | integer | 20 |  |
 | `threshold` | number | 0.6 | V au-delà duquel deux critères sont liés. |
 | `max_levels` | integer | 30 | Modalités gardées par critère. |
@@ -3572,7 +3662,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 |---|---|---|---|
 | `by` | string | reference | Colonne qui définit la cible (ex. CAI). |
 | `target` | string / number / array / null | None | Valeur(s) de 'by' étudiée(s). Défaut : la plus retournée. |
-| `within` | string / null | family | Témoin = autres valeurs de 'by' de la même valeur de cette colonne (ex. famille). null : tous les autres retours. |
+| `within` | string / null | None | Colonne de regroupement (ex. 'pcp') : témoin = autres valeurs de 'by' du même groupe. null (défaut) : tous les autres retours. |
 | `criteria` | array / null | None | Critères à étudier. Défaut : toutes les colonnes utiles de la table des retours. |
 | `max_levels` | integer | 30 | Modalités gardées par critère. |
 | `bins` | integer | 5 | Classes pour les critères numériques. |
@@ -3597,7 +3687,7 @@ res = q.returns_flow()
 | `returns` | nombre |
 | `highlighted` | booléen |
 
-Valeur clé sur les données d'exemple : `5.172` %
+Valeur clé sur les données d'exemple : `12.07` %
 
 Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 
@@ -3605,7 +3695,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 {
   "kpi": "returns_flow",
   "label": "Dive-in — parcours des retours de reference D004",
-  "value": 5.1724,
+  "value": 12.069,
   "unit": "%",
   "description": "",
   "params": {
@@ -3613,12 +3703,12 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
     "target": [
       "D004"
     ],
-    "within": "family",
+    "within": null,
     "steps": [
+      "family",
       "site",
       "machine",
-      "severity",
-      "root_cause"
+      "severity"
     ],
     "top": 5,
     "min_lift": 1.5
@@ -3628,56 +3718,50 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
       "D004"
     ],
     "target_label": "reference D004",
-    "reference_label": "autres reference de family D",
-    "within_values": [
-      "D"
-    ],
+    "reference_label": "autres reference",
+    "within_values": null,
     "steps": [
+      "family",
       "site",
       "machine",
-      "severity",
-      "root_cause"
+      "severity"
     ],
     "lifts": {
-      "site": {
-        "BR-RES": 0.9626436781609197,
-        "CN-SHY": 0.935526954832443,
-        "ES-VIT": 1.3912660458092123,
-        "FR-CLF": 0.38222616632860046,
-        "US-GVL": 2.401201084850833
-      },
-      "machine": {
-        "(non renseigné)": 1.1551724137931036,
-        "M1": 0.47690604239164824,
-        "M2": 0.9259015530402738,
-        "M3": 1.2634698275862069,
-        "M4": 0.9901477832512315
-      },
-      "severity": {
-        "1": 1.1424782114437289,
-        "2": 0.7633297888500684,
-        "3": 1.0501567398119123,
+      "family": {
+        "D": 4.871641791044777,
         "autres": 0.0
       },
-      "root_cause": {
-        "(non renseigné)": 0.9417166416791605,
-        "CONTAMINATION": 0.9156854499579479,
-        "EPAISSEUR": 1.3555594651653764,
-        "NON-DETECTE": 0.9351395730706075,
-        "SOUS-CUISSON": 0.8703353802550778,
-        "autres": 0.9713949843260189
+      "site": {
+        "BR-RES": 0.49020785774360204,
+        "CN-SHY": 1.0822281167108754,
+        "ES-VIT": 1.2547996272134203,
+        "FR-CLF": 0.44080309714594396,
+        "US-GVL": 2.1247009148486984
+      },
+      "machine": {
+        "(non renseigné)": 1.1679895901106052,
+        "M1": 0.4299514079971899,
+        "M2": 1.0187871581450654,
+        "M3": 1.3380809595202399,
+        "M4": 0.8980190755685987
+      },
+      "severity": {
+        "1": 1.1156007899134133,
+        "2": 0.7852445870088213,
+        "3": 1.1127995324371713,
+        "autres": 0.0
       }
     },
     "main_path": [
+      "D",
       "CN-SHY",
       "M3",
-      "1",
-      "autres"
+      "1"
     ],
-    "headline": "Chemin principal des retours de reference D004 : CN-SHY → M3 → 1 → autres (5 % des retours)."
+    "headline": "Chemin principal des retours de reference D004 : D → CN-SHY → M3 → 1 (12 % des retours)."
   },
   "warnings": [],
-  "n_rows": 51,
+  "n_rows": 38,
   "truncated": true,
   "columns": [
     "step_from",
@@ -3689,20 +3773,409 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
   ],
   "rows": [
     {
-      "step_from": "site",
-      "value_from": "CN-SHY",
-      "step_to": "machine",
-      "value_to": "M3",
-      "returns": 17.0,
-      "highlighted": false
+      "step_from": "family",
+      "value_from": "D",
+      "step_to": "site",
+      "value_to": "US-GVL",
+      "returns": 37.0,
+      "highlighted": true
     },
     {
-      "step_from": "site",
-      "value_from": "ES-VIT",
-      "step_to": "machine",
-      "value_to": "M4",
-      "returns": 13.0,
+      "step_from": "family",
+      "value_from": "D",
+      "step_to": "site",
+      "value_to": "ES-VIT",
+      "returns": 33.0,
       "highlighted": false
+    }
+  ]
+}
+```
+
+### cgl_completion
+
+**Remplissage des codes CGL / MACRO** : Part des retours qui ont un code CGL, seulement un code MACRO, ou aucun ; et part des retours retrouvés dans la production par CGL (code + usine). Seuls ces retours exploitables entrent dans les ppM par CGL et par matière.
+
+- Tables requises : `returns, cgl_production`
+
+**Paramètres**
+
+| Paramètre | Type | Défaut | Description |
+|---|---|---|---|
+| `by` | string / null | None | Colonne de regroupement (ex. 'site'). Défaut : par période de retour. |
+| `freq` | string | Q | Période de retour quand by est vide (M, Q, Y). |
+| `plant` | string | site | Colonne des retours qui porte l'usine de fabrication (rapprochée de l'usine de cgl_production). |
+
+**Appel**
+
+```python
+res = q.cgl_completion()
+```
+
+**Sortie** : `res.table`
+
+| Colonne | Type |
+|---|---|
+| `period` | texte |
+| `returns` | nombre |
+| `with_cgl` | nombre |
+| `macro_only` | nombre |
+| `no_code` | nombre |
+| `found` | nombre |
+| `found_month` | nombre |
+| `pct_with_cgl` | nombre |
+| `pct_macro_only` | nombre |
+| `pct_no_code` | nombre |
+| `pct_found` | nombre |
+| `pct_found_month` | nombre |
+
+Valeur clé sur les données d'exemple : `72.37` % exploitables
+
+Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
+
+```json
+{
+  "kpi": "cgl_completion",
+  "label": "Remplissage des codes CGL / MACRO",
+  "value": 72.3677,
+  "unit": "% exploitables",
+  "description": "",
+  "params": {
+    "by": null,
+    "freq": "Q",
+    "plant": "site"
+  },
+  "meta": {
+    "totals": {
+      "returns": 7180.0,
+      "with_cgl": 4237.0,
+      "macro_only": 1502.0,
+      "no_code": 1441.0,
+      "found": 5196.0,
+      "found_month": 5196.0
+    },
+    "pct": {
+      "with_cgl": 59.01114206128134,
+      "macro_only": 20.919220055710305,
+      "no_code": 20.069637883008358,
+      "found": 72.36768802228413,
+      "found_month": 72.36768802228413
+    },
+    "headline": "Sur 7 180 retours : 59 % ont un CGL, 21 % seulement un MACRO, 20 % aucun code. 72 % sont retrouvés dans la production par CGL (code + usine) : les ppM par CGL et par matière portent sur ces 72 % des retours."
+  },
+  "warnings": [],
+  "n_rows": 13,
+  "truncated": true,
+  "columns": [
+    "period",
+    "returns",
+    "with_cgl",
+    "macro_only",
+    "no_code",
+    "found",
+    "found_month",
+    "pct_with_cgl",
+    "pct_macro_only",
+    "pct_no_code",
+    "pct_found",
+    "pct_found_month"
+  ],
+  "rows": [
+    {
+      "period": "2023Q4",
+      "returns": 24,
+      "with_cgl": 13,
+      "macro_only": 4,
+      "no_code": 7,
+      "found": 13,
+      "found_month": 13,
+      "pct_with_cgl": 54.1667,
+      "pct_macro_only": 16.6667,
+      "pct_no_code": 29.1667,
+      "pct_found": 54.1667,
+      "pct_found_month": 54.1667
+    },
+    {
+      "period": "2024Q1",
+      "returns": 202,
+      "with_cgl": 125,
+      "macro_only": 43,
+      "no_code": 34,
+      "found": 153,
+      "found_month": 153,
+      "pct_with_cgl": 61.8812,
+      "pct_macro_only": 21.2871,
+      "pct_no_code": 16.8317,
+      "pct_found": 75.7426,
+      "pct_found_month": 75.7426
+    }
+  ]
+}
+```
+
+### cgl_production_check
+
+**Production par CGL comparée à la production classique** : Compare la production par CGL (PROD_CGL) à la production classique (F_PRODUCTION), sommées par CAI × usine × mois : écart mois par mois, ou par CAI × usine. Montre si les deux dénominateurs sont proches ou s'il y a de vrais écarts (CAI absent d'une table, volumes différents).
+
+- Tables requises : `cgl_production, production`
+
+**Paramètres**
+
+| Paramètre | Type | Défaut | Description |
+|---|---|---|---|
+| `by` | string / array / null | None | Null : écart mois par mois. Sinon colonnes de regroupement, ex. ['reference', 'site'] (écart total sur la fenêtre par CAI × usine). |
+| `months` | integer | 36 | Fenêtre, en mois. |
+| `tolerance_pct` | number | 10 | Écart (en %) au-delà duquel un groupe est signalé. |
+| `as_of` | string / null | — | Date de référence ISO (défaut : dernière date des données). |
+
+**Appel**
+
+```python
+res = q.cgl_production_check()
+```
+
+**Sortie** : `res.table`
+
+| Colonne | Type |
+|---|---|
+| `month` | date |
+| `prod_cgl` | nombre |
+| `production` | nombre |
+| `gap` | nombre |
+| `gap_pct` | nombre |
+
+Valeur clé sur les données d'exemple : `-11.13` %
+
+Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
+
+```json
+{
+  "kpi": "cgl_production_check",
+  "label": "PROD_CGL comparée à F_PRODUCTION",
+  "value": -11.1297,
+  "unit": "%",
+  "description": "",
+  "params": {
+    "by": null,
+    "months": 36,
+    "tolerance_pct": 10
+  },
+  "meta": {
+    "gap_pct": -11.129675407006948,
+    "prod_cgl": 16149231.0,
+    "production": 18171680.0,
+    "coverage_pct": 87.90929072050575,
+    "cgl_only_pct": 0.0,
+    "top_gaps": [
+      {
+        "reference": "000119",
+        "site": "B2",
+        "prod_cgl": 0.0,
+        "production": 1174902.0,
+        "gap_pct": -100.0
+      },
+      {
+        "reference": "000119",
+        "site": "A1",
+        "prod_cgl": 0.0,
+        "production": 1022183.0,
+        "gap_pct": -100.0
+      },
+      {
+        "reference": "000101",
+        "site": "A1",
+        "prod_cgl": 407928.0,
+        "production": 313793.0,
+        "gap_pct": 29.999075823871152
+      },
+      {
+        "reference": "000101",
+        "site": "B2",
+        "prod_cgl": 340342.0,
+        "production": 261803.0,
+        "gap_pct": 29.99927426347292
+      },
+      {
+        "reference": "000107",
+        "site": "B2",
+        "prod_cgl": 392853.0,
+        "production": 389721.0,
+        "gap_pct": 0.8036518432417037
+      }
+    ],
+    "keys": [
+      "reference",
+      "site"
+    ],
+    "window": "2023-12 → 2026-11",
+    "headline": "Sur 36 mois à fin 2026-11, PROD_CGL = 16 149 231 pneus contre 18 171 680 pour F_PRODUCTION (-11,1 %). 88 % du volume F_PRODUCTION a son reference × site dans PROD_CGL ; 0 % du volume PROD_CGL n'existe pas dans F_PRODUCTION."
+  },
+  "warnings": [],
+  "n_rows": 36,
+  "truncated": true,
+  "columns": [
+    "month",
+    "prod_cgl",
+    "production",
+    "gap",
+    "gap_pct"
+  ],
+  "rows": [
+    {
+      "month": "2023-12-01T00:00:00.000",
+      "prod_cgl": 448515.0,
+      "production": 504555.0,
+      "gap": -56040.0,
+      "gap_pct": -11.1068
+    },
+    {
+      "month": "2024-01-01T00:00:00.000",
+      "prod_cgl": 448469.0,
+      "production": 504794.0,
+      "gap": -56325.0,
+      "gap_pct": -11.158
+    }
+  ]
+}
+```
+
+### cgl_materials
+
+**ppM par matière, comparé aux autres matières du composant** : Pour chaque type de composant, compare les matières utilisées : retours des CGL qui utilisent la matière ÷ leur production (PROD_CGL) sur 12 mois, contre le ppM de toutes les matières du même composant (funnel, test exact de Poisson). Association, pas cause : un retour compte pour toutes les matières de son CGL.
+
+- Tables requises : `returns, cgl_production, cgl_components`
+
+**Paramètres**
+
+| Paramètre | Type | Défaut | Description |
+|---|---|---|---|
+| `component` | string / array / null | None | Type(s) de composant à garder. Défaut : tous. |
+| `ref_quarter` | string / null | — | Trimestre de référence, ex. '2025Q4'. |
+| `months` | integer | 12 | Fenêtre, en mois. |
+| `min_volume` | number | 0 | Production minimale d'une matière. |
+| `plant` | string | site | Colonne des retours qui porte l'usine de fabrication (rapprochée de l'usine de cgl_production). |
+| `as_of` | string / null | — | Date de référence ISO (défaut : dernière date des données). |
+
+**Appel**
+
+```python
+res = q.cgl_materials()
+```
+
+**Sortie** : `res.table`
+
+| Colonne | Type |
+|---|---|
+| `component` | texte |
+| `material` | texte |
+| `n_cgl` | nombre |
+| `volume` | nombre |
+| `share_volume` | nombre |
+| `returns` | nombre |
+| `ppm` | nombre |
+| `component_ppm` | nombre |
+| `ratio` | nombre |
+| `expected` | nombre |
+| `sigma` | nombre |
+| `p_value` | nombre |
+| `lower_95` | nombre |
+| `upper_95` | nombre |
+| `lower_998` | nombre |
+| `upper_998` | nombre |
+| `status` | texte |
+
+Valeur clé sur les données d'exemple : `2` matières
+
+Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
+
+```json
+{
+  "kpi": "cgl_materials",
+  "label": "ppM par matière et composant — 12 mois à fin 2026Q3",
+  "value": 2.0,
+  "unit": "matières",
+  "description": "",
+  "params": {
+    "component": null,
+    "ref_quarter": "2026Q3",
+    "months": 12,
+    "plant": "site"
+  },
+  "meta": {
+    "used_pct": 72.36768802228413,
+    "flagged": [
+      {
+        "component": "BANDE",
+        "material": "G4"
+      },
+      {
+        "component": "FLANC",
+        "material": "F1"
+      }
+    ],
+    "n_components": 4,
+    "headline": "2 matière(s) au-dessus de la limite 99,8 % de leur composant : G4 dans BANDE (×2,1, 8,0σ), F1 dans FLANC (×1,1, 3,4σ). Calcul sur 72 % des retours (code CGL ou MACRO retrouvé dans la production) ; une matière est associée aux retours, pas forcément leur cause."
+  },
+  "warnings": [],
+  "n_rows": 10,
+  "truncated": true,
+  "columns": [
+    "component",
+    "material",
+    "n_cgl",
+    "volume",
+    "share_volume",
+    "returns",
+    "ppm",
+    "component_ppm",
+    "ratio",
+    "expected",
+    "sigma",
+    "p_value",
+    "lower_95",
+    "upper_95",
+    "lower_998",
+    "upper_998",
+    "status"
+  ],
+  "rows": [
+    {
+      "component": "BANDE",
+      "material": "G4",
+      "n_cgl": 27,
+      "volume": 1510177,
+      "share_volume": 28.0504,
+      "returns": 1295,
+      "ppm": 857.5154,
+      "component_ppm": 399.5324,
+      "ratio": 2.1463,
+      "expected": 603.3646,
+      "sigma": 8.0,
+      "p_value": 0.0,
+      "lower_95": 368.1688,
+      "upper_95": 431.7375,
+      "lower_998": 350.2901,
+      "upper_998": 450.9405,
+      "status": "au-dessus 99,8 %"
+    },
+    {
+      "component": "BANDE",
+      "material": "G1",
+      "n_cgl": 23,
+      "volume": 1254981,
+      "share_volume": 23.3103,
+      "returns": 289,
+      "ppm": 230.2824,
+      "component_ppm": 399.5324,
+      "ratio": 0.5764,
+      "expected": 501.4055,
+      "sigma": -8.0,
+      "p_value": 1.0,
+      "lower_95": 364.9458,
+      "upper_95": 435.0663,
+      "lower_998": 345.822,
+      "upper_998": 455.7838,
+      "status": "en dessous"
     }
   ]
 }

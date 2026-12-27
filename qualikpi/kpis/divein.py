@@ -3,8 +3,8 @@ les retours d'un périmètre suspect de ceux de sa référence ?
 
 Principe commun aux quatre analyses
     - **Cible** : les retours du périmètre étudié, ``by`` = ``target`` (par défaut le CAI le plus retourné).
-    - **Témoin** : les retours de la référence. Par défaut les autres valeurs de ``by`` de la même famille
-      (``within="family"``) ; ``within=None`` : tous les autres retours.
+    - **Témoin** : les retours de la référence. Par défaut tous les autres retours (``within=None``) ; avec
+      ``within="pcp"`` (ou toute autre colonne de regroupement), les autres valeurs de ``by`` du même groupe.
     - **Critères** : les colonnes de la table des retours (une colonne = un critère). Par défaut toutes, sauf les
       dates, identifiants, quantités et les colonnes ``by`` / ``within``. Les critères numériques (kilométrage…) sont
       découpés en ``bins`` classes de même effectif sur les retours témoins ; les critères à très nombreuses
@@ -20,7 +20,7 @@ import numpy as np
 import pandas as pd
 from scipy.stats import binom
 
-from .._utils import as_list, qty
+from .._utils import as_list, isin_codes, qty
 from ..registry import kpi
 from ..result import KPIResult
 from ._stats import cramer_v, fr, sigma_from_p
@@ -34,9 +34,9 @@ COMMON_PARAMS = {
     "by": {"type": "string", "default": "reference", "description": "Colonne qui définit la cible (ex. CAI)."},
     "target": {"type": ["string", "number", "array", "null"], "default": None,
                "description": "Valeur(s) de 'by' étudiée(s). Défaut : la plus retournée."},
-    "within": {"type": ["string", "null"], "default": "family",
-               "description": "Témoin = autres valeurs de 'by' de la même valeur de cette colonne (ex. famille). "
-                              "null : tous les autres retours."},
+    "within": {"type": ["string", "null"], "default": None,
+               "description": "Colonne de regroupement (ex. 'pcp') : témoin = autres valeurs de 'by' du même "
+                              "groupe. null (défaut) : tous les autres retours."},
     "criteria": {"type": ["array", "null"], "items": {"type": "string"}, "default": None,
                  "description": "Critères à étudier. Défaut : toutes les colonnes utiles de la table des retours."},
     "max_levels": {"type": "integer", "default": 30, "description": "Modalités gardées par critère."},
@@ -45,7 +45,7 @@ COMMON_PARAMS = {
 
 
 # --------------------------------------------------------------------------- outils communs
-def split_target(returns: pd.DataFrame, by: str = "reference", target=None, within: str | None = "family"):
+def split_target(returns: pd.DataFrame, by: str = "reference", target=None, within: str | None = None):
     """Sépare les retours en cible et témoin.
 
     Retourne ``(cible, témoin, infos)`` ; ``infos`` contient ``target`` (valeurs), ``target_label``,
@@ -56,7 +56,9 @@ def split_target(returns: pd.DataFrame, by: str = "reference", target=None, with
     if target is None:
         target = returns.assign(_q=qty(returns)).groupby(by)["_q"].sum().idxmax()
     tv = as_list(target)
-    tmask = returns[by].isin(tv)
+    tmask = isin_codes(returns[by], tv)
+    if tmask.any() and not returns[by].isin(tv).any():   # cible donnée en nombre : on garde les codes réels
+        tv = sorted(returns.loc[tmask, by].dropna().unique().tolist(), key=str)
     if not tmask.any():
         raise ValueError(f"aucun retour pour {by} = {tv}.")
     label_t = f"{by} {', '.join(map(str, tv))}"
@@ -174,7 +176,7 @@ def _modality_stats(ct: pd.Series, cr: pd.Series, n_t: float, n_r: float) -> pd.
     params={**COMMON_PARAMS, "alpha": {"type": "number", "default": 0.01,
                                        "description": "Seuil, corrigé par le nombre de critères testés."}},
 )
-def criteria_screening(returns, by="reference", target=None, within="family", criteria=None, max_levels=30, bins=5,
+def criteria_screening(returns, by="reference", target=None, within=None, criteria=None, max_levels=30, bins=5,
                        alpha=0.01) -> KPIResult:
     """Classement automatique des critères : lesquels distinguent vraiment les retours de la cible ?
 
@@ -279,7 +281,7 @@ def representatives(R: pd.DataFrame, crits: list[str], redundancy: float = 0.6, 
             "min_lift": {"type": "number", "default": 1.5, "description": "Sur-représentation minimum."},
             "top": {"type": "integer", "default": 10}},
 )
-def influential_strata(returns, by="reference", target=None, within="family", criteria=None, max_levels=30, bins=5,
+def influential_strata(returns, by="reference", target=None, within=None, criteria=None, max_levels=30, bins=5,
                        max_criteria=6, redundancy=0.6, min_share=0.1, min_lift=1.5, top=10) -> KPIResult:
     """Strates influentes : quelle combinaison de critères concentre le problème ?
 
@@ -376,7 +378,7 @@ def influential_strata(returns, by="reference", target=None, within="family", cr
             "threshold": {"type": "number", "default": 0.6, "description": "V au-delà duquel deux critères sont liés."},
             "max_levels": COMMON_PARAMS["max_levels"], "bins": COMMON_PARAMS["bins"]},
 )
-def criteria_correlation(returns, criteria=None, by=None, target=None, within="family", max_criteria=20,
+def criteria_correlation(returns, criteria=None, by=None, target=None, within=None, max_criteria=20,
                          threshold=0.6, max_levels=30, bins=5) -> KPIResult:
     """Corrélations entre critères : lesquels sont redondants ?
 
@@ -451,7 +453,7 @@ def criteria_correlation(returns, criteria=None, by=None, target=None, within="f
             "min_lift": {"type": "number", "default": 1.5,
                          "description": "Sur-représentation à partir de laquelle une modalité est mise en évidence."}},
 )
-def returns_flow(returns, by="reference", target=None, within="family", criteria=None, max_levels=30, bins=5,
+def returns_flow(returns, by="reference", target=None, within=None, criteria=None, max_levels=30, bins=5,
                  steps=None, top=5, min_lift=1.5) -> KPIResult:
     """Parcours des retours : par quels critères passent les retours de la cible ?
 

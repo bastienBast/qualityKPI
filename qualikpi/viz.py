@@ -111,8 +111,11 @@ def _tev_lines(df: pd.DataFrame, y: str, complete: str, colors: dict, xaxis: str
                 "legendgroup": f"{group}{int(year)}", "showlegend": showlegend and i == 0,
                 "line": {"color": c, "width": width, "dash": dash}, "marker": {"color": c, "size": 5},
                 "opacity": opacity, "xaxis": xaxis, "yaxis": yaxis,
-                "hovertemplate": f"{int(year)}{suffix}<br>âge %{{x}} trim.<br>%{{y:.0f}} ppM"
-                                 + (" (incomplet)" if dash == "dash" else "") + "<extra></extra>",
+                # le 1er point du pointillé est le dernier point complet (jonction) : pas « incomplet »
+                "customdata": ["" if (dash == "solid" or bool(cpl)) else " (incomplet)"
+                               for cpl in part[complete].astype(bool)],
+                "hovertemplate": f"{int(year)}{suffix}<br>âge %{{x}} trim.<br>%{{y:.0f}} ppM%{{customdata}}"
+                                 "<extra></extra>",
             })
     return traces
 
@@ -125,14 +128,72 @@ def _tev_layout(layout: dict) -> dict:
     return layout
 
 
+def _rgba(hex_color: str, alpha: float) -> str:
+    h = hex_color.lstrip("#")
+    return f"rgba({int(h[0:2], 16)},{int(h[2:4], 16)},{int(h[4:6], 16)},{alpha})"
+
+
+def _tev_projection(df: pd.DataFrame, colors: dict, spec: dict) -> tuple[list[dict], list[dict], list[dict]]:
+    """Projection TEV : bande d'incertitude transparente + pointillés par année, étiquette en fin de courbe."""
+    traces, annotations, shapes = [], [], []
+    p = df[df["proj_ppm"].notna()].sort_values(["cohort_year", "age"])
+    for year, g in p.groupby("cohort_year", sort=True):
+        c = colors.get(int(year), "#6b7280")
+        scen = "scenario" in g.columns and bool(g["scenario"].fillna(False).any())
+        nom = f"{int(year)} (scénario)" if scen else f"{int(year)}"
+        ages, lo, hi, v = _col(g, "age"), _col(g, "proj_low"), _col(g, "proj_high"), _col(g, "proj_ppm")
+        traces.append({"type": "scatter", "mode": "lines", "x": ages + ages[::-1], "y": hi + lo[::-1],
+                       "fill": "toself",
+                       "fillcolor": _rgba(c, 0.14), "line": {"width": 0}, "hoverinfo": "skip",
+                       "legendgroup": str(int(year)), "showlegend": False, "name": f"{int(year)} intervalle"})
+        traces.append({"type": "scatter", "mode": "lines", "x": ages, "y": v, "name": f"{nom} projeté",
+                       "legendgroup": str(int(year)), "showlegend": scen,
+                       "line": {"color": c, "width": 2, "dash": "dash" if scen else "dot"},
+                       "customdata": [[a, b] for a, b in zip(lo, hi)],
+                       "hovertemplate": f"{nom} — projeté<br>âge %{{x}} trim.<br>%{{y:.0f}} ppM "
+                                        "[%{customdata[0]:.0f} – %{customdata[1]:.0f}]<extra></extra>"})
+        annotations.append({"x": ages[-1], "y": v[-1], "xref": "x", "yref": "y", "showarrow": False,
+                            "xanchor": "left", "xshift": 6, "font": {"size": 11, "color": c},
+                            "text": f"<b>{nom}</b> ≈ {v[-1]:,.0f} [{lo[-1]:,.0f}–{hi[-1]:,.0f}]"
+                                    .replace(",", " ")})
+    # étiquettes de fin trop proches : décalées verticalement pour rester lisibles
+    if annotations:
+        haut = max(float(np.nanmax(p["proj_high"])), float(np.nanmax(df["cum_ppm"])) if "cum_ppm" in df else 0)
+        ecart_min = 0.05 * (haut or 1)
+        precedent = None
+        for i, ann in enumerate(sorted(annotations, key=lambda a: a["y"])):
+            if precedent is not None and ann["y"] - precedent["y"] < ecart_min:
+                ann["yshift"] = precedent.get("yshift", 0) + 15
+            precedent = ann
+    for name, style in (("projection", {"dash": "dot", "width": 2}),):
+        traces.append({"type": "scatter", "mode": "lines", "x": [None], "y": [None], "legendrank": 2000,
+                       "name": "projection (bande : 90 %)", "line": {"color": "#6b7280", **style},
+                       "hoverinfo": "skip"})
+    h = spec.get("horizon")
+    if h is not None:
+        shapes.append({"type": "line", "xref": "x", "yref": "paper", "x0": h, "x1": h, "y0": 0, "y1": 1,
+                       "line": {"color": "#9ca3af", "width": 1, "dash": "dash"}})
+        annotations.append({"x": h, "y": 1.02, "xref": "x", "yref": "paper", "showarrow": False,
+                            "text": f"maturité : {h} trim.", "font": {"size": 11, "color": "#6b7280"}})
+    return traces, annotations, shapes
+
+
 def _tev_single(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
     colors = _year_colors(df["cohort_year"])
     traces = _tev_lines(df, spec.get("y", "cum_ppm"), "complete", colors, markers=True)
     annotations, marker = highlight_items(spec.get("highlights") or [], lambda g: colors.get(int(g)))
     if marker:
         traces.append(marker)
+    layout = _tev_layout(layout)
+    if spec.get("projection") and "proj_ppm" in df.columns:
+        pt, pa, ps = _tev_projection(df, colors, spec)
+        traces = pt + traces                         # bandes sous les courbes observées
+        annotations = (annotations or []) + pa
+        layout["shapes"] = ps
+        layout["margin"]["r"] = max(layout["margin"].get("r", 0), 230)
+    if annotations:
         layout["annotations"] = annotations
-    return {"data": traces, "layout": _tev_layout(layout)}
+    return {"data": traces, "layout": layout}
 
 
 def _gap_highlights(spec: dict, xref: str = "x", yref: str = "y") -> list[dict]:
@@ -208,7 +269,7 @@ def _tev_map(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
     for i, y in enumerate(years):
         for j, a in enumerate(ages):
             v = gap.iloc[i, j]
-            if isinstance(v, (bool, np.bool_)) and v:
+            if spec.get("drift", True) and isinstance(v, (bool, np.bool_)) and v:
                 shapes.append({"type": "rect", "xref": "x", "yref": "y", "x0": a - 0.5, "x1": a + 0.5,
                                "y0": y - 0.5, "y1": y + 0.5, "line": {"color": "#111827", "width": 2.5}})
     layout["xaxis"].update({"title": {"text": "Âge (trimestres)"}, "dtick": 1, "gridcolor": "white"})
@@ -230,8 +291,41 @@ def _tev_figure(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
             "tev_map": _tev_map}[kind](df, spec, layout)
 
 
+def _codes_numeriques(valeurs) -> bool:
+    """Valeurs toutes en texte fait de chiffres (CAI '753125', pays '001'…) : Plotly les prendrait pour des nombres."""
+    vals = [v for v in (valeurs or []) if v is not None]
+    return bool(vals) and all(isinstance(v, str) and v.strip().isdigit() for v in vals)
+
+
+def axes_codes_en_categories(fig: dict) -> dict:
+    """Force un axe en catégories quand ses valeurs sont des codes faits de chiffres (ex. CAI '753125').
+
+    Sans cela Plotly les lit comme des nombres : axe 600k…900k, barres placées à leur « valeur » au lieu d'une
+    barre par code. Les axes déjà typés (log, date…) ne sont pas touchés.
+    """
+    layout = fig.setdefault("layout", {})
+    for tr in fig.get("data", []):
+        if tr.get("type") in ("table", "sankey", "pie"):
+            continue
+        for lettre in ("x", "y"):
+            if _codes_numeriques(tr.get(lettre)):
+                ref = tr.get(f"{lettre}axis", lettre)
+                cle = f"{lettre}axis" + ref[1:]
+                axe = layout.setdefault(cle, {})
+                if not axe.get("type"):
+                    axe["type"] = "category"
+    return fig
+
+
 def figure_dict(df: pd.DataFrame, spec: dict) -> dict:
-    """Transforme un tableau + une spec (kind, x, y, color, title...) en figure Plotly (dict)."""
+    """Transforme un tableau + une spec (kind, x, y, color, title...) en figure Plotly (dict).
+
+    Les codes faits de chiffres (CAI, pays…) sont toujours affichés comme des catégories, pas des nombres.
+    """
+    return axes_codes_en_categories(_figure_dict(df, spec))
+
+
+def _figure_dict(df: pd.DataFrame, spec: dict) -> dict:
     kind = spec.get("kind", "table")
     title = spec.get("title", "")
     raw = df

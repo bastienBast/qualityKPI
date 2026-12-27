@@ -69,12 +69,14 @@ res.to_markdown()      # texte pour un LLM ou un mail
 
 | Table | Obligatoire | Utile |
 |---|---|---|
-| `returns` | `return_date` | `prod_date`, `lot_id`, `site`, `reference`, `family`, `market`, `step`, `machine`, `root_cause`, `no_fault_found`, `cost`, `closed_date`, `detection_date`, `severity`, `quantity` |
-| `production` | `prod_date`, `quantity` | `lot_id`, `site`, `reference`, `family`, `step`, `machine` |
+| `returns` | `return_date` | `prod_date`, `lot_id`, `site`, `reference`, `family`, `market`, `step`, `machine`, `root_cause`, `no_fault_found`, `cost`, `closed_date`, `detection_date`, `severity`, `quantity`, `cgl`, `macro_cgl` |
+| `production` | `prod_date`, `quantity` | `lot_id`, `site`, `reference`, `family`, `step`, `machine`, `cgl` |
 | `sales` | `quantity` | `period`, `market`, `family`, `reference`, `revenue` |
 | `actions` | `action_id`, `root_cause`, `action_date` | périmètre : `site`, `reference`, `family`, `step`, `machine` (vide = toutes) |
 | `deployments` | `action_id`, `site` | `deployment_date`, `target` |
 | `alerts` | `alert_date` | `confirmed`, `source`, `site` |
+| `cgl_production` | `prod_date`, `cgl`, `quantity` | `site`, `reference` (production par code CGL, ex. BI1_F_PROD_CGL) |
+| `cgl_components` | `cgl`, `component`, `material` | `post` (nomenclature d'un CGL, ex. BI1_R_CGL_COMPONENT) |
 
 Les dates sont converties automatiquement. Les booléens acceptent `1/0`, `OUI/NON`, `Y/N` et `True/False`. Le mapping peut être stocké en JSON, par exemple dans une variable de projet Dataiku `qualikpi_mapping`.
 
@@ -88,7 +90,7 @@ Les dates sont converties automatiquement. Les booléens acceptent `1/0`, `OUI/N
 | `detection_delay` | Temps entre la fabrication et la détection d'un lot | `q.detection_delay(by="site", min_returns=2)` |
 | `latent_exposure` | Unités encore sur le terrain issues de groupes **statistiquement** suspects (test de Poisson), retours futurs attendus et coût à risque | `q.latent_exposure(level=["site","machine"], weibull="auto", unit_cost=120)` |
 | `cohort_curves` | PPM cumulé selon l'âge, par cohorte de production | `q.cohort_curves(cohort_freq="Q", last_n_cohorts=8)` |
-| `maturity_projection` | PPM final projeté de chaque cohorte (loi de Weibull) | `q.maturity_projection(maturity=36)` |
+| `maturity_projection` | PPM final projeté de chaque cohorte (loi de Weibull) | `q.maturity_projection(maturity_quarters="auto")` |
 | `causal_resolution_rate` | Part des retours rattachés à chaque niveau de traçabilité | `q.causal_resolution_rate(levels=["step","machine","lot_id"])` |
 | `nff_rate` | Taux « sans défaut constaté » | `q.nff_rate(by="market")` |
 | `recurrence_rate` | Récidive d'une cause sur des pièces fabriquées **après** l'action corrective | `q.recurrence_rate(window_days=180)` |
@@ -101,9 +103,12 @@ Les dates sont converties automatiquement. Les booléens acceptent `1/0`, `OUI/N
 | `law_l` | **Loi L** : distance de chaque groupe à la droite (retour moyen, ppM moyen), FctL = distance / σL et rang | `q.law_l(by="reference", sales_threshold=1000)` |
 | `tev` | **TEV** : ppM cumulé par âge (trimestres) et année de fabrication, retours complets / incomplets ; option `drift=True` : bulle sur les années qui dérivent | `q.tev(ref_quarter="2025Q4", drift=True)` |
 | `tev_compare` | Compare le TEV d'un périmètre A à celui d'une référence B (par défaut le reste) et signale les années où A est nettement plus haut | `q.tev_compare(by="reference", a="123456")` |
+| `cgl_completion` | Remplissage des codes CGL / MACRO des retours et part des retours **exploitables** (code + usine retrouvés dans la production par CGL) | `q.cgl_completion(by="site")` |
+| `cgl_production_check` | Production par CGL (PROD_CGL) comparée à la production classique (F_PRODUCTION), mois par mois ou par CAI × usine | `q.cgl_production_check(by=["reference", "site"])` |
+| `cgl_materials` | ppM par matière, comparé aux autres matières du même composant (funnel) ; carte des matières et treemap | `q.cgl_materials(component="BANDE")` |
 | `funnel` | Funnel plot : ppM de chaque groupe selon son volume, avec les limites 95 % / 99,8 % ; signale les vrais écarts sans fausse alerte sur les petits volumes | `q.funnel(by="reference")` |
 | `mix_rate` | Décompose l'évolution du ppM global en effet mix (répartition des ventes) et effets taux par segment | `q.mix_rate(by="family")` |
-| `production_changepoint` | Mois de fabrication à partir duquel le taux de retour (à âge égal) a changé | `q.production_changepoint(age_months=6)` |
+| `production_changepoint` | Mois de fabrication à partir duquel le taux de retour (à âge égal) a changé | `q.production_changepoint(age_quarters=2)` |
 | `cusum` | Détection précoce d'une hausse durable du taux (CUSUM de Poisson, seuil calibré par simulation) | `q.cusum(reference_ppm=95)` |
 | `anomaly_matrix` | Cases ligne × colonne (CAI × zone) qui retournent plus que prévu par le niveau du CAI et de la zone | `q.anomaly_matrix(rows="reference", cols="market")` |
 | `chain_ladder` | Projection du ppM final des cohortes récentes (triangle de développement, intervalle 90 %) | `q.chain_ladder(horizon=12)` |
@@ -204,8 +209,9 @@ Exemple complet : `examples/exemple_analyses.py`.
 
 La table des retours peut porter des centaines de critères (une colonne par critère : pays, constructeur, véhicule,
 kilométrage, usage, client…). Ces critères ne sont connus que sur les retours : on compare donc la **composition** des
-retours d'une cible (`by="reference"`, `target="123456"`) à celle de sa référence (par défaut les autres références de
-la même famille, `within="family"`).
+retours d'une cible (`by="reference"`, `target="123456"`) à celle de sa référence : par défaut tous les autres retours ;
+avec `within="pcp"` (ou toute autre colonne de regroupement présente dans vos données), les autres références du même
+groupe. La librairie n'impose aucun nom de maille : `by` et `within` acceptent n'importe quelle colonne.
 
 ```python
 q.criteria_screening(target="123456")      # quels critères distinguent ses retours (corrigé pour le nombre de tests)
@@ -237,6 +243,28 @@ normale équivalente, à partir de la p-value du test exact) : ≥ 3σ = **à tr
 (`sigma_red`, `sigma_orange`), analyses au choix (`analyses=[...]`). Une analyse impossible (table ou colonne manquante)
 est listée dans `rapport.errors` sans bloquer les autres. `Insight` (un point clé) et `AnalysisReport` (le rapport) sont
 exportés pour construire ses propres sorties. Exemple complet : `examples/exemple_package.py`.
+
+## Fabrication : CGL, composants et matières
+
+Avec les codes CGL des retours (`cgl`, sinon `macro_cgl` : mêmes codes), la production par CGL (`cgl_production`) et la
+nomenclature (`cgl_components`), un appel enchaîne tous les calculs et graphes sur un périmètre :
+
+```python
+q = QualityKPI(returns=retours, production=prod, cgl_production=prod_cgl, cgl_components=nomenclature, mapping=ROLES)
+rapport = analyse_cgl(q, perimeter={"CAI": "753125"}, plant="MANUFACT_PLANT_C")
+rapport.to_html("cgl.html")
+```
+
+Sections : remplissage CGL / MACRO (part des retours utilisée), PROD_CGL contre F_PRODUCTION, IQLP et TEV calculés
+avec PROD_CGL, funnel et loi L des CGL, carte des matières par composant (+ treemap), funnel et loi L par matière pour
+les composants les plus parlants. Un retour est **exploitable** quand son code et son usine existent dans la
+production par CGL ; les autres sont comptés dans le taux de remplissage mais exclus des ppM. Un retour compte pour
+toutes les matières de son CGL : la vue matière montre une association, pas une cause (filtrer un groupe de dommage
+avec `perimeter={"RD_DAMAGE_GROUP_C": "…"}` réduit ce biais). Pour réutiliser n'importe quel KPI au niveau CGL ou
+matière : `cgl_tables(...)` et `material_tables(...)` préparent des tables `returns` / `production` (ex.
+`QualityKPI(**cgl_tables(r, p)).tev(exposure="production")`) ; `cgl_returns(...)` ajoute aux retours le code retenu et
+les indicateurs de rapprochement. Données fictives : `make_synthetic_cgl()` (rôles `ROLES_CGL`). Dans une webapp
+Streamlit : `qualikpi.integrations.streamlit.afficher_rapport(rapport)`.
 
 ## Fonctions outils
 
@@ -305,3 +333,9 @@ q = QualityKPI(**make_synthetic())
 ```
 
 Trois signaux sont injectés : une machine `FR-CLF/M3` qui dérive, le marché `LATAM` qui sous-déclare ses retours, et une cause `SOUDURE` qui récidive. Les tests vérifient que les KPI les retrouvent.
+
+
+## Alerting (run hebdomadaire)
+
+`qualikpi.alerting` reprend le run d'alerte de bibeye (règles Delta N et CSBO+) : commande `run_alert`,
+installation `pip install -e ".[alerting]"`. Voir [docs/ALERTING.md](docs/ALERTING.md).

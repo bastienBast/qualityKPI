@@ -10,3 +10,15 @@ examples/sorties/
 
 # pages générées par les exemples et la galerie
 /*.html
+
+# banc d'essai : identifiants, caches et journaux restent sur le poste
+sandbox/oracle.py
+sandbox/azure_config.py
+sandbox/cache/
+sandbox/journal/
+
+# sorties de comparaison / d'essai (données de la base)
+comparaison/
+
+# bilans HTML du banc d'essai (données de la base)
+sandbox/bilan*.html

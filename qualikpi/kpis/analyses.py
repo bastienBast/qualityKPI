@@ -17,7 +17,7 @@ import numpy as np
 import pandas as pd
 from scipy.stats import binom, chi2, poisson
 
-from .._utils import as_list, qty
+from .._utils import as_list, lire_amelioration, qty
 from ..registry import AS_OF, kpi
 from ..result import KPIResult
 from ._stats import (fr, month_index, month_start, poisson_excess, poisson_signed_sigma, rate_test, ref_month,
@@ -63,11 +63,18 @@ def _window(df: pd.DataFrame, date_col: str, end: int, months: int) -> pd.DataFr
         "ref_quarter": REF_QUARTER, "months": MONTHS,
         "exposure": {"type": "string", "enum": ["auto", "sales", "production"], "default": "auto"},
         "min_volume": {"type": "number", "default": 0, "description": "Volume minimum pour être placé."},
+        "improve": {"type": ["string", "number", "array", "object", "null"], "default": None,
+                    "description": "Simulation : élément(s) de 'by' à améliorer. '753125' ou '753125, 552938' "
+                                   "(avec improvement_pct), ou un % par élément : '753125: 30; 552938: 50'."},
+        "improvement_pct": {"type": ["number", "null"], "default": None,
+                            "description": "Simulation : % de retours en moins pour les éléments de improve."},
         "as_of": AS_OF,
+        "highlight": {"type": ["string", "number", "array", "null"], "default": None,
+                      "description": "Élément(s) mis en évidence sur le graphe (ex. le CAI analysé)."},
     },
 )
 def funnel(returns, sales=None, production=None, by="reference", ref_quarter=None, months=12, exposure="auto",
-           min_volume=0, as_of=None) -> KPIResult:
+           min_volume=0, improve=None, improvement_pct=None, as_of=None, highlight=None) -> KPIResult:
     """Funnel plot : quels groupes ont un taux de retour vraiment anormal, compte tenu de leur volume ?
 
     Ce que le KPI regarde
@@ -85,6 +92,13 @@ def funnel(returns, sales=None, production=None, by="reference", ref_quarter=Non
         (limites en ppM pour ce volume), ``status`` (« au-dessus 99,8 % », « au-dessus 95 % », « dans la norme »,
         « en dessous »).
         ``value`` = nombre de groupes au-dessus de la limite 99,8 %. ``meta`` : ``mean_ppm``, ``outliers``, ``headline``.
+
+    Simulation (``improve`` + ``improvement_pct``) : les éléments choisis ont X % de retours en moins sur la
+    fenêtre ; ppM moyen, limites et statuts sont recalculés. Colonnes ``improved``, ``ppm_before``,
+    ``status_before`` ; le graphe montre l'ancienne position et une flèche vers la nouvelle.
+
+    ``highlight`` : élément(s) mis en évidence sur le graphe (point jaune cerclé de noir, avec son nom), par exemple le
+    CAI analysé ; aussi possible au tracé : ``res.plot(highlight="123456")``.
     """
     exp, used = _exposure_auto(exposure, sales, production, [by], "funnel")
     for name, df in (("returns", returns), (used, exp)):
@@ -104,20 +118,41 @@ def funnel(returns, sales=None, production=None, by="reference", ref_quarter=Non
         return KPIResult("funnel", pd.DataFrame(), None, "groupes", "Funnel plot", "", dict(by=by),
                          meta={"headline": "Aucun groupe avec du volume sur la fenêtre."},
                          warnings=["Aucun groupe avec du volume sur la fenêtre."])
-    # 2) ppM moyen de la population et retours attendus pour chaque volume
-    pbar = t["returns"].sum() / t["volume"].sum()
-    t["ppm"] = t["returns"] / t["volume"] * 1e6
-    t["expected"] = t["volume"] * pbar
-    # 3) écart exact (Poisson) et limites de contrôle propres à chaque volume
-    t["p_value"], _ = poisson_excess(t["returns"], t["expected"])
-    t["sigma"] = poisson_signed_sigma(t["returns"], t["expected"])
-    for q, col in ((0.025, "lower_95"), (0.975, "upper_95"), (0.001, "lower_998"), (0.999, "upper_998")):
-        t[col] = poisson.ppf(q, t["expected"]) / t["volume"] * 1e6
-    t["status"] = np.select([t["p_value"] < 0.001, t["p_value"] < 0.025, t["sigma"] < -2],
-                            ["au-dessus 99,8 %", "au-dessus 95 %", "en dessous"], "dans la norme")
+    def placer(t):
+        # 2) ppM moyen de la population et retours attendus pour chaque volume
+        t = t.copy()
+        pbar = t["returns"].sum() / t["volume"].sum()
+        t["ppm"] = t["returns"] / t["volume"] * 1e6
+        t["expected"] = t["volume"] * pbar
+        # 3) écart exact (Poisson) et limites de contrôle propres à chaque volume
+        t["p_value"], _ = poisson_excess(t["returns"], t["expected"])
+        t["sigma"] = poisson_signed_sigma(t["returns"], t["expected"])
+        for q, col in ((0.025, "lower_95"), (0.975, "upper_95"), (0.001, "lower_998"), (0.999, "upper_998")):
+            t[col] = poisson.ppf(q, t["expected"]) / t["volume"] * 1e6
+        t["status"] = np.select([t["p_value"] < 0.001, t["p_value"] < 0.025, t["sigma"] < -2],
+                                ["au-dessus 99,8 %", "au-dessus 95 %", "en dessous"], "dans la norme")
+        return t, pbar
+
+    sim = lire_amelioration(improve, improvement_pct)
+    avant, pbar_avant = placer(t)
+    simulation = None
+    if sim:
+        cles = pd.Series(t.index.astype(str).str.strip(), index=t.index)
+        trouves = [k for k in sim if (cles == k).any()]
+        absents = [k for k in sim if k not in trouves]
+        if absents:
+            warnings.append(f"Simulation : {', '.join(absents)} absent(s) de la colonne {by} (ou sans volume).")
+        if trouves:
+            t = t.assign(returns=t["returns"] * cles.map(lambda k: 1 - sim.get(k, 0) / 100))
+            simulation = trouves
+    t, pbar = placer(t)
+    t["improved"] = t.index.astype(str).str.strip().isin(simulation or [])
+    t["ppm_before"] = avant["ppm"]
+    t["status_before"] = avant["status"]
     t = t.reset_index().rename(columns={"index": by}).sort_values("sigma", ascending=False).reset_index(drop=True)
-    t = t[[by, "volume", "returns", "ppm", "expected", "sigma", "p_value", "lower_95", "upper_95", "lower_998",
-           "upper_998", "status"]]
+    cols = [by, "volume", "returns", "ppm", "expected", "sigma", "p_value", "lower_95", "upper_95", "lower_998",
+            "upper_998", "status"]
+    t = t[cols + (["improved", "ppm_before", "status_before"] if simulation else [])]
 
     out = t[t["status"] == "au-dessus 99,8 %"]
     if len(out):
@@ -126,11 +161,26 @@ def funnel(returns, sales=None, production=None, by="reference", ref_quarter=Non
                 f"{top}{'…' if len(out) > 3 else ''}.")
     else:
         head = f"Aucun {by} au-dessus de la limite 99,8 % (ppM moyen {fr(pbar * 1e6, 0)}, {len(t)} groupes)."
+    meta = {"mean_ppm": pbar * 1e6, "outliers": out[by].tolist(), "headline": head}
+    params = dict(by=by, ref_quarter=str(ref), months=months, exposure=used)
+    if simulation:
+        lignes = t[t["improved"]]
+        meta["simulation"] = {
+            "elements": [{by: r[by], "improvement_pct": sim[str(r[by]).strip()], "ppm_before": r["ppm_before"],
+                          "ppm": r["ppm"], "status_before": r["status_before"], "status": r["status"]}
+                         for _, r in lignes.iterrows()],
+            "mean_ppm_before": pbar_avant * 1e6,
+            "headline": "Simulation — " + " · ".join(
+                f"{r[by]} (−{fr(sim[str(r[by]).strip()], 0)} %) : {fr(r['ppm_before'], 0)} → {fr(r['ppm'], 0)} ppM, "
+                f"{r['status_before']} → {r['status']}" for _, r in lignes.iterrows()) + "."}
+        meta["headline"] = head + " " + meta["simulation"]["headline"]
+        params.update(improve=improve, improvement_pct=improvement_pct)
     return KPIResult(
         "funnel", t, float(len(out)), "groupes", f"Funnel plot par {by} — {window_label(end, months)}", "",
-        dict(by=by, ref_quarter=str(ref), months=months, exposure=used),
-        meta={"mean_ppm": pbar * 1e6, "outliers": out[by].tolist(), "headline": head},
-        plot_defaults={"kind": "funnel", "by": by, "mean_ppm": pbar * 1e6}, warnings=warnings)
+        params, meta=meta,
+        plot_defaults={"kind": "funnel", "by": by, "mean_ppm": pbar * 1e6, "simulation": bool(simulation),
+                       "highlight": highlight},
+        warnings=warnings)
 
 
 # =========================================================================== 2. effet mix / effet taux
@@ -139,17 +189,24 @@ def funnel(returns, sales=None, production=None, by="reference", ref_quarter=Non
     label="Effet mix / effet taux (pourquoi le ppM a bougé)",
     description="Décompose l'évolution du ppM global entre deux fenêtres de 12 mois en effet mix (la répartition "
                 "des ventes a changé vers des segments plus ou moins retournés), effets taux par segment (le ppM "
-                "d'un segment a changé) et interaction.",
+                "d'un segment a changé) et interaction. Avec une colonne propre aux retours (ex. root_cause), "
+                "donne la contribution de chaque valeur à l'évolution du ppM.",
     requires=("returns",), optional=("sales", "production"), category=CATEGORY,
     params={
-        "by": {"type": "string", "default": "family", "description": "Colonne des segments (famille, dimension…)."},
+        "by": {"type": ["string", "null"], "default": None,
+               "description": "Colonne des segments, obligatoire. Présente aussi dans le dénominateur (ex. "
+                              "'reference', 'pcp') : effet mix + effet taux. Seulement dans les retours (ex. "
+                              "'root_cause') : contribution de chaque valeur à l'évolution du ppM."},
         "ref_quarter": REF_QUARTER, "months": MONTHS,
         "exposure": {"type": "string", "enum": ["auto", "sales", "production"], "default": "auto"},
+        "rate": {"type": "string", "enum": ["ppm", "iqle"], "default": "ppm",
+                 "description": "'ppm' : retours ÷ volume des mêmes mois. 'iqle' : retours ÷ moyenne des volumes des "
+                                "3 dernières fenêtres (définition de l'IQLE / IQLP), comme la KPI iqle."},
         "as_of": AS_OF,
     },
 )
-def mix_rate(returns, sales=None, production=None, by="family", ref_quarter=None, months=12, exposure="auto",
-             as_of=None) -> KPIResult:
+def mix_rate(returns, sales=None, production=None, by=None, ref_quarter=None, months=12, exposure="auto",
+             as_of=None, rate: str = "ppm") -> KPIResult:
     """Effet mix / effet taux : le ppM monte-t-il parce qu'on vend plus de produits à risque, ou parce que des
     produits se dégradent ?
 
@@ -164,6 +221,16 @@ def mix_rate(returns, sales=None, production=None, by="family", ref_quarter=None
         La somme des effets est exactement l'écart de ppM global. Un segment nouveau (ou disparu) est compté en
         effet mix uniquement. ``sigma`` indique si l'évolution du ppM du segment est significative.
 
+        ``rate="iqle"`` : le volume d'une période est la **moyenne des volumes des 3 dernières fenêtres** de
+        ``months`` mois (définition de l'IQLE / IQLP de :func:`iqle`) : les barres de début et de fin valent alors
+        l'IQLE du périmètre, et chaque effet taux est l'évolution de l'IQLE d'un segment. Il faut 3 fenêtres
+        d'historique de volumes avant chaque période.
+
+        Colonne présente dans les retours seulement (cause, code défaut, pays de retour…) : il n'y a pas de volume
+        par valeur, donc pas d'effet mix. ppM global = Σ ppM de chaque valeur (retours de la valeur ÷ volume
+        total) et l'effet taux de la valeur est sa contribution à l'écart : ppM₁ − ppM₀ de la valeur
+        (``meta["mode"] = "contribution"``).
+
     Entrées
         - ``returns`` : ``return_date``, ``by``, ``quantity``.
         - ``sales`` (``period``, ``by``, ``quantity``) ou ``production`` (``prod_date``, ``by``, ``quantity``).
@@ -174,37 +241,69 @@ def mix_rate(returns, sales=None, production=None, by="family", ref_quarter=None
         signée). ``value`` = écart de ppM global (période 1 − période 0). ``meta`` : ``ppm_0``, ``ppm_1``,
         ``mix_effect``, ``rate_effect``, ``interaction``, ``period_0``, ``period_1``, ``headline``.
     """
-    exp, used = _exposure_auto(exposure, sales, production, [by], "mix_rate")
-    for name, df in (("returns", returns), (used, exp)):
-        if by not in df.columns:
-            raise KeyError(f"mix_rate : colonne '{by}' absente de {name}.")
+    if not by:
+        raise ValueError("mix_rate : 'by' est obligatoire : la colonne des segments (ex. by='reference' ou by='pcp').")
+    if rate not in ("ppm", "iqle"):
+        raise ValueError("mix_rate : rate doit valoir 'ppm' ou 'iqle'.")
+    if by not in returns.columns:
+        raise KeyError(f"mix_rate : colonne '{by}' absente de returns.")
+    vol_ok = [t for t in (sales, production) if t is not None and by in t.columns]
+    contribution = not vol_ok       # by n'existe que dans les retours (ex. root_cause) : pas de volume par valeur
+    exp, used = _exposure_auto(exposure, sales, production, [] if contribution else [by], "mix_rate")
+    if not contribution and by not in exp.columns:
+        raise KeyError(f"mix_rate : colonne '{by}' absente de {used}.")
     ref = _resolve_ref(ref_quarter, returns["return_date"], as_of=as_of)
     end1 = ref_month(ref)
     end0 = end1 - months
     r = returns.dropna(subset=["return_date"])
+    if contribution:   # valeur vide comptée à part : la somme des contributions = ppM global exact
+        r = r.assign(**{by: r[by].astype(object).where(r[by].notna(), "(non renseigné)")})
+
+    nom = ("IQLP" if used == "production" else "IQLE") if rate == "iqle" else "ppM"
+    n_fen = 3 if rate == "iqle" else 1          # IQLE : moyenne des volumes des 3 dernières fenêtres
+
+    def volume(end, grouped: bool):
+        """Volume d'une période : la fenêtre finissant à ``end`` (ppM) ou la moyenne des 3 dernières (IQLE)."""
+        parts = []
+        for j in range(n_fen):
+            ee = _window(exp, "_date", end - j * months, months)
+            parts.append(ee.groupby(by)["_qty"].sum() if grouped else pd.Series([float(ee["_qty"].sum())]))
+        tot = pd.concat(parts, axis=1).fillna(0.0).sum(axis=1) / n_fen
+        return tot if grouped else float(tot.iloc[0])
 
     def per_segment(end, k):
         rr = _window(r, "return_date", end, months)
-        ee = _window(exp, "_date", end, months)
-        return pd.concat([ee.groupby(by)["_qty"].sum().rename(f"exposure_{k}"),
-                          rr.assign(_q=qty(rr)).groupby(by)["_q"].sum().rename(f"returns_{k}")], axis=1)
+        ret_k = rr.assign(_q=qty(rr)).groupby(by)["_q"].sum().rename(f"returns_{k}")
+        if contribution:   # chaque valeur est rapportée au volume total de la période
+            vol = pd.Series(volume(end, False), index=ret_k.index, name=f"exposure_{k}")
+            return pd.concat([vol, ret_k], axis=1)
+        return pd.concat([volume(end, True).rename(f"exposure_{k}"), ret_k], axis=1)
 
-    t = pd.concat([per_segment(end0, 0), per_segment(end1, 1)], axis=1).fillna(0.0)
+    t = pd.concat([per_segment(end0, 0), per_segment(end1, 1)], axis=1)
+    if contribution:
+        t["exposure_0"], t["exposure_1"] = volume(end0, False), volume(end1, False)
+    t = t.fillna(0.0)
     t = t[(t["exposure_0"] > 0) | (t["exposure_1"] > 0)].copy()
-    if t["exposure_0"].sum() == 0 or t["exposure_1"].sum() == 0:
+    if t.empty or t["exposure_0"].sum() == 0 or t["exposure_1"].sum() == 0:
         raise ValueError("mix_rate : pas de volume sur l'une des deux périodes "
                          f"({window_label(end0, months)} / {window_label(end1, months)}).")
     with np.errstate(divide="ignore", invalid="ignore"):
         t["ppm_0"] = np.where(t["exposure_0"] > 0, t["returns_0"] / t["exposure_0"] * 1e6, np.nan)
         t["ppm_1"] = np.where(t["exposure_1"] > 0, t["returns_1"] / t["exposure_1"] * 1e6, np.nan)
-    t["weight_0"] = t["exposure_0"] / t["exposure_0"].sum()
-    t["weight_1"] = t["exposure_1"] / t["exposure_1"].sum()
-    # segment nouveau (ou disparu) : on prend le ppM de l'autre période -> tout l'effet passe en mix
-    r0 = t["ppm_0"].fillna(t["ppm_1"])
-    r1 = t["ppm_1"].fillna(t["ppm_0"])
-    t["mix_effect"] = (t["weight_1"] - t["weight_0"]) * r0
-    t["rate_effect"] = t["weight_0"] * (r1 - r0)
-    t["interaction"] = (t["weight_1"] - t["weight_0"]) * (r1 - r0)
+    if contribution:
+        # pas de volume par valeur : ppM global = Σ ppM des valeurs ; tout l'écart est de l'« effet taux »
+        t["weight_0"], t["weight_1"] = 1.0, 1.0
+        r0, r1 = t["ppm_0"], t["ppm_1"]
+        t["mix_effect"], t["rate_effect"], t["interaction"] = 0.0, r1 - r0, 0.0
+    else:
+        t["weight_0"] = t["exposure_0"] / t["exposure_0"].sum()
+        t["weight_1"] = t["exposure_1"] / t["exposure_1"].sum()
+        # segment nouveau (ou disparu) : on prend le ppM de l'autre période -> tout l'effet passe en mix
+        r0 = t["ppm_0"].fillna(t["ppm_1"])
+        r1 = t["ppm_1"].fillna(t["ppm_0"])
+        t["mix_effect"] = (t["weight_1"] - t["weight_0"]) * r0
+        t["rate_effect"] = t["weight_0"] * (r1 - r0)
+        t["interaction"] = (t["weight_1"] - t["weight_0"]) * (r1 - r0)
     # significativité de l'évolution du ppM de chaque segment (signée : + dégradation, − amélioration)
     _, _, up = rate_test(t["returns_1"], t["exposure_1"], t["returns_0"], t["exposure_0"])
     _, _, down = rate_test(t["returns_0"], t["exposure_0"], t["returns_1"], t["exposure_1"])
@@ -212,21 +311,32 @@ def mix_rate(returns, sales=None, production=None, by="family", ref_quarter=None
     t = t.reset_index().rename(columns={"index": by}).sort_values("rate_effect", ascending=False)
     t = t.reset_index(drop=True)
 
-    p0 = t["returns_0"].sum() / t["exposure_0"].sum() * 1e6
-    p1 = t["returns_1"].sum() / t["exposure_1"].sum() * 1e6
+    if contribution:
+        p0, p1 = float(t["ppm_0"].sum()), float(t["ppm_1"].sum())
+    else:
+        p0 = t["returns_0"].sum() / t["exposure_0"].sum() * 1e6
+        p1 = t["returns_1"].sum() / t["exposure_1"].sum() * 1e6
     mix, rate, inter = t["mix_effect"].sum(), t["rate_effect"].sum(), t["interaction"].sum()
     main = t.iloc[(t["rate_effect"].abs()).argmax()]
-    head = (f"ppM global {fr(p0)} → {fr(p1)} ({'+' if p1 >= p0 else ''}{fr(p1 - p0)}) : effet taux "
-            f"{'+' if rate >= 0 else ''}{fr(rate)} (surtout {main[by]} {'+' if main['rate_effect'] >= 0 else ''}"
-            f"{fr(main['rate_effect'])}, {fr(main['sigma'])}σ), effet mix {'+' if mix >= 0 else ''}{fr(mix)}, "
-            f"interaction {'+' if inter >= 0 else ''}{fr(inter)}.")
+    if contribution:
+        head = (f"{nom} global {fr(p0)} → {fr(p1)} ({'+' if p1 >= p0 else ''}{fr(p1 - p0)}) : contribution la plus "
+                f"forte {main[by]} ({'+' if main['rate_effect'] >= 0 else ''}{fr(main['rate_effect'])} ppM, "
+                f"{fr(main['sigma'])}σ). {by} n'existe que dans les retours : pas d'effet mix, chaque valeur "
+                "est rapportée au volume total.")
+    else:
+        head = (f"{nom} global {fr(p0)} → {fr(p1)} ({'+' if p1 >= p0 else ''}{fr(p1 - p0)}) : effet taux "
+                f"{'+' if rate >= 0 else ''}{fr(rate)} (surtout {main[by]} {'+' if main['rate_effect'] >= 0 else ''}"
+                f"{fr(main['rate_effect'])}, {fr(main['sigma'])}σ), effet mix {'+' if mix >= 0 else ''}{fr(mix)}, "
+                f"interaction {'+' if inter >= 0 else ''}{fr(inter)}.")
     return KPIResult(
-        "mix_rate", t, float(p1 - p0), "ppM", f"Effet mix / effet taux par {by} — {window_label(end1, months)} "
-                                             f"contre {window_label(end0, months)}", "",
-        dict(by=by, ref_quarter=str(ref), months=months, exposure=used),
-        meta={"ppm_0": p0, "ppm_1": p1, "mix_effect": mix, "rate_effect": rate, "interaction": inter,
+        "mix_rate", t, float(p1 - p0), "ppM",
+        f"{f'Contribution à l’évolution du {nom}' if contribution else f'Effet mix / effet taux ({nom})'} par {by} — "
+        f"{window_label(end1, months)} contre {window_label(end0, months)}", "",
+        dict(by=by, ref_quarter=str(ref), months=months, exposure=used, rate=rate),
+        meta={"mode": "contribution" if contribution else "mix_rate", "rate_label": nom, "ppm_0": p0, "ppm_1": p1, "mix_effect": mix, "rate_effect": rate, "interaction": inter,
               "period_0": window_label(end0, months), "period_1": window_label(end1, months), "headline": head},
-        plot_defaults={"kind": "waterfall", "by": by})
+        plot_defaults={"kind": "waterfall", "by": by, "ppm_0": p0, "ppm_1": p1, "rate_label": nom,
+                       "mode": "contribution" if contribution else "mix_rate"})
 
 
 # =========================================================================== 3. rupture de production
@@ -240,20 +350,21 @@ def mix_rate(returns, sales=None, production=None, by="family", ref_quarter=None
     params={
         "ref_quarter": REF_QUARTER,
         "exposure": {"type": "string", "enum": ["production", "sales"], "default": "production"},
-        "age_months": {"type": "integer", "default": 6,
-                       "description": "Âge (mois depuis la fabrication) auquel on compare les mois de fabrication."},
+        "age_quarters": {"type": "integer", "default": 2,
+                       "description": "Âge (trimestres depuis la fabrication) auquel on compare les mois de fabrication."},
         "min_segment": {"type": "integer", "default": 3, "description": "Nombre minimum de mois de chaque côté."},
         "alpha": {"type": "number", "default": 0.01},
         "as_of": AS_OF,
     },
 )
 def production_changepoint(returns, production=None, sales=None, ref_quarter=None, exposure="production",
-                           age_months=6, min_segment=3, alpha=0.01, as_of=None) -> KPIResult:
+                           age_quarters=2, min_segment=3, alpha=0.01, as_of=None) -> KPIResult:
     """Rupture de production : à partir de quel mois de fabrication le taux de retour a-t-il changé ?
 
     Ce que le KPI regarde
         Pour chaque mois de fabrication m : retours dont l'âge (mois de retour − mois de fabrication) est inférieur
-        à ``age_months``, rapportés au volume fabriqué ce mois-là. Seuls les mois qui ont déjà ``age_months`` mois
+        à ``age_quarters`` trimestres (comptés en mois : 3 × age_quarters), rapportés au volume fabriqué ce mois-là.
+        Seuls les mois qui ont déjà cet âge
         de recul à ``ref_quarter`` sont gardés : tous les points sont mesurés au même âge.
         On teste ensuite chaque date de coupure possible : deux niveaux constants (avant / après) contre un seul.
         La meilleure coupure est retenue si le gain de vraisemblance est significatif (p-value corrigée pour le
@@ -270,6 +381,7 @@ def production_changepoint(returns, production=None, sales=None, ref_quarter=Non
         ``meta`` : ``detected``, ``change_month`` (AAAA-MM), ``ppm_before``, ``ppm_after``, ``ratio``, ``p_value``,
         ``sigma``, ``direction`` (« hausse » / « baisse »), ``headline``.
     """
+    age_months = int(age_quarters) * 3      # mois de fabrication : on travaille en mois en interne
     if "prod_date" not in returns.columns:
         raise KeyError("production_changepoint : colonne 'prod_date' requise dans returns.")
     exp, _ = _exposure_frame(exposure, sales, production, "production_changepoint")
@@ -326,16 +438,16 @@ def production_changepoint(returns, production=None, sales=None, ref_quarter=Non
 
     if meta["detected"]:
         head = (f"Rupture détectée à partir de la fabrication de {t['month'].iloc[best]:%m/%Y} : "
-                f"{fr(meta['ppm_before'], 0)} → {fr(meta['ppm_after'], 0)} ppM à {age_months} mois d'âge "
+                f"{fr(meta['ppm_before'], 0)} → {fr(meta['ppm_after'], 0)} ppM à {age_quarters} trimestres d'âge "
                 f"(×{fr(meta['ratio'])}, {fr(meta['sigma'])}σ).")
     else:
-        head = f"Pas de rupture nette du taux de retour à {age_months} mois d'âge selon le mois de fabrication."
+        head = f"Pas de rupture nette du taux de retour à {age_quarters} trimestres d'âge selon le mois de fabrication."
     meta["headline"] = head
     return KPIResult(
         "production_changepoint", t, meta["ratio"] if meta["detected"] else None, "×",
-        f"Rupture de production — ppM à {age_months} mois d'âge par mois de fabrication", "",
-        dict(ref_quarter=str(ref), exposure=exposure, age_months=age_months, min_segment=min_segment, alpha=alpha),
-        meta=meta, plot_defaults={"kind": "changepoint", "age_months": age_months}, warnings=warnings)
+        f"Rupture de production — ppM à {age_quarters} trimestres d'âge par mois de fabrication", "",
+        dict(ref_quarter=str(ref), exposure=exposure, age_quarters=age_quarters, min_segment=min_segment, alpha=alpha),
+        meta=meta, plot_defaults={"kind": "changepoint", "age_quarters": age_quarters}, warnings=warnings)
 
 
 def seasonal_index(values, month_num, counts=None, exclude_last: int = 12) -> pd.Series:
@@ -717,7 +829,8 @@ def chain_ladder(returns, production=None, sales=None, ref_quarter=None, exposur
         ``cohort`` (« 2024Q3 »), ``exposure``, ``age_observed`` (trimestres de recul), ``observed_returns``,
         ``observed_ppm``, ``projected_ppm``, ``lower_ppm`` / ``upper_ppm`` (intervalle 90 %), ``maturity_pct``
         (part déjà observée), ``status`` (« mûre », « projetée », « trop récente »), ``sigma`` (écart au niveau
-        habituel), ``above_reference`` (borne basse au-dessus du niveau habituel).
+        habituel), ``above_reference`` (cohorte en cours dont la borne basse est au-dessus du niveau habituel),
+        ``finished_above`` (cohorte mûre, borne basse au-dessus : finie au-dessus).
         ``value`` = nombre de cohortes nettement au-dessus. ``meta`` : ``reference_ppm``, ``factors``, ``above``,
         ``headline``.
     """
@@ -798,7 +911,10 @@ def chain_ladder(returns, production=None, sales=None, ref_quarter=None, exposur
     with np.errstate(divide="ignore", invalid="ignore"):
         t["sigma"] = np.where(sd > 0, (t["projected_ppm"] - reference) / sd, np.nan)
     t["above_reference"] = (t["lower_ppm"] > reference) & (t["status"] == "projetée")
+    # cohortes mûres finies au-dessus : même règle (borne basse au-dessus), signalées à part (orange)
+    t["finished_above"] = (t["lower_ppm"] > reference) & (t["status"] == "mûre")
     above = t[t["above_reference"]]
+    finies = t[t["finished_above"]]
     if len(above):
         lst = ", ".join(f"{c} ({fr(p, 0)} ppM)" for c, p in above[["cohort", "projected_ppm"]].head(4).values)
         head = (f"{len(above)} cohorte(s) finiraient nettement au-dessus du niveau habituel "
@@ -806,12 +922,15 @@ def chain_ladder(returns, production=None, sales=None, ref_quarter=None, exposur
     else:
         head = f"Aucune cohorte récente ne se projette nettement au-dessus du niveau habituel " \
                f"({fr(reference, 0)} ppM à {horizon} trimestres)."
+    if len(finies):
+        head += (f" {len(finies)} cohorte(s) mûre(s) ont fini au-dessus : "
+                 + ", ".join(str(c) for c in finies["cohort"].head(6)) + ("…" if len(finies) > 6 else "") + ".")
     return KPIResult(
         "chain_ladder", t, float(len(above)), "cohortes", f"Projection chain-ladder à {horizon} trimestres — "
                                                          f"réf. {ref}", "",
         dict(ref_quarter=str(ref), exposure=exposure, horizon=horizon, min_age=min_age, n_boot=n_boot),
         meta={"reference_ppm": reference, "factors": [None if np.isnan(f) else float(f) for f in factors],
-              "above": above["cohort"].tolist(), "headline": head},
+              "above": above["cohort"].tolist(), "finished_above": finies["cohort"].tolist(), "headline": head},
         plot_defaults={"kind": "chain_ladder", "reference_ppm": reference, "horizon": horizon}, warnings=warnings)
 
 
