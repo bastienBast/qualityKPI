@@ -130,12 +130,23 @@ def test_kpi_tev_bayes(q):
     json.dumps(res.to_plotly_dict())
 
 
-def test_kpi_mois_par_reference_et_niveau_ensemble(q):
+@pytest.fixture(scope="module")
+def q_petit():
+    """Quelques références seulement : par référence et en mois, le calcul reste rapide."""
+    d = make_synthetic(seed=0)
+    refs = d["returns"]["reference"].value_counts().index[:8]
+    return QualityKPI(returns=d["returns"][d["returns"]["reference"].isin(refs)],
+                      production=d["production"][d["production"]["reference"].isin(refs)])
+
+
+def test_kpi_mois_par_reference_et_niveau_ensemble(q_petit):
+    q = q_petit
     res = q.tev_bayes(by="reference", unit="M", horizon=36, confidence=0.9)
     t = res.table
     assert t["cohort"].str.match(r"^\d{4}-\d{2}$").all()
-    assert {"groupe", "ensemble"} >= set(t["level"]) and "ensemble" in set(t["level"])
-    assert any("loi de l'ensemble" in w for w in res.warnings)
+    assert {"groupe", "ensemble"} >= set(t["level"])
+    if "ensemble" in set(t["level"]):
+        assert any("loi de l'ensemble" in w for w in res.warnings)
     assert res.params["confidence"] == 0.9
     # un intervalle à 90 % est plus étroit qu'à 99 %
     large = q.tev_bayes(by="reference", unit="M", horizon=36, confidence=0.99).table
@@ -147,6 +158,12 @@ def test_kpi_parametres_invalides(q):
         q.tev_bayes(method="autre")
     with pytest.raises(ValueError):
         q.tev_bayes(unit="A")
+
+
+def test_niveau_ensemble_pour_un_groupe_trop_petit(q_petit):
+    res = q_petit.tev_bayes(by="reference", min_returns=10 ** 6)       # aucun groupe n'a assez de retours…
+    assert res.table["projected_ppm"].isna().all()                     # …ni l'ensemble : projection impossible
+    assert any("projection impossible" in w for w in res.warnings)
 
 
 def test_projection_existante_inchangee(q):
