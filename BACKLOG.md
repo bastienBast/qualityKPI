@@ -177,6 +177,11 @@ En parallèle (déjà en cours) :
   - `utils` : `kaplan_meier_cdf` = rangs médians de Bernard, mode `sample` faux (`argsort` ≠ rang) ;
     `beta_fitter` sans garde-fou (variance nulle, paramètres négatifs) ; fonctions PyMC 2/3 mortes
     (`plot_pymc_stochastic_pdf`, `evaluate_pymc_stochastic_pdf`, `plot_aggregated_returns`).
+- **Fait (0.11.0)** : KPI `tev_bayes` (module `qualikpi.bayes`) : `TEVModel` corrigé (méthode `mcmc`) et Bayes
+  empirique (méthode `rapide`, par défaut), unité mois / trimestre, intervalles, repli automatique (forme /
+  échelle du groupe, puis méthode rapide ; loi de l'ensemble pour un groupe trop petit). Ajouté sans modifier
+  `chain_ladder` ni `maturity_projection`. Reste : comparaison sur le banc d'évaluation, branchement dans les KPI
+  et l'alerting après validation, hiérarchie complète en MCMC.
 - **Étapes** :
   1. reprise telle quelle (corrigée) comme méthode de projection du cadre commun ; triangle construit par
      qualikpi depuis Oracle (date de fabrication, âge, production), unité en paramètre (mois ou trimestre, même

@@ -11,6 +11,7 @@ from .signals import concentration, risk_priority, silence_index
 from .analyses import (anomaly_matrix, chain_ladder, cusum, defect_emergence, funnel, mix_rate,
                        production_changepoint, seasonality)
 from .divein import criteria_correlation, criteria_screening, influential_strata, returns_flow, split_target
+from .tev_bayes import tev_bayes
 from .cgl import cgl_completion, cgl_materials, cgl_production_check, cgl_returns, cgl_tables, material_tables
 
 __all__ = [
@@ -23,5 +24,6 @@ __all__ = [
     "funnel", "mix_rate", "production_changepoint", "cusum", "anomaly_matrix", "chain_ladder",
     "defect_emergence", "seasonality",
     "criteria_screening", "influential_strata", "criteria_correlation", "returns_flow", "split_target",
+    "tev_bayes",
     "cgl_completion", "cgl_production_check", "cgl_materials", "cgl_returns", "cgl_tables", "material_tables",
 ]

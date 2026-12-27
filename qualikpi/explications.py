@@ -236,6 +236,21 @@ significative, avec au moins 5 retours.
 > plus que prévu **seulement** dans le pays 400 : alerte.
 """,
 
+    "tev_bayes": """
+**À quoi ça sert** : estimer le ppM qu'atteindra chaque cohorte de fabrication, alors que tous ses retours ne
+sont pas encore arrivés, avec une marge d'incertitude.
+
+**Calcul** : le modèle sépare **combien** de pneus reviendront (une proportion `p`) et **quand** (délai de retour
+de loi de Weibull). Les pneus pas encore revenus sont pris en compte comme « reviendront plus tard, ou jamais ».
+Une cohorte récente, qui n'a que quelques mois de recul, est ramenée vers le niveau des autres cohortes du groupe
+tant qu'elle n'a pas assez de retours pour se distinguer.
+> Une cohorte de 2 trimestres avec 80 retours, alors qu'à cet âge on ne voit d'habitude que 15 % des retours →
+> projection ≈ 80 / 0,15 ≈ 530 retours à terme, ramenée un peu vers le niveau du groupe, avec un intervalle.
+
+**Lecture** : une cohorte en rouge a un taux de retour nettement au-dessus de la variabilité habituelle entre
+cohortes. La colonne « méthode » dit si la projection a demandé un repli (ajustement qui ne converge pas, cohorte
+trop jeune) : la projection reste utilisable mais s'appuie davantage sur le groupe.
+""",
     "chain_ladder": """
 **À quoi ça sert** : estimer le ppM **final** des trimestres de fabrication récents, dont tous les retours ne sont
 pas encore arrivés.

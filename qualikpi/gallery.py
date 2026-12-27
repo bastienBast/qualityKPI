@@ -101,6 +101,8 @@ DEFAULT_ENTRIES: list[Entry] = [
           note="Attendu = niveau de la référence × niveau du marché ; cadre = problème local."),
     Entry("chain_ladder", {}, title="Projection chain-ladder des cohortes récentes",
           note="Hachuré : retours encore à venir, projetés avec le profil des cohortes anciennes."),
+    Entry("tev_bayes", {}, title="Projection TEV bayésienne des cohortes",
+          note="Part qui reviendra × délai Weibull ; barres d'erreur = intervalle 95 %, contour gris = repli."),
     Entry("defect_emergence", {"code": "root_cause"}, title="Émergence de causes racines",
           note="Part de chaque cause sur les 12 derniers mois contre les 12 mois précédents."),
     Entry("seasonality", {}, title="Saisonnalité des retours",
