@@ -100,12 +100,34 @@ Idées validées, pas encore planifiées. Une section par sujet ; l'ordre ne fix
   les retours terrain ne le montrent.
 - **Recherche de cause automatique** : enchaîner dive-in, CGL et moteur bayésien pour produire un arbre de
   causes probables (ex. « 70 % du surplus : usine X, matière G4, kilométrage > 40 000 km »).
-- **Apprendre des incidents passés** : une fois les incidents connus ajoutés aux données, apprendre leur
-  signature et comparer chaque nouvelle alerte à l'historique (« ressemble à l'incident de 2023 sur la
-  sculpture Y »).
+- **Apprendre des incidents passés** : voir la section « Apprendre des actions passées » ci-dessous.
 - **Données non structurées** : embeddings des photos (agent DOVE) et commentaires texte des retours, pour
   repérer un nouveau défaut avant qu'il ait un code.
 - **Simulation « et si »** : effet d'un changement de matière ou d'usine sur l'IQLE et le TEV projetés (à partir
   des jeux de données fictifs).
 - **Valoriser en euros** : ajouter le coût de garantie pour classer les alertes par enjeu financier, pas
   seulement en sigma.
+
+## Apprendre des actions passées (ML)
+
+- **Donnée de départ** : la base où sont enregistrées les actions menées suite aux dérives. Chaque action sert
+  d'étiquette : alerte suivie d'une action = dérive confirmée ; alerte sans action = probablement non.
+- **Emplacement** : dans qualikpi, module `qualikpi/apprentissage` avec dépendances en option
+  (`pip install qualikpi[ml]`), pour garder la librairie légère. Entraînement et stockage des modèles dans un
+  projet Dataiku. Un repo séparé seulement si le deep learning ou les modèles deviennent lourds.
+- **Étapes selon le volume de cas** :
+  1. dès quelques dizaines de cas : **recherche de cas similaires** (signature de la dérive : RD, zone, type de
+     vie, profil de kilométrage, usine, CGL et matières, forme de la courbe TEV, algorithmes déclenchés) ;
+     pour une nouvelle alerte, les cas passés les plus proches, les actions menées et leur résultat ;
+     explicable ;
+  2. quelques centaines de cas positifs : **classifieur** (gradient boosting, LightGBM) de la probabilité
+     qu'une alerte mène à une action ; même travail que la boucle de retour ;
+  3. plusieurs centaines à milliers de cas avec cause codifiée : **classifieur de catégorie de cause**
+     (matière, process, usine, usage client…) pour orienter l'enquête.
+- **Deep learning** : seulement via des modèles déjà entraînés (embeddings des photos, comme l'agent DOVE, et
+  des textes : commentaires des retours, descriptions d'actions), pour enrichir la recherche de cas similaires.
+  Pas d'entraînement d'un réseau à partir de zéro avec peu de cas.
+- **À vérifier dans la base d'actions** : nombre de lignes ; lien de chaque action à l'alerte ou au périmètre de
+  départ (CAI ou sculpture, zone, RD, date) ; cause dans une liste fermée plutôt qu'en texte libre ; résultat de
+  l'action (efficace ou non), aussi utile pour la vérification d'efficacité.
+- **Usage dans la webapp** : alimente la base de connaissances (cas similaires) et l'agent qui mène l'enquête.
