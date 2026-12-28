@@ -8,6 +8,10 @@ KPI de suivi des retours clients pour un service qualité industriel, avec beauc
 - **Prêt pour Dataiku** : chargement des datasets, outil d'agent (`BaseAgentTool`) et outils LangChain.
 - **Extensible** : un décorateur `@kpi` permet d'ajouter tes propres KPI, qui deviennent aussitôt visibles par les agents.
 
+
+Pour un agent (GitHub Copilot, Claude…) : conventions, règles métier et sécurité dans
+`.github/copilot-instructions.md`.
+
 ## Installation
 
 ```bash
