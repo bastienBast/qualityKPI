@@ -7,6 +7,7 @@ modifier.
 from __future__ import annotations
 
 import math
+import re
 
 import numpy as np
 import pandas as pd
@@ -24,18 +25,138 @@ from .rates import _exposure_frame, _resolve_ref
 METHODES = ("rapide", "mcmc")
 NIVEAUX_DEFAUT = ["SCULPTURE_C", "CLUSTER_RESULT"]
 ENSEMBLE = "ensemble"
+UNITES = ("Q", "M", "A")
+NOMS_UNITE = {"Q": "trimestres", "M": "mois", "A": "années"}
+PAR_AN = {"Q": 4, "M": 12, "A": 1}
+#: nombre de périodes futures par défaut (retours par période calendaire, cohortes à venir) : deux ans
+FUTUR_DEFAUT = {"Q": 8, "M": 24, "A": 2}
+TOTAL = "TOTAL"
 
 
 def _index(dates: pd.Series, unit: str) -> pd.Series:
     if unit == "Q":
         return dates.dt.year * 4 + dates.dt.quarter - 1
+    if unit == "A":
+        return dates.dt.year
     return dates.dt.year * 12 + dates.dt.month - 1
 
 
 def _libelle(idx: int, unit: str) -> str:
     if unit == "Q":
         return str(pd.Period(year=int(idx) // 4, quarter=int(idx) % 4 + 1, freq="Q"))
+    if unit == "A":
+        return str(int(idx))
     return f"{int(idx) // 12}-{int(idx) % 12 + 1:02d}"
+
+
+def indice_reference(ref: pd.Period, unit: str) -> int:
+    """Dernière période complète, dans l'unité : trimestre ou mois de référence ; en année, l'année de référence si
+    le trimestre de référence est le 4e, sinon l'année d'avant (une année entamée n'est pas une cohorte complète)."""
+    if unit == "Q":
+        return ref.year * 4 + ref.quarter - 1
+    if unit == "A":
+        return ref.year if ref.quarter == 4 else ref.year - 1
+    return ref_month(ref)
+
+
+def periodes_futures(ref: pd.Period, unit: str, n: int | None = None) -> list[str]:
+    """Libellés des ``n`` périodes qui suivent la référence (défaut : deux ans), pour préparer une saisie."""
+    i0 = indice_reference(ref, unit)
+    return [_libelle(i0 + j, unit) for j in range(1, (n or FUTUR_DEFAUT[unit]) + 1)]
+
+
+_RE_AN = re.compile(r"^(\d{4})$")
+_RE_TRIM = re.compile(r"^(\d{4})\s*[-_/ ]?\s*[QqTt]\s*([1-4])$")
+_RE_MOIS = re.compile(r"^(\d{4})\s*[-_/]?\s*(\d{1,2})$")
+
+
+def _periode(libelle, unit: str) -> tuple[int, list[int]]:
+    """Période saisie → (finesse, indices dans l'unité) ; finesse 0 = mois, 1 = trimestre, 2 = année."""
+    s = str(libelle).strip()
+    m = _RE_AN.match(s)
+    if m:
+        y = int(m[1])
+        return 2, [y] if unit == "A" else [y * PAR_AN[unit] + i for i in range(PAR_AN[unit])]
+    m = _RE_TRIM.match(s)
+    if m:
+        y, q = int(m[1]), int(m[2])
+        if unit == "A":
+            raise ValueError(f"tev_bayes : période « {s} » (trimestre) avec unit='A' : saisir l'année.")
+        return 1, [y * 4 + q - 1] if unit == "Q" else [y * 12 + (q - 1) * 3 + i for i in range(3)]
+    m = _RE_MOIS.match(s)
+    if m and 1 <= int(m[2]) <= 12:
+        if unit != "M":
+            raise ValueError(f"tev_bayes : période « {s} » (mois) plus fine que l'unité choisie ({NOMS_UNITE[unit]}).")
+        return 0, [int(m[1]) * 12 + int(m[2]) - 1]
+    raise ValueError(f"tev_bayes : période « {s} » illisible (formats : 2027, 2027Q1 ou 2027T1, 2027-03).")
+
+
+def _nombre(v):
+    if v is None or (isinstance(v, float) and np.isnan(v)) or v is pd.NA:
+        return None
+    if isinstance(v, str):
+        v = v.replace("\u202f", "").replace(" ", "").replace("%", "").replace(",", ".")
+        if not v:
+            return None
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        raise ValueError(f"tev_bayes : valeur « {v} » non numérique.") from None
+
+
+def _paires(entrees) -> list[tuple]:
+    """dict période → valeur, liste de paires ou d'enregistrements, ou DataFrame (période, valeur)."""
+    if entrees is None:
+        return []
+    if isinstance(entrees, pd.DataFrame):
+        if entrees.shape[1] < 2:
+            raise ValueError("tev_bayes : la saisie doit avoir une colonne période et une colonne valeur.")
+        cols = list(entrees.columns)
+        kp = next((c for c in cols if str(c).lower() in ("period", "période", "periode")), cols[0])
+        kv = [c for c in cols if c != kp][0]
+        brut = list(zip(entrees[kp], entrees[kv]))
+    elif isinstance(entrees, dict):
+        brut = list(entrees.items())
+    else:
+        brut = []
+        for e in entrees:
+            if isinstance(e, dict):
+                vals = list(e.values())
+                brut.append((e.get("period", e.get("période", vals[0])), e.get("value", e.get("valeur", vals[-1]))))
+            else:
+                brut.append(tuple(e))
+    sortie = []
+    for per, val in brut:
+        v = _nombre(val)
+        if per is None or str(per).strip() in ("", "nan", "None") or v is None:
+            continue
+        sortie.append((str(per).strip(), v))
+    return sortie
+
+
+def _repartir(paires: list[tuple], unit: str, somme: bool, nom: str, warnings: list) -> dict[int, float]:
+    """Saisie → valeur par période de l'unité. Les périodes les plus fines l'emportent. ``somme=True``
+    (production) : la valeur d'une période large (année, trimestre en mois) est répartie à parts égales sur ses
+    sous-périodes non saisies, après déduction des saisies plus fines ; ``somme=False`` (%) : même valeur pour
+    chaque sous-période non saisie."""
+    lues = sorted(((*_periode(lib, unit), v, lib) for lib, v in paires), key=lambda t: t[0])
+    res: dict[int, float] = {}
+    for _, idx, v, lib in lues:
+        libres = [i for i in idx if i not in res]
+        if not libres:
+            if not somme or abs(v - sum(res[i] for i in idx)) > 1e-6:
+                warnings.append(f"{nom} : {lib} déjà couvert par des saisies plus fines ou en double : ignoré.")
+            continue
+        if not somme:
+            res.update({i: v for i in libres})
+            continue
+        reste = v - sum(res[i] for i in idx if i in res)
+        if reste < 0:
+            warnings.append(f"{nom} : {lib} = {v:g} est inférieur à ses sous-périodes déjà saisies : 0 pour les "
+                            f"autres sous-périodes.")
+            reste = 0.0
+        res.update({i: reste / len(libres) for i in libres})
+    return res
 
 
 def _agreger(groupes_membres: list[list[Cohorte]]) -> list[Cohorte]:
@@ -115,11 +236,29 @@ def _mcmc_cohorte(c: Cohorte, horizon, weib, prior, confidence, draws, tune, cha
                                   "« by » et avant l'ensemble des données. Défaut : sculpture puis cluster "
                                   "(SCULPTURE_C, CLUSTER_RESULT) ; ex. [\"SCULPTURE_C\", \"PCP\"]. Un niveau "
                                   "absent des données est ignoré (avertissement)."},
-        "unit": {"type": "string", "enum": ["Q", "M"], "default": "Q",
-                 "description": "Unité des cohortes et des âges : trimestre (Q) ou mois (M)."},
+        "unit": {"type": "string", "enum": list(UNITES), "default": "Q",
+                 "description": "Unité des cohortes et des âges : trimestre (Q), mois (M) ou année (A : toutes les "
+                                "fabrications d'une année forment une cohorte ; année de référence entamée exclue)."},
         "horizon": {"type": ["integer", "string"], "default": 20,
                     "description": "Âge projeté, dans l'unité choisie, ou \"auto\" : âge de maturité (T90, âge "
                                    "auquel 90 % des retours sont arrivés) de la loi de délai retenue."},
+        "future_periods": {"type": ["integer", "null"], "default": None,
+                           "description": "Nombre de périodes à venir (dans l'unité) : retours attendus par période "
+                                          "calendaire et, si renseigné, cohortes à fabriquer. Défaut : deux ans "
+                                          "(8 trimestres, 24 mois, 2 ans), étendu aux périodes saisies."},
+        "future_production": {"type": ["object", "null"], "default": None,
+                              "description": "Production à venir du périmètre : {période: quantité}, période = "
+                                             "2027, 2027Q1 (ou 2027T1) ou 2027-03. Une année (ou un trimestre en "
+                                             "mois) est répartie à parts égales sur ses sous-périodes non saisies ; "
+                                             "période non saisie = production moyenne de la dernière année. Avec "
+                                             "by, répartie entre les groupes au prorata de leur production de la "
+                                             "dernière année. Renseigner cette saisie, improvement ou "
+                                             "future_periods ajoute les cohortes à venir."},
+        "improvement": {"type": ["object", "null"], "default": None,
+                        "description": "Amélioration attendue des cohortes à venir, en % de baisse du nombre de "
+                                       "retours par rapport au niveau habituel : {période: %}, ex. {\"2027\": 20} = "
+                                       "-20 % pour chaque période de 2027 (non cumulatif). Le délai de retour ne "
+                                       "change pas. Négatif = dégradation. Défaut : 0."},
         "method": {"type": "string", "enum": list(METHODES), "default": "rapide",
                    "description": "rapide (Bayes empirique, sans MCMC) ou mcmc (TEVModel, PyMC requis)."},
         "confidence": {"type": "number", "default": 0.95, "description": "Niveau des intervalles."},
@@ -151,8 +290,8 @@ def _mcmc_cohorte(c: Cohorte, horizon, weib, prior, confidence, draws, tune, cha
         "as_of": AS_OF,
     },
 )
-def tev_bayes(returns, production, by=None, levels=None, unit="Q", horizon=20, method="rapide", confidence=0.95,
-              min_returns=10, recul_min=0.5, precision_max=0.2, dispersion_min=0.3, band_min=0.1,
+def tev_bayes(returns, production, by=None, levels=None, unit="Q", horizon=20, future_periods=None,
+              future_production=None, improvement=None, method="rapide", confidence=0.95, min_returns=10, recul_min=0.5, precision_max=0.2, dispersion_min=0.3, band_min=0.1,
               mcmc_maturity_min=0.5, draws=1000, tune=1000, chains=4, seed=0, ref_quarter=None,
               as_of=None) -> KPIResult:
     """Projection TEV bayésienne : quel ppM chaque cohorte de fabrication atteindra-t-elle à ``horizon`` ?
@@ -203,6 +342,37 @@ def tev_bayes(returns, production, by=None, levels=None, unit="Q", horizon=20, m
         (au moins ``band_min``). ``above_reference`` : cohorte en cours dont le taux dépasse le haut du niveau
         habituel et dont la borne basse dépasse le niveau habituel ; ``finished_above`` : idem pour une cohorte mûre.
 
+    Unité
+        ``unit`` = ``"Q"`` (trimestre), ``"M"`` (mois) ou ``"A"`` (année : toutes les fabrications d'une année
+        forment une cohorte, âges en années). En année, l'année du trimestre de référence n'est prise que si ce
+        trimestre est le 4e (sinon cohortes et retours jusqu'à la fin de l'année d'avant).
+
+    Cohortes à venir (scénario de fabrication)
+        Activées par ``future_production``, ``improvement`` ou ``future_periods``. Une cohorte par période à venir
+        (``future_periods`` périodes, défaut deux ans, étendu aux périodes saisies) :
+
+        - production : saisie du périmètre ``{période: quantité}`` (``2027``, ``2027Q1`` ou ``2027T1``,
+          ``2027-03``). Une année (ou un trimestre en mois) est répartie à parts égales sur ses sous-périodes non
+          saisies, après déduction des saisies plus fines (la période la plus fine l'emporte). Période non
+          saisie : production moyenne de la dernière année complète. Avec ``by``, chaque période est répartie
+          entre les groupes au prorata de leur production de la dernière année (``meta["future"]["shares"]``) ;
+        - amélioration : ``{période: %}`` de baisse du nombre de retours par rapport au niveau habituel, même
+          valeur pour chaque sous-période d'une année saisie (non cumulatif : 20 puis 30 = -20 % puis -30 % du
+          niveau habituel). Seule la part de pneus qui reviendront baisse, pas le délai. Cohortes à venir
+          seulement ;
+        - projection : courbe des délais du niveau retenu, niveau de retours = niveau habituel du groupe, avec
+          l'écart observé entre cohortes (au moins ``band_min``) × (1 − amélioration). Lignes ``status = "à
+          venir"``, ``method = "fabrication à venir"``, colonnes ``production_source`` et ``improvement_pct``.
+
+    Vues additionnées (tirages de la méthode rapide, intervalles par somme des simulations)
+        - ``meta["year_summary"]`` : par année de fabrication (et groupe, + ``TOTAL`` avec ``by``) : production,
+          retours observés, retours et ppM projetés à l'horizon (+ bornes) ;
+        - ``meta["calendar"]`` : retours attendus par période calendaire à venir (``future_periods`` périodes),
+          venant des cohortes existantes et des cohortes à venir ; ``meta["calendar_year"]`` : la même chose par
+          année (colonne ``periods`` : périodes couvertes) ;
+        - graphe ``res.plot(view="year")`` : une courbe par année de fabrication (TEV classique, cohortes de
+          l'année additionnées). ``qualikpi.presentation.tev_bayes_tableaux(res)`` : ces tableaux en DataFrame.
+
     Entrées
         - ``returns`` : ``return_date``, ``prod_date``, ``quantity`` (+ colonnes de ``by``).
         - ``production`` : ``prod_date``, ``quantity`` (+ colonnes de ``by``).
@@ -213,15 +383,19 @@ def tev_bayes(returns, production, by=None, levels=None, unit="Q", horizon=20, m
         ``projected_ppm``, ``lower_ppm``, ``upper_ppm``, ``maturity_pct``, ``return_probability`` (+ bornes),
         ``rate_ppm`` (+ bornes), ``shape``, ``scale``, ``t90``, ``level``, ``level_value``, ``level_choice``,
         ``reference_ppm``, ``reference_upper_ppm``, ``method``, ``convergence``, ``status``, ``above_reference``,
-        ``finished_above``. ``value`` = nombre de cohortes nettement au-dessus. ``meta`` : ``reference_ppm``,
+        ``finished_above``, ``projected_returns`` (+ bornes, en nombre de retours), ``production_source``,
+        ``improvement_pct``. ``value`` = nombre de cohortes nettement au-dessus. ``meta`` : ``reference_ppm``,
         ``curves`` (ppM cumulé par âge avec intervalle), ``weibull`` (loi retenue par groupe), ``prior``,
-        ``methods``, ``levels_used``, ``headline``.
+        ``methods``, ``levels_used``, ``headline``, ``future``, ``year_summary``, ``calendar``, ``calendar_year``,
+        ``year_curves``.
     """
     # ------------------------------------------------------------------ contrôles
     if method not in METHODES:
         raise ValueError(f"tev_bayes : method doit valoir {' ou '.join(METHODES)}.")
-    if unit not in ("Q", "M"):
-        raise ValueError("tev_bayes : unit doit valoir 'Q' (trimestre) ou 'M' (mois).")
+    if unit not in UNITES:
+        raise ValueError("tev_bayes : unit doit valoir 'Q' (trimestre), 'M' (mois) ou 'A' (année).")
+    if future_periods is not None and (int(future_periods) != future_periods or future_periods < 1):
+        raise ValueError("tev_bayes : future_periods doit être un entier ≥ 1.")
     if "prod_date" not in returns.columns:
         raise KeyError("tev_bayes : colonne 'prod_date' requise dans returns.")
     if not 0 < confidence < 1:
@@ -237,10 +411,13 @@ def tev_bayes(returns, production, by=None, levels=None, unit="Q", horizon=20, m
             raise KeyError(f"tev_bayes : colonne '{c}' absente de returns ou de production.")
     levels = NIVEAUX_DEFAUT if levels is None else as_list(levels)
     ref = _resolve_ref(ref_quarter, returns["return_date"], as_of=as_of)
-    ref_idx = ref.year * 4 + ref.quarter - 1 if unit == "Q" else ref_month(ref)
-    nom_unite = "trimestres" if unit == "Q" else "mois"
+    ref_idx = indice_reference(ref, unit)
+    nom_unite = NOMS_UNITE[unit]
     nom_fin = "+".join(by) if by else "périmètre"
     warnings: list[str] = []
+    if unit == "A" and ref.quarter != 4:
+        warnings.append(f"Unité année : {ref.year} n'est pas complète au trimestre de référence {ref} ; cohortes et "
+                        f"retours jusqu'à fin {ref.year - 1}.")
 
     # ------------------------------------------------------------------ triangle par groupe le plus fin
     exp, _ = _exposure_frame("production", None, production, "tev_bayes")
@@ -337,10 +514,43 @@ def tev_bayes(returns, production, by=None, levels=None, unit="Q", horizon=20, m
                                f"recul {a['recul']}, {a['retours']:.0f} retours)")
         return retenu, " ; ".join(journal)
 
+    # ------------------------------------------------------------------ périodes à venir
+    saisie_prod = _repartir(_paires(future_production), unit, True, "future_production", warnings)
+    saisie_imp = _repartir(_paires(improvement), unit, False, "improvement", warnings)
+    for nom_s, saisie in (("future_production", saisie_prod), ("improvement", saisie_imp)):
+        passees = sorted(i for i in saisie if i <= ref_idx)
+        if passees:
+            warnings.append(f"{nom_s} : période(s) déjà passée(s) ignorée(s) ({', '.join(_libelle(i, unit) for i in passees[:4])}"
+                            f"{'…' if len(passees) > 4 else ''}) ; référence {_libelle(ref_idx, unit)}.")
+            for i in passees:
+                saisie.pop(i)
+    if any(v < 0 for v in saisie_prod.values()):
+        raise ValueError("tev_bayes : future_production ne peut pas être négative.")
+    if any(v > 100 for v in saisie_imp.values()):
+        raise ValueError("tev_bayes : improvement est un % de baisse, au plus 100.")
+    avec_futur = bool(saisie_prod or saisie_imp or future_periods)
+    n_futur = int(future_periods or FUTUR_DEFAUT[unit])
+    n_futur = max([n_futur] + [i - ref_idx for i in (*saisie_prod, *saisie_imp)])
+    fenetre = PAR_AN[unit]                                   # dernière année complète
+    recent = {g: sum(c.n for c in cs if c.extra["c"] > ref_idx - fenetre) for g, cs in groupes.items()}
+    total_recent = sum(recent.values())
+    parts = {g: (v / total_recent if total_recent > 0 else 0.0) for g, v in recent.items()}
+    source_moy = f"moyenne de la dernière année ({fenetre} {nom_unite})" if fenetre > 1 else "production de la dernière année"
+    futur = []                                               # (indice, production du périmètre, source, %)
+    if avec_futur:
+        for j in range(1, n_futur + 1):
+            i = ref_idx + j
+            futur.append((i, saisie_prod.get(i, total_recent / fenetre), "saisie" if i in saisie_prod else source_moy,
+                          saisie_imp.get(i, 0.0)))
+        if total_recent <= 0:
+            warnings.append("Cohortes à venir : pas de production sur la dernière année, répartition entre groupes "
+                            "impossible (production nulle).")
+
     # ------------------------------------------------------------------ projection
     lignes, courbes = [], []
+    annees_g, calendrier_g, courbes_annee = {}, {}, []
     infos_weib, infos_prior, references, cv_groupes, niveaux_ref, fh_groupes, horizons = {}, {}, {}, {}, {}, {}, {}
-    for g, cohortes in groupes.items():
+    for i_g, (g, cohortes) in enumerate(groupes.items()):
         etiquette = " / ".join(str(x) for x in g) if g else "périmètre"
         retenu, journal = choisir(g)
         if retenu is None:
@@ -366,7 +576,7 @@ def tev_bayes(returns, production, by=None, levels=None, unit="Q", horizon=20, m
         cv_groupes[g] = max(cv if cv is not None else dispersion_min, band_min)
         fh_groupes[g] = float(weibull_cdf(float(H), weib["scale"], weib["shape"]))
         niveaux_ref[g] = prior["mean"] * fh_groupes[g] * 1e6
-        rapides = projeter_rapide(cohortes, H, weib, prior, confidence, seed=seed)
+        rapides, tir = projeter_rapide(cohortes, H, weib, prior, confidence, seed=seed + i_g, retour_tirages=True)
         for c, s in zip(cohortes, rapides):
             mure = c.hindsight >= H
             methode, conv = "bayes empirique", ("sans échantillonnage" if weib["cov"] is not None
@@ -398,6 +608,150 @@ def tev_bayes(returns, production, by=None, levels=None, unit="Q", horizon=20, m
             courbes.append({**{str(k): str(v) for k, v in zip(by, g)}, "cohort": c.nom, "horizon": H,
                             **s["courbe"]})
 
+        # ---- tirages : cohortes à venir, somme par année de fabrication, retours par période calendaire
+        shapes, scales = tir["shapes"], tir["scales"]
+        nt = shapes.size
+        a_max = max([H] + [c.hindsight for c in cohortes]) + n_futur + 1
+        FF = np.vstack([weibull_cdf(float(a), scales, shapes) for a in range(a_max + 1)])   # âge × tirage
+        q_a = (1 - confidence) / 2
+        par_an: dict[int, dict] = {}
+        cal_obs, cal_fut = np.zeros((nt, n_futur)), np.zeros((nt, n_futur))
+
+        def annee_de(idx):
+            acc = par_an.setdefault(int(idx) // PAR_AN[unit], {"cumul": np.zeros((nt, H + 1)), "n": 0.0, "obs": 0.0,
+                                                              "h": [], "futures": 0})
+            return acc
+
+        for c, p_c in zip(cohortes, tir["p"]):
+            h = int(c.hindsight)
+            r_c = np.asarray(c.counts, float)[:h]
+            R = float(r_c.sum())
+            passe = np.concatenate([[0.0], np.cumsum(r_c)])
+            cum = np.empty((nt, H + 1))
+            for age in range(H + 1):
+                cum[:, age] = passe[age] if age <= h else R + c.n * p_c * (FF[age] - FF[h])
+            acc = annee_de(c.extra["c"])
+            acc["cumul"] += cum
+            acc["n"] += c.n
+            acc["obs"] += float(passe[min(h, H)])
+            acc["h"].append(h)
+            for k in range(1, n_futur + 1):
+                cal_obs[:, k - 1] += c.n * p_c * (FF[h + k] - FF[h + k - 1])
+        if futur:
+            # cohorte à venir = cohorte typique du groupe : niveau habituel, écart entre cohortes observé (au moins
+            # band_min ; dispersion_min si trop peu de cohortes avancées pour le mesurer)
+            m_f = prior["mean"]
+            cv_f = cv_groupes[g] if prior["cv_entre_cohortes"] is not None else max(dispersion_min, band_min)
+            kap = max((1 - m_f) / (m_f * cv_f ** 2) - 1, 1.0)
+            a_f, b_f = m_f * kap, (1 - m_f) * kap
+            rng_f = np.random.default_rng([int(seed), i_g, 7])
+            for j, (i_c, n_tot, source, imp) in enumerate(futur, start=1):
+                n_c = float(n_tot) * parts.get(g, 0.0)
+                p_f = rng_f.beta(a_f, b_f, nt) * (1 - imp / 100)
+                cum = n_c * p_f[:, None] * FF[: H + 1].T
+                acc = annee_de(i_c)
+                acc["cumul"] += cum
+                acc["n"] += n_c
+                acc["h"].append(0)
+                acc["futures"] += 1
+                for k in range(j, n_futur + 1):
+                    cal_fut[:, k - 1] += n_c * p_f * (FF[k - j + 1] - FF[k - j])
+                ppm = p_f * FF[H] * 1e6
+                lo_f, med_f, hi_f = np.quantile(ppm, [q_a, 0.5, 1 - q_a])
+                lignes.append({
+                    **dict(zip(by, g)), "cohort": _libelle(i_c, unit), "production": n_c, "age_observed": 0,
+                    "observed_returns": 0.0, "observed_ppm": 0.0, "horizon": H,
+                    "projected_ppm": float(med_f), "lower_ppm": float(lo_f), "upper_ppm": float(hi_f),
+                    "return_probability": float(np.median(p_f)),
+                    "return_probability_lower": float(np.quantile(p_f, q_a)),
+                    "return_probability_upper": float(np.quantile(p_f, 1 - q_a)),
+                    "shape": float(np.median(shapes)), "scale": float(np.median(scales)), "t90": a["t90"],
+                    "level": niv, "level_value": valeur_txt, "level_choice": journal,
+                    "method": "fabrication à venir", "convergence": "—", "status": "à venir",
+                    "production_source": source, "improvement_pct": imp,
+                })
+                qc = np.quantile(cum / n_c * 1e6, [q_a, 0.5, 1 - q_a], axis=0) if n_c > 0 \
+                    else np.zeros((3, H + 1))
+                courbes.append({**{str(k): str(v) for k, v in zip(by, g)}, "cohort": _libelle(i_c, unit),
+                                "horizon": H, "median": qc[1].round(3).tolist(), "lower": qc[0].round(3).tolist(),
+                                "upper": qc[2].round(3).tolist()})
+        annees_g[g] = par_an
+        calendrier_g[g] = (cal_obs, cal_fut)
+        for y, acc in sorted(par_an.items()):
+            if acc["n"] <= 0:
+                continue
+            qc = np.quantile(acc["cumul"] / acc["n"] * 1e6, [q_a, 0.5, 1 - q_a], axis=0)
+            h_min = min(acc["h"])
+            statut = ("à venir" if acc["futures"] == len(acc["h"]) else "mûre" if h_min >= H else "projetée")
+            courbes_annee.append({**{str(k): str(v) for k, v in zip(by, g)}, "cohort": str(y), "horizon": H,
+                                  "age_observed": h_min, "status": statut, "production": acc["n"],
+                                  "level": niv, "level_value": valeur_txt, "t90": a["t90"],
+                                  "median": qc[1].round(3).tolist(), "lower": qc[0].round(3).tolist(),
+                                  "upper": qc[2].round(3).tolist()})
+
+    # ------------------------------------------------------------------ vues par année et calendrier
+    q_a = (1 - confidence) / 2
+
+    def quantiles(x):
+        lo, med, hi = np.quantile(x, [q_a, 0.5, 1 - q_a])
+        return float(med), float(lo), float(hi)
+
+    def cle_groupe(g):
+        return dict(zip(by, g))
+
+    lignes_an, tot_an = [], {}
+    for g, par_an in annees_g.items():
+        for y, acc in sorted(par_an.items()):
+            ret = acc["cumul"][:, -1]
+            med, lo, hi = quantiles(ret)
+            lignes_an.append({**cle_groupe(g), "year": y, "cohorts": len(acc["h"]), "future_cohorts": acc["futures"],
+                              "production": acc["n"], "observed_returns": acc["obs"], "horizon": acc["cumul"].shape[1] - 1,
+                              "projected_returns": med, "projected_returns_lower": lo, "projected_returns_upper": hi})
+            t_acc = tot_an.setdefault(y, {"ret": 0.0, "n": 0.0, "obs": 0.0, "nb": 0, "fut": 0, "H": set()})
+            t_acc["ret"] = t_acc["ret"] + ret
+            t_acc["n"] += acc["n"]
+            t_acc["obs"] += acc["obs"]
+            t_acc["nb"] += len(acc["h"])
+            t_acc["fut"] += acc["futures"]
+            t_acc["H"].add(acc["cumul"].shape[1] - 1)
+    if by and len(annees_g) > 1:
+        for y, t_acc in sorted(tot_an.items()):
+            med, lo, hi = quantiles(t_acc["ret"])
+            lignes_an.append({**{b: TOTAL for b in by}, "year": y, "cohorts": t_acc["nb"], "future_cohorts": t_acc["fut"],
+                              "production": t_acc["n"], "observed_returns": t_acc["obs"],
+                              "horizon": next(iter(t_acc["H"])) if len(t_acc["H"]) == 1 else np.nan,
+                              "projected_returns": med, "projected_returns_lower": lo, "projected_returns_upper": hi})
+    annuel = pd.DataFrame(lignes_an)
+    if len(annuel):
+        for suf in ("", "_lower", "_upper"):
+            annuel[f"projected_ppm{suf}"] = np.where(annuel["production"] > 0, annuel[f"projected_returns{suf}"]
+                                                     / annuel["production"] * 1e6, np.nan)
+
+    periodes = [ref_idx + k for k in range(1, n_futur + 1)]
+    lignes_cal = []
+    cles_cal = list(calendrier_g.items())
+    if by and len(calendrier_g) > 1:
+        cles_cal.append(((TOTAL,) * len(by), (sum(v[0] for v in calendrier_g.values()),
+                                               sum(v[1] for v in calendrier_g.values()))))
+    lignes_cal_an = []
+    for g, (c_obs, c_fut) in cles_cal:
+        tot = c_obs + c_fut
+        for k, i in enumerate(periodes):
+            med, lo, hi = quantiles(tot[:, k])
+            lignes_cal.append({**cle_groupe(g), "period": _libelle(i, unit), "returns_existing": float(np.median(c_obs[:, k])),
+                               "returns_future_cohorts": float(np.median(c_fut[:, k])), "returns": med,
+                               "returns_lower": lo, "returns_upper": hi})
+        ans = sorted({i // PAR_AN[unit] for i in periodes})
+        for y in ans:
+            ks = [k for k, i in enumerate(periodes) if i // PAR_AN[unit] == y]
+            med, lo, hi = quantiles(tot[:, ks].sum(axis=1))
+            lignes_cal_an.append({**cle_groupe(g), "year": y, "periods": f"{len(ks)} / {PAR_AN[unit]}",
+                                  "returns_existing": float(np.median(c_obs[:, ks].sum(axis=1))),
+                                  "returns_future_cohorts": float(np.median(c_fut[:, ks].sum(axis=1))),
+                                  "returns": med, "returns_lower": lo, "returns_upper": hi})
+    calendrier = pd.DataFrame(lignes_cal)
+    calendrier_an = pd.DataFrame(lignes_cal_an)
+
     # ------------------------------------------------------------------ niveau habituel et alerte
     t = pd.DataFrame(lignes)
     for col in ("observed_ppm", "horizon", "projected_ppm", "lower_ppm", "upper_ppm", "return_probability",
@@ -405,9 +759,15 @@ def tev_bayes(returns, production, by=None, levels=None, unit="Q", horizon=20, m
         if col not in t.columns:
             t[col] = np.nan
         t[col] = pd.to_numeric(t[col], errors="coerce")
-    for col in ("level", "level_value", "level_choice", "method", "convergence"):
+    for col in ("level", "level_value", "level_choice", "method", "convergence", "production_source"):
         if col not in t.columns:
             t[col] = ""
+    t["production_source"] = t["production_source"].fillna("")
+    t["improvement_pct"] = pd.to_numeric(t["improvement_pct"], errors="coerce") if "improvement_pct" in t.columns \
+        else np.nan
+    for suf in ("", "_lower", "_upper"):
+        col = "projected_ppm" if not suf else f"{'lower' if suf == '_lower' else 'upper'}_ppm"
+        t[f"projected_returns{suf}"] = t[col] * pd.to_numeric(t["production"], errors="coerce") / 1e6
     t["status"] = t["status"].fillna("non projetée") if "status" in t.columns else "non projetée"
     with np.errstate(divide="ignore", invalid="ignore"):
         t["maturity_pct"] = np.where(t["projected_ppm"] > 0, t["observed_ppm"] / t["projected_ppm"] * 100, np.nan)
@@ -431,10 +791,12 @@ def tev_bayes(returns, production, by=None, levels=None, unit="Q", horizon=20, m
     t["above_reference"] = au_dessus & (t["status"] == "projetée")
     t["finished_above"] = au_dessus & (t["status"] == "mûre")
     cols = by + ["cohort", "production", "age_observed", "observed_returns", "observed_ppm", "horizon",
-                 "projected_ppm", "lower_ppm", "upper_ppm", "maturity_pct", "return_probability",
+                 "projected_ppm", "lower_ppm", "upper_ppm", "projected_returns", "projected_returns_lower",
+                 "projected_returns_upper", "maturity_pct", "return_probability",
                  "return_probability_lower", "return_probability_upper", "rate_ppm", "rate_lower_ppm",
                  "rate_upper_ppm", "shape", "scale", "t90", "level", "level_value", "level_choice", "reference_ppm",
-                 "reference_upper_ppm", "method", "convergence", "status", "above_reference", "finished_above"]
+                 "reference_upper_ppm", "method", "convergence", "status", "above_reference", "finished_above",
+                 "production_source", "improvement_pct"]
     t = t[cols]
 
     # ------------------------------------------------------------------ synthèse
@@ -465,18 +827,45 @@ def tev_bayes(returns, production, by=None, levels=None, unit="Q", horizon=20, m
     replis = int(sum(v for k, v in methodes.items() if "repli" in k or "loi de délai" in k))
     if replis:
         head += f" {replis} projection(s) par méthode de repli (voir la colonne method)."
+    if calendrier_g:
+        tot = sum(o + f for o, f in calendrier_g.values())
+        med, lo, hi = quantiles(tot.sum(axis=1))
+        fut_txt = ""
+        if futur:
+            m_f = float(np.median(sum(f for _, f in calendrier_g.values()).sum(axis=1)))
+            fut_txt = f", dont {fr(m_f, 0)} des {len(futur)} cohortes à venir"
+        head += (f" Retours attendus sur les {n_futur} prochains {nom_unite} ({_libelle(periodes[0], unit)} → "
+                 f"{_libelle(periodes[-1], unit)}) : {fr(med, 0)} [{fr(lo, 0)} – {fr(hi, 0)}]{fut_txt}.")
     reference = next(iter(references.values())) if len(references) == 1 else None
     h_unique = next(iter(horizons.values())) if len(set(horizons.values())) == 1 else None
+
+    def enregistrements(df):
+        if df is None or df.empty:
+            return []
+        num = df.select_dtypes("float").columns
+        return df.assign(**{c: df[c].round(3) for c in num}).to_dict("records")
+
+    infos_futur = {
+        "active": avec_futur, "periods": [_libelle(i, unit) for i in periodes],
+        "production": [{"period": _libelle(i, unit), "production": n, "source": src, "improvement_pct": imp}
+                       for i, n, src, imp in futur],
+        "shares": {(" / ".join(str(x) for x in g) if by else "périmètre"): v for g, v in parts.items()},
+        "share_window": f"{_libelle(ref_idx - fenetre + 1, unit)} → {_libelle(ref_idx, unit)}",
+    }
     return KPIResult(
         "tev_bayes", t, float(len(above)), "cohorte(s) au-dessus du niveau habituel",
         f"Cohortes en dérive — TEV bayésienne {h_txt}", "",
         dict(by=by or None, levels=niveaux_actifs or None, unit=unit, horizon=horizon, method=method,
              confidence=confidence, min_returns=min_returns, recul_min=recul_min, precision_max=precision_max,
              dispersion_min=dispersion_min, band_min=band_min, mcmc_maturity_min=mcmc_maturity_min,
+             future_periods=future_periods, future_production=future_production, improvement=improvement,
              ref_quarter=str(ref)),
         meta={"reference_ppm": reference if reference is not None else references, "curves": courbes,
               "weibull": infos_weib, "prior": infos_prior, "methods": methodes, "levels_used": niveaux_utilises,
-              "unit": unit, "confidence": confidence, "above": above["cohort"].tolist(), "headline": head},
+              "unit": unit, "confidence": confidence, "above": above["cohort"].tolist(), "headline": head,
+              "future": infos_futur, "year_summary": enregistrements(annuel), "calendar": enregistrements(calendrier),
+              "calendar_year": enregistrements(calendrier_an), "year_curves": courbes_annee},
         plot_defaults={"kind": "tev_bayes", "reference_ppm": reference, "horizon": h_unique or "auto",
-                       "unit": unit, "confidence": confidence, "by": by, "curves": courbes},
+                       "unit": unit, "confidence": confidence, "by": by, "curves": courbes,
+                       "year_curves": courbes_annee},
         warnings=warnings)

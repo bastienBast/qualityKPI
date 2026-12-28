@@ -3805,8 +3805,11 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 |---|---|---|---|
 | `by` | string / array / null | None | Groupe projeté (niveau le plus fin), ex. CAI. Défaut : tout le périmètre d'un bloc. |
 | `levels` | array / null | ['SCULPTURE_C', 'CLUSTER_RESULT'] | Niveaux supérieurs pour la loi de délai, du plus fin au plus large, après « by » et avant l'ensemble des données. Défaut : sculpture puis cluster (SCULPTURE_C, CLUSTER_RESULT) ; ex. ["SCULPTURE_C", "PCP"]. Un niveau absent des données est ignoré (avertissement). |
-| `unit` | string | Q | Unité des cohortes et des âges : trimestre (Q) ou mois (M). |
+| `unit` | string | Q | Unité des cohortes et des âges : trimestre (Q), mois (M) ou année (A : toutes les fabrications d'une année forment une cohorte ; année de référence entamée exclue). |
 | `horizon` | integer / string | 20 | Âge projeté, dans l'unité choisie, ou "auto" : âge de maturité (T90, âge auquel 90 % des retours sont arrivés) de la loi de délai retenue. |
+| `future_periods` | integer / null | None | Nombre de périodes à venir (dans l'unité) : retours attendus par période calendaire et, si renseigné, cohortes à fabriquer. Défaut : deux ans (8 trimestres, 24 mois, 2 ans), étendu aux périodes saisies. |
+| `future_production` | object / null | None | Production à venir du périmètre : {période: quantité}, période = 2027, 2027Q1 (ou 2027T1) ou 2027-03. Une année (ou un trimestre en mois) est répartie à parts égales sur ses sous-périodes non saisies ; période non saisie = production moyenne de la dernière année. Avec by, répartie entre les groupes au prorata de leur production de la dernière année. Renseigner cette saisie, improvement ou future_periods ajoute les cohortes à venir. |
+| `improvement` | object / null | None | Amélioration attendue des cohortes à venir, en % de baisse du nombre de retours par rapport au niveau habituel : {période: %}, ex. {"2027": 20} = -20 % pour chaque période de 2027 (non cumulatif). Le délai de retour ne change pas. Négatif = dégradation. Défaut : 0. |
 | `method` | string | rapide | rapide (Bayes empirique, sans MCMC) ou mcmc (TEVModel, PyMC requis). |
 | `confidence` | number | 0.95 | Niveau des intervalles. |
 | `min_returns` | integer | 10 | Condition de volume : retours minimum d'un niveau pour fournir la loi de délai. À baisser pour les dommages rares (la condition de précision reste le vrai garde-fou). |
@@ -3841,6 +3844,9 @@ res = q.tev_bayes()
 | `projected_ppm` | nombre |
 | `lower_ppm` | nombre |
 | `upper_ppm` | nombre |
+| `projected_returns` | nombre |
+| `projected_returns_lower` | nombre |
+| `projected_returns_upper` | nombre |
 | `maturity_pct` | nombre |
 | `return_probability` | nombre |
 | `return_probability_lower` | nombre |
@@ -3861,6 +3867,8 @@ res = q.tev_bayes()
 | `status` | texte |
 | `above_reference` | booléen |
 | `finished_above` | booléen |
+| `production_source` | texte |
+| `improvement_pct` | nombre |
 
 Valeur clé sur les données d'exemple : `1` cohorte(s) au-dessus du niveau habituel
 
@@ -3886,6 +3894,9 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
     "dispersion_min": 0.3,
     "band_min": 0.1,
     "mcmc_maturity_min": 0.5,
+    "future_periods": null,
+    "future_production": null,
+    "improvement": null,
     "ref_quarter": "2026Q3"
   },
   "meta": {
@@ -4798,7 +4809,496 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
     "above": [
       "2026Q1"
     ],
-    "headline": "1 cohorte(s) en cours ont un taux de retour nettement au-dessus du niveau habituel (au-delà de la variabilité habituelle entre cohortes, intervalle 95 %) ; ppM projeté à 20 trimestres : 2026Q1 (665 ppM). Loi de délai apprise sur les cohortes du périmètre (T90 7,7 trimestres) ; préciser by (ex. CAI) pour la cascade CAI → sculpture → cluster."
+    "headline": "1 cohorte(s) en cours ont un taux de retour nettement au-dessus du niveau habituel (au-delà de la variabilité habituelle entre cohortes, intervalle 95 %) ; ppM projeté à 20 trimestres : 2026Q1 (665 ppM). Loi de délai apprise sur les cohortes du périmètre (T90 7,7 trimestres) ; préciser by (ex. CAI) pour la cascade CAI → sculpture → cluster. Retours attendus sur les 8 prochains trimestres (2026Q4 → 2028Q3) : 1 695 [1 503 – 1 905].",
+    "future": {
+      "active": false,
+      "periods": [
+        "2026Q4",
+        "2027Q1",
+        "2027Q2",
+        "2027Q3",
+        "2027Q4",
+        "2028Q1",
+        "2028Q2",
+        "2028Q3"
+      ],
+      "production": [],
+      "shares": {
+        "périmètre": 1.0
+      },
+      "share_window": "2025Q4 → 2026Q3"
+    },
+    "year_summary": [
+      {
+        "year": 2023,
+        "cohorts": 1,
+        "future_cohorts": 0,
+        "production": 284384.0,
+        "observed_returns": 137.0,
+        "horizon": 20,
+        "projected_returns": 137.611,
+        "projected_returns_lower": 137.342,
+        "projected_returns_upper": 137.998,
+        "projected_ppm": 483.891,
+        "projected_ppm_lower": 482.946,
+        "projected_ppm_upper": 485.253
+      },
+      {
+        "year": 2024,
+        "cohorts": 4,
+        "future_cohorts": 0,
+        "production": 3252028.0,
+        "observed_returns": 1476.0,
+        "horizon": 20,
+        "projected_returns": 1536.897,
+        "projected_returns_lower": 1521.956,
+        "projected_returns_upper": 1553.673,
+        "projected_ppm": 472.597,
+        "projected_ppm_lower": 468.002,
+        "projected_ppm_upper": 477.755
+      },
+      {
+        "year": 2025,
+        "cohorts": 4,
+        "future_cohorts": 0,
+        "production": 3660789.0,
+        "observed_returns": 1144.0,
+        "horizon": 20,
+        "projected_returns": 1670.195,
+        "projected_returns_lower": 1608.441,
+        "projected_returns_upper": 1734.602,
+        "projected_ppm": 456.239,
+        "projected_ppm_lower": 439.37,
+        "projected_ppm_upper": 473.833
+      },
+      {
+        "year": 2026,
+        "cohorts": 3,
+        "future_cohorts": 0,
+        "production": 2638351.0,
+        "observed_returns": 281.0,
+        "horizon": 20,
+        "projected_returns": 1424.908,
+        "projected_returns_lower": 1264.757,
+        "projected_returns_upper": 1620.534,
+        "projected_ppm": 540.075,
+        "projected_ppm_lower": 479.374,
+        "projected_ppm_upper": 614.222
+      }
+    ],
+    "calendar": [
+      {
+        "period": "2026Q4",
+        "returns_existing": 423.414,
+        "returns_future_cohorts": 0.0,
+        "returns": 423.414,
+        "returns_lower": 390.597,
+        "returns_upper": 457.548
+      },
+      {
+        "period": "2027Q1",
+        "returns_existing": 374.186,
+        "returns_future_cohorts": 0.0,
+        "returns": 374.186,
+        "returns_lower": 338.326,
+        "returns_upper": 413.451
+      },
+      {
+        "period": "2027Q2",
+        "returns_existing": 304.94,
+        "returns_future_cohorts": 0.0,
+        "returns": 304.94,
+        "returns_lower": 270.192,
+        "returns_upper": 342.943
+      },
+      {
+        "period": "2027Q3",
+        "returns_existing": 229.712,
+        "returns_future_cohorts": 0.0,
+        "returns": 229.712,
+        "returns_lower": 199.497,
+        "returns_upper": 263.019
+      },
+      {
+        "period": "2027Q4",
+        "returns_existing": 160.702,
+        "returns_future_cohorts": 0.0,
+        "returns": 160.702,
+        "returns_lower": 136.698,
+        "returns_upper": 187.891
+      },
+      {
+        "period": "2028Q1",
+        "returns_existing": 104.802,
+        "returns_future_cohorts": 0.0,
+        "returns": 104.802,
+        "returns_lower": 86.402,
+        "returns_upper": 124.95
+      },
+      {
+        "period": "2028Q2",
+        "returns_existing": 63.441,
+        "returns_future_cohorts": 0.0,
+        "returns": 63.441,
+        "returns_lower": 50.662,
+        "returns_upper": 77.8
+      },
+      {
+        "period": "2028Q3",
+        "returns_existing": 35.948,
+        "returns_future_cohorts": 0.0,
+        "returns": 35.948,
+        "returns_lower": 27.376,
+        "returns_upper": 45.736
+      }
+    ],
+    "calendar_year": [
+      {
+        "year": 2026,
+        "periods": "1 / 4",
+        "returns_existing": 423.414,
+        "returns_future_cohorts": 0.0,
+        "returns": 423.414,
+        "returns_lower": 390.597,
+        "returns_upper": 457.548
+      },
+      {
+        "year": 2027,
+        "periods": "4 / 4",
+        "returns_existing": 1070.383,
+        "returns_future_cohorts": 0.0,
+        "returns": 1070.383,
+        "returns_lower": 946.122,
+        "returns_upper": 1205.561
+      },
+      {
+        "year": 2028,
+        "periods": "3 / 4",
+        "returns_existing": 204.085,
+        "returns_future_cohorts": 0.0,
+        "returns": 204.085,
+        "returns_lower": 164.274,
+        "returns_upper": 247.97
+      }
+    ],
+    "year_curves": [
+      {
+        "cohort": "2023",
+        "horizon": 20,
+        "age_observed": 12,
+        "status": "projetée",
+        "production": 284384.0,
+        "level": "périmètre",
+        "level_value": "",
+        "t90": 7.711470910233994,
+        "median": [
+          0.0,
+          0.0,
+          56.262,
+          154.72,
+          242.63,
+          302.408,
+          365.703,
+          386.801,
+          418.448,
+          443.063,
+          457.128,
+          478.227,
+          481.743,
+          483.023,
+          483.562,
+          483.775,
+          483.853,
+          483.88,
+          483.888,
+          483.89,
+          483.891
+        ],
+        "lower": [
+          0.0,
+          0.0,
+          56.262,
+          154.72,
+          242.63,
+          302.408,
+          365.703,
+          386.801,
+          418.448,
+          443.063,
+          457.128,
+          478.227,
+          481.743,
+          482.511,
+          482.805,
+          482.905,
+          482.935,
+          482.943,
+          482.945,
+          482.946,
+          482.946
+        ],
+        "upper": [
+          0.0,
+          0.0,
+          56.262,
+          154.72,
+          242.63,
+          302.408,
+          365.703,
+          386.801,
+          418.448,
+          443.063,
+          457.128,
+          478.227,
+          481.743,
+          483.694,
+          484.602,
+          484.999,
+          485.157,
+          485.223,
+          485.245,
+          485.251,
+          485.253
+        ]
+      },
+      {
+        "cohort": "2024",
+        "horizon": 20,
+        "age_observed": 8,
+        "status": "projetée",
+        "production": 3252028.0,
+        "level": "périmètre",
+        "level_value": "",
+        "t90": 7.711470910233994,
+        "median": [
+          0.0,
+          16.605,
+          74.108,
+          151.905,
+          230.01,
+          301.35,
+          359.16,
+          400.981,
+          430.193,
+          450.719,
+          461.689,
+          467.654,
+          470.423,
+          471.711,
+          472.255,
+          472.486,
+          472.559,
+          472.582,
+          472.592,
+          472.596,
+          472.597
+        ],
+        "lower": [
+          0.0,
+          16.605,
+          74.108,
+          151.905,
+          230.01,
+          301.35,
+          359.16,
+          400.981,
+          430.193,
+          449.996,
+          460.043,
+          464.871,
+          466.858,
+          467.6,
+          467.872,
+          467.963,
+          467.991,
+          467.999,
+          468.002,
+          468.002,
+          468.002
+        ],
+        "upper": [
+          0.0,
+          16.605,
+          74.108,
+          151.905,
+          230.01,
+          301.35,
+          359.16,
+          400.981,
+          430.193,
+          451.483,
+          463.462,
+          470.606,
+          474.279,
+          476.166,
+          477.066,
+          477.483,
+          477.661,
+          477.729,
+          477.747,
+          477.753,
+          477.755
+        ]
+      },
+      {
+        "cohort": "2025",
+        "horizon": 20,
+        "age_observed": 4,
+        "status": "projetée",
+        "production": 3660789.0,
+        "level": "périmètre",
+        "level_value": "",
+        "t90": 7.711470910233994,
+        "median": [
+          0.0,
+          16.117,
+          78.945,
+          151.88,
+          225.361,
+          287.509,
+          345.021,
+          388.54,
+          417.563,
+          435.553,
+          445.922,
+          451.464,
+          454.163,
+          455.337,
+          455.944,
+          456.134,
+          456.196,
+          456.225,
+          456.235,
+          456.238,
+          456.239
+        ],
+        "lower": [
+          0.0,
+          16.117,
+          78.945,
+          151.88,
+          225.361,
+          285.203,
+          340.34,
+          381.474,
+          407.336,
+          423.17,
+          431.89,
+          436.359,
+          438.338,
+          438.964,
+          439.202,
+          439.315,
+          439.354,
+          439.365,
+          439.369,
+          439.37,
+          439.37
+        ],
+        "upper": [
+          0.0,
+          16.117,
+          78.945,
+          151.88,
+          225.361,
+          289.975,
+          350.18,
+          396.603,
+          428.65,
+          448.387,
+          460.391,
+          467.169,
+          470.676,
+          472.302,
+          473.182,
+          473.572,
+          473.734,
+          473.798,
+          473.822,
+          473.83,
+          473.833
+        ]
+      },
+      {
+        "cohort": "2026",
+        "horizon": 20,
+        "age_observed": 1,
+        "status": "projetée",
+        "production": 2638351.0,
+        "level": "périmètre",
+        "level_value": "",
+        "t90": 7.711470910233994,
+        "median": [
+          0.0,
+          18.572,
+          81.629,
+          170.096,
+          259.853,
+          342.259,
+          410.46,
+          461.015,
+          494.682,
+          515.791,
+          527.935,
+          534.258,
+          537.464,
+          538.977,
+          539.656,
+          539.926,
+          540.025,
+          540.059,
+          540.071,
+          540.074,
+          540.075
+        ],
+        "lower": [
+          0.0,
+          18.572,
+          76.672,
+          157.02,
+          236.303,
+          308.771,
+          367.619,
+          410.41,
+          439.518,
+          457.582,
+          469.793,
+          475.446,
+          478.009,
+          478.868,
+          479.2,
+          479.319,
+          479.358,
+          479.37,
+          479.373,
+          479.374,
+          479.374
+        ],
+        "upper": [
+          0.0,
+          18.572,
+          88.835,
+          186.761,
+          290.388,
+          388.572,
+          466.69,
+          524.925,
+          564.287,
+          588.86,
+          601.455,
+          608.657,
+          612.278,
+          613.601,
+          614.014,
+          614.158,
+          614.204,
+          614.218,
+          614.221,
+          614.222,
+          614.222
+        ]
+      }
+    ]
   },
   "warnings": [],
   "n_rows": 12,
@@ -4813,6 +5313,9 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
     "projected_ppm",
     "lower_ppm",
     "upper_ppm",
+    "projected_returns",
+    "projected_returns_lower",
+    "projected_returns_upper",
     "maturity_pct",
     "return_probability",
     "return_probability_lower",
@@ -4832,7 +5335,9 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
     "convergence",
     "status",
     "above_reference",
-    "finished_above"
+    "finished_above",
+    "production_source",
+    "improvement_pct"
   ],
   "rows": [
     {
@@ -4845,6 +5350,9 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
       "projected_ppm": 483.8911,
       "lower_ppm": 482.9457,
       "upper_ppm": 485.2529,
+      "projected_returns": 137.6109,
+      "projected_returns_lower": 137.342,
+      "projected_returns_upper": 137.9982,
       "maturity_pct": 99.5561,
       "return_probability": 0.0005,
       "return_probability_lower": 0.0004,
@@ -4864,7 +5372,9 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
       "convergence": "sans échantillonnage",
       "status": "projetée",
       "above_reference": false,
-      "finished_above": false
+      "finished_above": false,
+      "production_source": "",
+      "improvement_pct": null
     },
     {
       "cohort": "2024Q1",
@@ -4876,6 +5386,9 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
       "projected_ppm": 474.4607,
       "lower_ppm": 472.6211,
       "upper_ppm": 476.8545,
+      "projected_returns": 332.447,
+      "projected_returns_lower": 331.158,
+      "projected_returns_upper": 334.1243,
       "maturity_pct": 98.9631,
       "return_probability": 0.0005,
       "return_probability_lower": 0.0004,
@@ -4895,7 +5408,9 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
       "convergence": "sans échantillonnage",
       "status": "projetée",
       "above_reference": false,
-      "finished_above": false
+      "finished_above": false,
+      "production_source": "",
+      "improvement_pct": null
     }
   ]
 }

@@ -205,7 +205,32 @@ def _lire_valeur(texte: str, info: dict):
         return texte
 
 
-def formulaire_parametres(nom: str, pre_remplis: dict, cle: str, mailles: list[str] | None = None) -> dict:
+def saisie_par_periode(p: str, libelle: str, aide: str, params: dict, contexte: dict | None, k: str):
+    """Tableau modifiable période → valeur (tev_bayes : production à venir, % d'amélioration), prérempli avec les
+    années puis les périodes à venir. Renvoie {période: valeur} ou None si rien n'est saisi."""
+    from qualikpi.kpis.tev_bayes import periodes_futures
+
+    unit = params.get("unit", "Q")
+    ref = (contexte or {}).get("ref")
+    prochaines = periodes_futures(ref, unit, params.get("future_periods")) if ref is not None else []
+    annees = list(dict.fromkeys(x[:4] for x in prochaines)) if unit != "A" else []
+    lignes = pd.DataFrame({"période": annees + prochaines, "valeur": [None] * (len(annees) + len(prochaines))},
+                          dtype=object)
+    st.markdown(f"**{libelle}**", help=aide)
+    st.caption("Saisis une année (répartie à parts égales sur ses périodes) ou une période (2027Q1, 2027-03) ; "
+               "la période la plus fine l'emporte. Vide = " + ("moyenne de la dernière année."
+                                                              if p == "future_production" else "0 %."))
+    saisi = st.data_editor(lignes, num_rows="dynamic", hide_index=True, key=f"{k}_{unit}_{ref}",
+                           column_config={"période": st.column_config.TextColumn("période"),
+                                          "valeur": st.column_config.NumberColumn(
+                                              "quantité" if p == "future_production" else "% de baisse")})
+    vals = {str(r["période"]).strip(): float(r["valeur"]) for _, r in saisi.iterrows()
+            if r["période"] is not None and str(r["période"]).strip() and pd.notna(r["valeur"])}
+    return vals or None
+
+
+def formulaire_parametres(nom: str, pre_remplis: dict, cle: str, mailles: list[str] | None = None,
+                          contexte: dict | None = None) -> dict:
     """Un champ par paramètre du KPI. Champ vide = valeur par défaut de la librairie (non passée)."""
     params = {}
     for p, info in REGISTRY[nom].params.items():
@@ -219,7 +244,11 @@ def formulaire_parametres(nom: str, pre_remplis: dict, cle: str, mailles: list[s
         k = f"{cle}_{p}"
         if p in pre_remplis:
             libelle += "  ✏️ pré-rempli"
-        if "enum" in info:
+        if "object" in _types(info) and nom == "tev_bayes":
+            v = saisie_par_periode(p, libelle, aide, params, contexte, k)
+            if v:
+                params[p] = v
+        elif "enum" in info:
             options = ["(défaut)"] + [o for o in info["enum"]]
             init = options.index(pre_remplis[p]) if p in pre_remplis and pre_remplis[p] in options else 0
             v = st.selectbox(libelle, options, index=init, help=aide, key=k,
@@ -652,6 +681,49 @@ def bloc_tableau_iqle(res, params: dict) -> None:
                        iqle_style(pivot).to_html(), file_name="tableau_iqle.html", mime="text/html")
 
 
+def options_tev_bayes(res, cai: str) -> dict:
+    """Graphe tev_bayes : vue (cohortes, années de fabrication, barres) et groupe affiché."""
+    c1, c2 = st.columns([2, 2])
+    vue = c1.radio("Vue", ["Cohortes", "Années de fabrication (TEV classique)", "Barres (toutes les cohortes)"],
+                   horizontal=True, key="vue_tev_bayes")
+    options = {}
+    if vue.startswith("Années"):
+        options["view"] = "year"
+    elif vue.startswith("Barres"):
+        options["kind"] = "tev_bayes_barres"
+    by = res.params.get("by") or []
+    if by and not vue.startswith("Barres"):
+        groupes = res.table[by].astype(str).drop_duplicates().apply(" / ".join, axis=1).tolist()
+        init = groupes.index(str(cai)) if str(cai) in groupes else 0
+        g = c2.selectbox("Groupe affiché", groupes, index=init, key="groupe_tev_bayes")
+        options["group"] = g.split(" / ") if len(by) > 1 else g
+    return options
+
+
+def bloc_tev_bayes_tableaux(res) -> None:
+    """Résumés additionnés de tev_bayes : par année de fabrication, retours attendus par période à venir."""
+    from qualikpi.presentation import tev_bayes_tableaux
+
+    appel_affichage("from qualikpi.presentation import tev_bayes_tableaux\n"
+                    "t = tev_bayes_tableaux(res)   # dict de DataFrame : par_annee, calendrier, calendrier_par_annee, futur")
+    t = tev_bayes_tableaux(res)
+    st.markdown("**Par année de fabrication** (cohortes de l'année additionnées, projection à l'horizon)")
+    st.dataframe(t["par_annee"], width="stretch", hide_index=True)
+    c1, c2 = st.columns(2)
+    with c1:
+        st.markdown("**Retours attendus par période à venir** (cohortes existantes + à venir)")
+        st.dataframe(t["calendrier"], width="stretch", hide_index=True, height=400)
+    with c2:
+        st.markdown("**Retours attendus par année calendaire**")
+        st.dataframe(t["calendrier_par_annee"], width="stretch", hide_index=True)
+        if len(t["futur"]):
+            st.markdown("**Production et amélioration retenues pour les cohortes à venir** (périmètre)")
+            st.dataframe(t["futur"], width="stretch", hide_index=True)
+        else:
+            st.caption("Pas de cohorte à venir : saisir la production ou l'amélioration (ou future_periods) dans "
+                       "les paramètres.")
+
+
 def appel_affichage(code: str) -> None:
     """Montre le code qui produit l'affichage juste en dessous (à reprendre tel quel dans la webapp)."""
     st.code(code, language="python")
@@ -783,6 +855,8 @@ def bloc_resultat(nom: str, q: QualityKPI, params: dict, cai: str, tables: dict,
         noms_onglets.insert(0, f"🧾 Tableau {res.meta.get('indicator', 'IQLE')} (format ATB)")
     if nom in ("tev", "tev_compare"):
         noms_onglets.insert(1, "🧾 Retours par période")
+    if nom == "tev_bayes":
+        noms_onglets.insert(1, "🧾 Par année et calendrier")
     onglets = list(st.tabs(noms_onglets))
     if nom == "iqle":
         with onglets[0]:
@@ -791,6 +865,9 @@ def bloc_resultat(nom: str, q: QualityKPI, params: dict, cai: str, tables: dict,
     if nom in ("tev", "tev_compare"):
         with onglets.pop(1):
             bloc_recap_tev(q.tables["returns"], res if nom == "tev_compare" else None)
+    if nom == "tev_bayes":
+        with onglets.pop(1):
+            bloc_tev_bayes_tableaux(res)
     o_graphe, o_tableau, o_meta, o_params, o_explication = onglets
     with o_explication:
         from qualikpi.explications import explication
@@ -803,10 +880,13 @@ def bloc_resultat(nom: str, q: QualityKPI, params: dict, cai: str, tables: dict,
             if "highlight" in spec.params:
                 surbrillance = choix_surbrillance(res, params, cai, tables, cle=nom)
             arg = f"highlight={surbrillance!r}" if surbrillance is not None else ""
+            options_graphe = {"highlight": surbrillance} if surbrillance is not None else {}
+            if nom == "tev_bayes":
+                options_graphe = options_tev_bayes(res, cai)
+                arg = ", ".join(f"{k}={v!r}" for k, v in options_graphe.items())
             appel_affichage(f"fig = res.plot({arg})                # figure Plotly (Streamlit : st.plotly_chart(fig))\n"
                             f"fig_json = res.to_plotly_dict({arg})  # même figure en dict JSON, sans plotly (front, API)")
-            st.plotly_chart(res.plot(highlight=surbrillance) if surbrillance is not None else res.plot(),
-                            width="stretch")
+            st.plotly_chart(res.plot(**options_graphe), width="stretch")
         except Exception as exc:  # noqa: BLE001
             st.info(f"Pas de graphe : {exc}")
     with o_tableau:
@@ -932,9 +1012,16 @@ with st.sidebar:
 
     tables_calcul = tables if population else filtrer_cai(tables, cai)
     with st.expander("Paramètres du KPI", expanded=True):
+        contexte = {}
+        if nom == "tev_bayes" and "returns" in tables_calcul:
+            from qualikpi.kpis.rates import _resolve_ref
+
+            dates = date_de("returns", tables_calcul["returns"], "return_date")
+            if dates is not None and dates.notna().any():
+                contexte["ref"] = _resolve_ref(None, dates)
         params = formulaire_parametres(nom, pre_remplissage(nom, cai, population, tables_calcul),
                                        mailles=colonnes_maille(nom, tables_calcul),
-                                       cle=f"{nom}_{NIVEAU}_{cai}_{population}")
+                                       cle=f"{nom}_{NIVEAU}_{cai}_{population}", contexte=contexte)
 
 # ---------------------------------------------------------------------------- en-tête du KPI
 spec = REGISTRY[nom]

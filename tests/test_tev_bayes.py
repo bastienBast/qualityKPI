@@ -156,7 +156,11 @@ def test_kpi_parametres_invalides(q):
     with pytest.raises(ValueError):
         q.tev_bayes(method="autre")
     with pytest.raises(ValueError):
-        q.tev_bayes(unit="A")
+        q.tev_bayes(unit="W")
+    with pytest.raises(ValueError):
+        q.tev_bayes(future_production={"2027-03": 10})                # mois avec une unité trimestre
+    with pytest.raises(ValueError):
+        q.tev_bayes(improvement={"2027": 120})
 
 
 def test_niveau_ensemble_pour_un_groupe_trop_petit(q_petit):
@@ -270,3 +274,50 @@ def test_graphes_courbes_et_barres(q_niv):
     assert b["layout"]["barmode"] == "stack"
     fig = res.plot(group="A2")                                        # option transmise par plot()
     assert "reference A2" in " ".join(a.text or "" for a in fig.layout.annotations)
+
+
+def test_saisie_par_periode():
+    from qualikpi.kpis.tev_bayes import _paires, _repartir
+    w = []
+    # année répartie à parts égales sur les trimestres non saisis, après déduction du trimestre saisi
+    r = _repartir(_paires({"2027": 100, "2027T1": 10}), "Q", True, "prod", w)
+    assert r[2027 * 4] == 10 and r[2027 * 4 + 1] == pytest.approx(30) and len(r) == 4 and not w
+    # % : même valeur pour chaque sous-période, la plus fine l'emporte
+    r = _repartir(_paires(pd.DataFrame({"période": ["2027", "2027Q2"], "valeur": ["20", "50"]})), "M", False, "%", w)
+    assert r[2027 * 12] == 20 and r[2027 * 12 + 4] == 50 and len(r) == 12
+    assert _repartir(_paires({"2027": 12}), "A", True, "prod", w) == {2027: 12}
+    assert _paires({"2027": None, "2028": ""}) == []                   # cases vides ignorées
+
+
+def test_cohortes_a_venir_et_vues_additionnees(q_niv):
+    base = q_niv.tev_bayes(by="reference", ref_quarter="2026Q4")
+    assert not (base.table["status"] == "à venir").any()              # sans saisie : rien d'ajouté
+    assert len(base.meta["calendar"]) and not base.meta["future"]["active"]
+    res = q_niv.tev_bayes(by="reference", ref_quarter="2026Q4", future_production={"2027": 400000},
+                          improvement={"2027": 50})
+    t = res.table
+    fut = t[t["status"] == "à venir"]
+    assert len(fut) == 8 * t["reference"].nunique()                   # 8 trimestres par défaut
+    assert fut[fut["cohort"].str.startswith("2027")]["production"].sum() == pytest.approx(400000)
+    assert sum(res.meta["future"]["shares"].values()) == pytest.approx(1)
+    a1 = fut[fut["reference"] == "A1"].set_index("cohort")["return_probability"]
+    assert a1["2027Q1"] / a1["2028Q1"] == pytest.approx(0.5, rel=0.2)  # -50 % en 2027, rien en 2028
+    assert (fut["production_source"].str.startswith("moyenne") == fut["cohort"].str.startswith("2028")).all()
+    cal = pd.DataFrame(res.meta["calendar"])
+    tot = cal[cal["reference"] == "TOTAL"]
+    assert len(tot) == 8 and (tot["returns_future_cohorts"] > 0).all()
+    assert (tot["returns_lower"] <= tot["returns"]).all() and (tot["returns"] <= tot["returns_upper"]).all()
+    an = pd.DataFrame(res.meta["year_summary"])
+    assert {"TOTAL", "A1"} <= set(an["reference"]) and (an.query("year == 2028")["future_cohorts"] > 0).all()
+    from qualikpi.presentation import tev_bayes_tableaux
+    assert set(tev_bayes_tableaux(res)) == {"par_annee", "calendrier", "calendrier_par_annee", "futur"}
+    d = res.to_plotly_dict(group="A1", view="year")
+    assert "Vue par année" in " ".join(a.get("text", "") for a in d["layout"]["annotations"])
+    json.dumps(d)
+    json.dumps(res.to_dict())
+
+
+def test_unite_annee(q_niv):
+    res = q_niv.tev_bayes(by="reference", ref_quarter="2026Q3", unit="A", horizon=5)
+    assert any("pas complète" in w for w in res.warnings)
+    assert res.table["cohort"].str.fullmatch(r"\d{4}").all() and res.table["cohort"].max() == "2025"

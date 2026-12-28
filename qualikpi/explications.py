@@ -243,8 +243,7 @@ sont pas encore arrivés, avec une marge d'incertitude (intervalle à 95 % par d
 **Calcul** : le modèle sépare **combien** de pneus reviendront (une proportion `p`, propre à chaque cohorte du CAI)
 et **quand** (la courbe des délais de retour, une loi de Weibull). Les pneus pas encore revenus comptent comme
 « reviendront plus tard, ou jamais ».
-> Une cohorte de 2 trimestres avec 80 retours, alors qu'à cet âge on ne voit d'habitude que 15 % des retours →
-> projection ≈ 80 / 0,15 ≈ 530 retours à terme, avec un intervalle.
+> 80 retours à un âge où l'on voit d'habitude 15 % des retours → ≈ 530 retours à terme, avec un intervalle.
 
 **D'où vient la courbe des délais** : il faut du recul pour la connaître. Le KPI essaie, du plus large au plus fin,
 l'ensemble des données, le cluster, la sculpture puis le CAI, et garde le plus fin qui remplit trois conditions :
@@ -253,8 +252,11 @@ assez de **recul** (au moins la moitié de l'âge auquel 90 % des retours sont a
 trimestres de recul, prend donc la courbe de son cluster, mais garde son propre niveau de retours. La colonne
 « level_choice » explique le choix, niveau par niveau.
 
-**Lecture** : courbes TEV, trait plein = observé, pointillé = projection, bande = intervalle ; étiquette =
-projeté [bas – haut]. Rouge : taux au-dessus de la variabilité habituelle du CAI.
+**Scénario** : saisir la production à venir et un % d'amélioration (par année, trimestre ou mois) projette les
+cohortes à fabriquer et les retours attendus par période.
+
+**Lecture** : trait plein = observé, pointillé = projection, tirets = à venir, bande = intervalle. Rouge : au-dessus
+de la variabilité habituelle du CAI.
 """,
     "chain_ladder": """
 **À quoi ça sert** : estimer le ppM **final** des trimestres de fabrication récents, dont tous les retours ne sont

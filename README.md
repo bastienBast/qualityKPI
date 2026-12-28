@@ -248,6 +248,18 @@ retours ou de précision, la cohorte n'est pas projetée (`method="aucune"`). Co
   T90). Les 8 cohortes en cours les plus récentes sont en couleur (`max_cohorts=…`, `cohorts=[…]`), les autres en
   gris. Avec plusieurs groupes : `res.plot(group="753125")`. Vue en barres de toutes les cohortes :
   `res.plot(kind="tev_bayes_barres")`.
+- **Unité** : `unit="Q"` (trimestre), `"M"` (mois) ou `"A"` (année : toutes les fabrications de l'année forment une
+  cohorte ; une année entamée n'est pas prise).
+- **Scénario de fabrication** : `future_production={"2027": 400000, "2027Q1": 50000}` (production à venir du
+  périmètre ; une année est répartie à parts égales sur ses trimestres ou mois non saisis, la période la plus fine
+  l'emporte ; non saisi = moyenne de la dernière année ; avec `by`, répartie au prorata de la production de la
+  dernière année) et `improvement={"2027": 20}` (% de baisse du nombre de retours par rapport au niveau habituel,
+  cohortes à venir seulement, non cumulatif). Ajoute une ligne `status = "à venir"` par période (`future_periods`,
+  défaut deux ans).
+- **Vues additionnées** : `meta["year_summary"]` (par année de fabrication), `meta["calendar"]` et
+  `meta["calendar_year"]` (retours attendus par période à venir, cohortes existantes + à venir), en DataFrame avec
+  `qualikpi.presentation.tev_bayes_tableaux(res)` ; graphe par année de fabrication : `res.plot(view="year")`.
+  Intervalles par somme des simulations.
 - Le modèle seul : `from qualikpi.bayes import TEVModel` (priors : nombre fixe ou `("Beta", {...})`, sans `eval`).
 
 ## Analyses de diagnostic

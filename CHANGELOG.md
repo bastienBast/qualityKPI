@@ -3,6 +3,25 @@
 Format : une section par version, la plus récente en haut. Chaque ajout de fonction ou de KPI
 complète la section « Non publié » ; elle prend un numéro de version au moment de la fusion.
 
+## 0.13.0 — 2026-12-28
+
+### Ajouté
+- `tev_bayes` : unité année (`unit="A"`, cohorte = toutes les fabrications de l'année).
+- `tev_bayes` : scénario de fabrication. `future_production` (production à venir du périmètre, saisie par année,
+  trimestre ou mois, répartie à parts égales ; non saisi = moyenne de la dernière année ; avec `by`, au prorata de la
+  production de la dernière année) et `improvement` (% de baisse du nombre de retours des cohortes à venir, par
+  rapport au niveau habituel). Lignes `status = "à venir"`, colonnes `production_source`, `improvement_pct`,
+  `projected_returns` (+ bornes) ; paramètre `future_periods` (défaut deux ans).
+- `tev_bayes` : vues additionnées (somme des simulations) : par année de fabrication (`meta["year_summary"]`,
+  graphe `res.plot(view="year")`), retours attendus par période et par année calendaire (`meta["calendar"]`,
+  `meta["calendar_year"]`). `qualikpi.presentation.tev_bayes_tableaux(res)`.
+- App d'essai : tableaux de saisie de la production et de l'amélioration, onglet « Par année et calendrier »,
+  choix de la vue et du groupe sur le graphe.
+
+### Modifié
+- `tev_bayes` : chaque groupe a ses propres tirages (graine `seed + rang du groupe`) pour que les totaux du
+  périmètre aient des intervalles justes ; les résultats des groupes après le premier changent légèrement.
+
 ## 0.12.2 — 2026-12-28
 
 ### Modifié

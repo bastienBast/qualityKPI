@@ -316,3 +316,16 @@ def tev_compare_recap(result, returns: pd.DataFrame, freq: str = "M") -> pd.Data
     out = pd.concat(parts, axis=1)
     out.index.name = "Mois" if str(freq).upper().startswith("M") else "Trimestre"
     return out
+
+
+def tev_bayes_tableaux(result) -> dict:
+    """Tableaux additionnés de ``tev_bayes`` en DataFrame : ``par_annee`` (par année de fabrication),
+    ``calendrier`` (retours attendus par période à venir), ``calendrier_par_annee``, ``futur`` (production et
+    amélioration retenues pour chaque période à venir)."""
+    m = result.meta
+    return {
+        "par_annee": pd.DataFrame(m.get("year_summary") or []),
+        "calendrier": pd.DataFrame(m.get("calendar") or []),
+        "calendrier_par_annee": pd.DataFrame(m.get("calendar_year") or []),
+        "futur": pd.DataFrame((m.get("future") or {}).get("production") or []),
+    }

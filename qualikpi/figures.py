@@ -369,14 +369,33 @@ def _niveau_loi(df: pd.DataFrame, unite: str) -> str:
     return f"Loi de délai : {lv} {val}".strip() + t90_txt
 
 
+_UNITES_TEV = {"Q": "trimestres", "M": "mois", "A": "années"}
+
+
 @register_figure("tev_bayes")
 def tev_bayes_courbes(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
     """Courbes TEV : ppM cumulé par âge, une courbe par cohorte de fabrication. Trait plein = observé,
-    pointillé = projection, bande = intervalle ; étiquette en fin de courbe : valeur projetée [basse – haute]."""
-    unite = "trimestres" if spec.get("unit", "Q") == "Q" else "mois"
+    pointillé = projection, tirets = cohorte à venir, bande = intervalle ; étiquette en fin de courbe : valeur
+    projetée [basse – haute]. ``view="year"`` : une courbe par année de fabrication (somme des cohortes de
+    l'année, comme une TEV classique)."""
+    unite = _UNITES_TEV.get(spec.get("unit", "Q"), "trimestres")
     pct = int(round(float(spec.get("confidence", 0.95)) * 100))
     by = [c for c in (spec.get("by") or []) if c in df.columns]
     courbes = spec.get("curves") or []
+    par_annee = spec.get("view") == "year"
+    if par_annee:
+        courbes = spec.get("year_curves") or []
+        lignes = [{k: v for k, v in c.items() if k not in ("median", "lower", "upper")} for c in courbes]
+        dy = pd.DataFrame(lignes) if lignes else pd.DataFrame(columns=by + ["cohort", "status", "age_observed"])
+        for b in by:
+            dy[b] = dy[b].astype(str)
+        refs = df.assign(**{b: df[b].astype(str) for b in by}).groupby(by, sort=False)["reference_ppm"].first() \
+            if by else pd.Series({(): df["reference_ppm"].dropna().iloc[0] if df["reference_ppm"].notna().any()
+                                  else np.nan})
+        dy["reference_ppm"] = [refs.get(tuple(r[b] for b in by) if len(by) > 1 else (r[by[0]] if by else ()), np.nan)
+                               for _, r in dy.iterrows()]
+        dy["above_reference"] = False
+        df = dy
     note_groupe = ""
     if by and len(df):
         groupes = df[by].astype(str).drop_duplicates()
@@ -393,20 +412,26 @@ def tev_bayes_courbes(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
             note_groupe = (f"Groupe affiché : {' / '.join(voulu)} ({len(groupes)} groupes ; "
                            f"res.plot(group=…) pour un autre, res.plot(kind=\"tev_bayes_barres\") pour tous).<br>")
     info = {str(r.cohort): r for r in df.itertuples(index=False)}
+    en_cours = ("projetée", "à venir")
     projetees = [c for c in courbes if c["cohort"] in info and info[c["cohort"]].status == "projetée"]
+    futures = [c for c in courbes if c["cohort"] in info and info[c["cohort"]].status == "à venir"]
     # lisibilité : les max_cohorts cohortes en cours les plus récentes en couleur (plus toute cohorte en rouge),
     # les autres en gris comme contexte
     n_max = int(spec.get("max_cohorts", 8))
     voulues = spec.get("cohorts")
     if voulues:
         voulues = {str(v) for v in (voulues if isinstance(voulues, (list, tuple)) else [voulues])}
-        mises_en_avant = [c for c in projetees if c["cohort"] in voulues]
+        mises_en_avant = [c for c in projetees + futures if c["cohort"] in voulues]
     else:
-        mises_en_avant = projetees[-n_max:] + [c for c in projetees[:-n_max]
-                                               if bool(info[c["cohort"]].above_reference)]
+        n_fut = min(len(futures), n_max // 2)              # avec des cohortes à venir : moitié / moitié
+        n_proj = n_max - n_fut
+        mises_en_avant = (projetees[-n_proj:] if n_proj else []) + [
+            c for c in (projetees[:-n_proj] if n_proj else projetees) if bool(info[c["cohort"]].above_reference)] \
+            + futures[:n_fut]
     noms_avant = {c["cohort"] for c in mises_en_avant}
-    if len(projetees) > len(noms_avant):
-        note_groupe += (f"{len(projetees) - len(noms_avant)} cohorte(s) en cours plus anciennes en gris "
+    caches = len(projetees) + len(futures) - len(noms_avant)
+    if caches > 0:
+        note_groupe += (f"{caches} cohorte(s) en cours ou à venir en gris "
                         f"(res.plot(cohorts=[…]) ou max_cohorts=… pour les afficher).<br>")
     couleurs = {c["cohort"]: PALETTE[i % len(PALETTE)] for i, c in enumerate(mises_en_avant)}
     traces, annotations, shapes = [], [], []
@@ -417,8 +442,8 @@ def tev_bayes_courbes(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
         med, lo, hi = c["median"], c["lower"], c["upper"]
         h = min(int(r.age_observed), len(med) - 1)
         ages = list(range(len(med)))
-        if r.status != "projetée" or c["cohort"] not in noms_avant:   # contexte : trait fin gris
-            projete = r.status == "projetée"
+        if r.status not in en_cours or c["cohort"] not in noms_avant:   # contexte : trait fin gris
+            projete = r.status in en_cours
             traces.append({"type": "scatter", "mode": "lines", "x": ages, "y": med, "name": c["cohort"],
                            "legendgroup": "contexte", "showlegend": False,
                            "line": {"color": "#cbd5e1", "width": 1.2, "dash": "dot" if projete else "solid"},
@@ -426,6 +451,7 @@ def tev_bayes_courbes(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
                                             + (" (dont projection)" if projete else " (observé)") + "<extra></extra>"})
             continue
         col = RED if bool(r.above_reference) else couleurs[c["cohort"]]
+        tiret = "dash" if r.status == "à venir" else "dot"
         traces.append({"type": "scatter", "mode": "lines", "x": ages[h:] + ages[h:][::-1],
                        "y": hi[h:] + lo[h:][::-1], "fill": "toself", "fillcolor": _rgba(col, 0.13),
                        "line": {"width": 0}, "hoverinfo": "skip", "legendgroup": c["cohort"], "showlegend": False})
@@ -435,7 +461,7 @@ def tev_bayes_courbes(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
                        "hovertemplate": c["cohort"] + "<br>âge %{x}<br>%{y:.0f} ppM (observé)<extra></extra>"})
         traces.append({"type": "scatter", "mode": "lines", "x": ages[h:], "y": med[h:], "name": c["cohort"],
                        "legendgroup": c["cohort"], "showlegend": False,
-                       "line": {"color": col, "width": 2, "dash": "dot"},
+                       "line": {"color": col, "width": 2, "dash": tiret},
                        "customdata": [[a, b] for a, b in zip(lo[h:], hi[h:])],
                        "hovertemplate": c["cohort"] + "<br>âge %{x}<br>projeté %{y:.0f} ppM<br>intervalle " + str(pct)
                                         + " % : %{customdata[0]:.0f} – %{customdata[1]:.0f}<extra></extra>"})
@@ -463,13 +489,18 @@ def tev_bayes_courbes(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
     layout["yaxis"].update({"title": {"text": "ppM cumulé"}, "rangemode": "tozero"})
     layout["shapes"] = shapes
     niveau = _niveau_loi(df, unite)
+    vue = ("Vue par année de fabrication : retours et production des cohortes de l'année additionnés (TEV "
+           "classique) ; trait plein tant que toutes les cohortes de l'année sont observées.<br>"
+           if par_annee else "")
     layout["annotations"] = annotations + [{
         "xref": "paper", "yref": "paper", "x": 0, "y": 1.08, "showarrow": False, "xanchor": "left",
         "font": {"size": 12, "color": DARK}, "text": f"<b>{niveau}</b>" if niveau else ""}] + [_note(
-        note_groupe + f"Trait plein : observé ; pointillé : projection (médiane) ; bande : intervalle {pct} %. "
-        f"Étiquette : ppM projeté à l'horizon [bas – haut].<br>Gris : cohortes mûres (et en cours plus anciennes). Rouge : taux nettement au-dessus "
+        note_groupe + vue + f"Trait plein : observé ; pointillé : projection (médiane) ; tirets : cohorte à venir "
+        f"(production saisie ou moyenne) ; bande : intervalle {pct} %. Étiquette : ppM projeté à l'horizon "
+        f"[bas – haut].<br>Gris : cohortes mûres (et en cours plus anciennes). Rouge : taux nettement au-dessus "
         f"de la variabilité habituelle entre cohortes ; tiret noir : niveau habituel à l'horizon.", -0.3)]
-    layout["legend"] = {"title": {"text": "Cohorte (en cours)"}, "orientation": "v", "x": 1.02, "y": 1}
+    layout["legend"] = {"title": {"text": "Année de fabrication" if par_annee else "Cohorte (en cours / à venir)"},
+                        "orientation": "v", "x": 1.02, "y": 1}
     layout["margin"].update({"r": 260, "b": 190, "t": 90})
     return {"data": traces, "layout": layout}
 
@@ -479,7 +510,7 @@ def tev_bayes_figure(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
     """ppM observé (plein) + retours encore à venir (hachuré) par cohorte, intervalle du modèle TEV bayésien."""
     ref = spec.get("reference_ppm")
     horizon = spec.get("horizon", 20)
-    unite = "trimestres" if spec.get("unit", "Q") == "Q" else "mois"
+    unite = _UNITES_TEV.get(spec.get("unit", "Q"), "trimestres")
     a_horizon = "à maturité (T90)" if horizon == "auto" else f"à {horizon} {unite}"
     pct = int(round(float(spec.get("confidence", 0.95)) * 100))
     by = [c for c in (spec.get("by") or []) if c in df.columns]
@@ -505,7 +536,8 @@ def tev_bayes_figure(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
                     "line": {"color": [RED if a else (GREY if r else BLUE) for a, r in zip(above, repli)],
                              "width": 1.2},
                     "pattern": {"shape": "/", "fgcolor": "#6b7280", "size": 7}},
-         "text": [f"{_fr(p, 0)}<br>[{_fr(lo, 0)} – {_fr(hi, 0)}]" if s == "projetée" and len(df) <= 25 else ""
+         "text": [f"{_fr(p, 0)}<br>[{_fr(lo, 0)} – {_fr(hi, 0)}]" if s in ("projetée", "à venir") and len(df) <= 25
+                  else ""
                   for p, lo, hi, s in zip(df["projected_ppm"], df["lower_ppm"], df["upper_ppm"], df["status"])],
          "textposition": "outside", "textfont": {"size": 9}, "cliponaxis": False,
          "error_y": {"type": "data", "symmetric": False, "array": [num(v) for v in err_up],

@@ -161,8 +161,11 @@ def _tirer_p(R, n, Fh, alpha, beta, rng):
 
 
 def projeter_rapide(cohortes: list[Cohorte], horizon: int, weib: dict, prior: dict, confidence: float = 0.95,
-                    n_tirages: int = 1000, seed: int = 0) -> list[dict]:
-    """PPM cumulé à ``horizon`` de chaque cohorte (médiane et intervalle) et courbe par âge."""
+                    n_tirages: int = 1000, seed: int = 0, retour_tirages: bool = False):
+    """PPM cumulé à ``horizon`` de chaque cohorte (médiane et intervalle) et courbe par âge.
+
+    ``retour_tirages=True`` : renvoie aussi les tirages (``shapes``, ``scales`` communs, ``p`` par cohorte) pour
+    additionner des cohortes tirage par tirage (vue par année, retours par période calendaire)."""
     rng = np.random.default_rng(seed)
     if weib.get("cov") is not None:
         th = rng.multivariate_normal(weib["theta"], weib["cov"], size=n_tirages)
@@ -172,13 +175,14 @@ def projeter_rapide(cohortes: list[Cohorte], horizon: int, weib: dict, prior: di
         scales = np.full(n_tirages, weib["scale"])
     a = (1 - confidence) / 2
     ages = np.arange(horizon + 1, dtype=float)
-    sorties = []
+    sorties, tirages_p = [], []
     for c in cohortes:
         r = np.asarray(c.counts, float)[: c.hindsight]
         R = float(r.sum())
         h = int(c.hindsight)
         Fh = weibull_cdf(float(h), scales, shapes)
         p = _tirer_p(R, c.n, Fh, prior["alpha"], prior["beta"], rng) if c.n > 0 else np.zeros(n_tirages)
+        tirages_p.append(p)
         passe = np.concatenate([[0.0], np.cumsum(r)])
         courbe = np.empty((n_tirages, ages.size))
         for j, age in enumerate(ages):
@@ -196,6 +200,8 @@ def projeter_rapide(cohortes: list[Cohorte], horizon: int, weib: dict, prior: di
             "courbe": {"median": med.round(3).tolist(), "lower": lo.round(3).tolist(),
                        "upper": hi.round(3).tolist()},
         })
+    if retour_tirages:
+        return sorties, {"shapes": shapes, "scales": scales, "p": tirages_p}
     return sorties
 
 
