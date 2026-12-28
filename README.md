@@ -248,6 +248,9 @@ retours ou de précision, la cohorte n'est pas projetée (`method="aucune"`). Co
   T90). Les 8 cohortes en cours les plus récentes sont en couleur (`max_cohorts=…`, `cohorts=[…]`), les autres en
   gris. Avec plusieurs groupes : `res.plot(group="753125")`. Vue en barres de toutes les cohortes :
   `res.plot(kind="tev_bayes_barres")`.
+- **Un CAI précis** : `by="CAI", target="753125"` projette ce CAI seulement, mais il faut charger tout le périmètre
+  de sa sculpture ou de son cluster : les autres CAI servent aux niveaux du dessus de la cascade. Une colonne de
+  `by` également dans `levels` en est retirée.
 - **Unité** : `unit="Q"` (trimestre), `"M"` (mois) ou `"A"` (année : toutes les fabrications de l'année forment une
   cohorte ; une année entamée n'est pas prise).
 - **Scénario de fabrication** : `future_production={"2027": 400000, "2027Q1": 50000}` (production à venir du

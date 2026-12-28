@@ -321,3 +321,19 @@ def test_unite_annee(q_niv):
     res = q_niv.tev_bayes(by="reference", ref_quarter="2026Q3", unit="A", horizon=5)
     assert any("pas complète" in w for w in res.warnings)
     assert res.table["cohort"].str.fullmatch(r"\d{4}").all() and res.table["cohort"].max() == "2025"
+
+
+def test_by_deja_dans_les_niveaux_et_cible(q_niv):
+    res = q_niv.tev_bayes(by="SCULPTURE_C", ref_quarter="2026Q4")          # SCULPTURE_C est aussi un niveau par défaut
+    assert any("déjà le groupe projeté" in w for w in res.warnings)
+    assert set(res.table["level"]) <= {"SCULPTURE_C", "CLUSTER_RESULT", "ensemble"}
+    tout = q_niv.tev_bayes(by="reference", ref_quarter="2026Q4")
+    cible = q_niv.tev_bayes(by="reference", target="B1", ref_quarter="2026Q4")
+    assert set(cible.table["reference"]) == {"B1"}
+    pd.testing.assert_frame_equal(cible.table.reset_index(drop=True),
+                                  tout.table[tout.table["reference"] == "B1"].reset_index(drop=True))
+    assert cible.table["level"].iloc[0] == "CLUSTER_RESULT"               # la cascade monte grâce aux autres CAI
+    with pytest.raises(ValueError, match="introuvable"):
+        q_niv.tev_bayes(by="reference", target="ZZ")
+    with pytest.raises(ValueError, match="demande by"):
+        q_niv.tev_bayes(target="B1")

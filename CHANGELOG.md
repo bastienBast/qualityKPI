@@ -3,6 +3,22 @@
 Format : une section par version, la plus récente en haut. Chaque ajout de fonction ou de KPI
 complète la section « Non publié » ; elle prend un numéro de version au moment de la fusion.
 
+## 0.14.1 — 2026-12-28
+
+### Corrigé
+- `tev_bayes` avec `by="SCULPTURE_C"` (ou toute colonne aussi présente dans `levels`) : erreur « Grouper … not
+  1-dimensional ». La colonne est retirée des niveaux du dessus, avec un avertissement.
+
+### Ajouté
+- `tev_bayes` : paramètre `target` (un ou quelques groupes de `by` à projeter). Les autres groupes chargés servent
+  seulement aux niveaux du dessus ; avertissement si seule la cible est chargée (la cascade ne peut pas monter).
+- App d'essai : `tev_bayes` calcule par défaut sur tout le périmètre chargé, avec `by` et `target` préremplis sur
+  l'élément choisi.
+
+### Modifié
+- Méthode rapide 3 à 4 fois plus rapide, mêmes résultats : vraisemblance calculée en une seule passe vectorielle,
+  loi a posteriori de `p` sur une grille resserrée là où elle a sa masse.
+
 ## 0.14.0 — 2026-12-28
 
 ### Ajouté

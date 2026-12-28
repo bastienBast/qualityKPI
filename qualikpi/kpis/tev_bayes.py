@@ -231,6 +231,11 @@ def _mcmc_cohorte(c: Cohorte, horizon, weib, prior, confidence, draws, tune, cha
     params={
         "by": {"type": ["string", "array", "null"], "default": None,
                "description": "Groupe projeté (niveau le plus fin), ex. CAI. Défaut : tout le périmètre d'un bloc."},
+        "target": {"type": ["string", "number", "array", "null"], "default": None,
+                   "description": "Groupe(s) de by à projeter, ex. un CAI. Les autres groupes chargés ne sont pas "
+                                  "projetés (calcul plus court) mais servent aux niveaux du dessus (sculpture, "
+                                  "cluster) : charger le périmètre de la sculpture ou du cluster, pas seulement le "
+                                  "CAI. Plusieurs colonnes dans by : « valeur1 / valeur2 »."},
         "levels": {"type": ["array", "null"], "default": NIVEAUX_DEFAUT,
                    "description": "Niveaux supérieurs pour la loi de délai, du plus fin au plus large, après "
                                   "« by » et avant l'ensemble des données. Défaut : sculpture puis cluster "
@@ -290,7 +295,7 @@ def _mcmc_cohorte(c: Cohorte, horizon, weib, prior, confidence, draws, tune, cha
         "as_of": AS_OF,
     },
 )
-def tev_bayes(returns, production, by=None, levels=None, unit="Q", horizon=20, future_periods=None,
+def tev_bayes(returns, production, by=None, target=None, levels=None, unit="Q", horizon=20, future_periods=None,
               future_production=None, improvement=None, method="rapide", confidence=0.95, min_returns=10, recul_min=0.5, precision_max=0.2, dispersion_min=0.3, band_min=0.1,
               mcmc_maturity_min=0.5, draws=1000, tune=1000, chains=4, seed=0, ref_quarter=None,
               as_of=None) -> KPIResult:
@@ -373,6 +378,12 @@ def tev_bayes(returns, production, by=None, levels=None, unit="Q", horizon=20, f
         - graphe ``res.plot(view="year")`` : une courbe par année de fabrication (TEV classique, cohortes de
           l'année additionnées). ``qualikpi.presentation.tev_bayes_tableaux(res)`` : ces tableaux en DataFrame.
 
+    Cible et niveaux du dessus
+        ``target`` limite la projection à un ou quelques groupes de ``by`` (ex. un CAI) : les autres groupes
+        chargés ne sont pas projetés (calcul plus court) mais servent à la cascade. Pour qu'un CAI puisse prendre
+        la loi de sa sculpture ou de son cluster, il faut donc charger le périmètre de la sculpture ou du cluster,
+        pas seulement le CAI. Une colonne de ``by`` présente dans ``levels`` en est retirée (avertissement).
+
     Entrées
         - ``returns`` : ``return_date``, ``prod_date``, ``quantity`` (+ colonnes de ``by``).
         - ``production`` : ``prod_date``, ``quantity`` (+ colonnes de ``by``).
@@ -415,6 +426,13 @@ def tev_bayes(returns, production, by=None, levels=None, unit="Q", horizon=20, f
     nom_unite = NOMS_UNITE[unit]
     nom_fin = "+".join(by) if by else "périmètre"
     warnings: list[str] = []
+    doublons = [niv for niv in levels if niv in by]
+    if doublons:
+        levels = [niv for niv in levels if niv not in by]
+        warnings.append(f"{', '.join(doublons)} est déjà le groupe projeté (by) : retiré des niveaux du dessus "
+                        f"(cascade {' → '.join([nom_fin] + levels + ['ensemble'])}).")
+    if target is not None and not by:
+        raise ValueError("tev_bayes : target demande by (ex. by=\"CAI\", target=\"753125\").")
     if unit == "A" and ref.quarter != 4:
         warnings.append(f"Unité année : {ref.year} n'est pas complète au trimestre de référence {ref} ; cohortes et "
                         f"retours jusqu'à fin {ref.year - 1}.")
@@ -445,6 +463,20 @@ def tev_bayes(returns, production, by=None, levels=None, unit="Q", horizon=20, f
             if 0 <= int(a) < h:
                 counts[int(a)] = v
         groupes.setdefault(g, []).append(Cohorte(_libelle(c, unit), counts, float(n), h, {"c": c}))
+
+    cibles = None
+    if target is not None:
+        voulues = {str(v).strip() for v in as_list(target)}
+        cibles = {g for g in groupes if " / ".join(str(x) for x in g) in voulues}
+        if not cibles:
+            raise ValueError(f"tev_bayes : target {sorted(voulues)} introuvable dans {nom_fin} (groupes avec de la "
+                             f"production avant {_libelle(ref_idx, unit)}).")
+        manquantes = voulues - {" / ".join(str(x) for x in g) for g in cibles}
+        if manquantes:
+            warnings.append(f"target : {', '.join(sorted(manquantes))} introuvable(s), ignoré(s).")
+        if len(groupes) == len(cibles) and levels:
+            warnings.append("target : seules les données de la cible sont chargées ; pour que la cascade puisse "
+                            "monter (sculpture, cluster), charger aussi les autres CAI de la sculpture ou du cluster.")
 
     # ------------------------------------------------------------------ niveaux supérieurs
     niveaux_actifs, correspondances = [], {}
@@ -532,7 +564,8 @@ def tev_bayes(returns, production, by=None, levels=None, unit="Q", horizon=20, f
     n_futur = int(future_periods or FUTUR_DEFAUT[unit])
     n_futur = max([n_futur] + [i - ref_idx for i in (*saisie_prod, *saisie_imp)])
     fenetre = PAR_AN[unit]                                   # dernière année complète
-    recent = {g: sum(c.n for c in cs if c.extra["c"] > ref_idx - fenetre) for g, cs in groupes.items()}
+    recent = {g: sum(c.n for c in cs if c.extra["c"] > ref_idx - fenetre) for g, cs in groupes.items()
+              if cibles is None or g in cibles}                # avec target : production à venir de la cible
     total_recent = sum(recent.values())
     parts = {g: (v / total_recent if total_recent > 0 else 0.0) for g, v in recent.items()}
     source_moy = f"moyenne de la dernière année ({fenetre} {nom_unite})" if fenetre > 1 else "production de la dernière année"
@@ -551,6 +584,8 @@ def tev_bayes(returns, production, by=None, levels=None, unit="Q", horizon=20, f
     annees_g, calendrier_g, courbes_annee = {}, {}, []
     infos_weib, infos_prior, references, cv_groupes, niveaux_ref, fh_groupes, horizons = {}, {}, {}, {}, {}, {}, {}
     for i_g, (g, cohortes) in enumerate(groupes.items()):
+        if cibles is not None and g not in cibles:
+            continue                                         # sert seulement aux niveaux du dessus
         etiquette = " / ".join(str(x) for x in g) if g else "périmètre"
         retenu, journal = choisir(g)
         if retenu is None:
@@ -855,7 +890,7 @@ def tev_bayes(returns, production, by=None, levels=None, unit="Q", horizon=20, f
     return KPIResult(
         "tev_bayes", t, float(len(above)), "cohorte(s) au-dessus du niveau habituel",
         f"Cohortes en dérive — TEV bayésienne {h_txt}", "",
-        dict(by=by or None, levels=niveaux_actifs or None, unit=unit, horizon=horizon, method=method,
+        dict(by=by or None, target=target, levels=niveaux_actifs or None, unit=unit, horizon=horizon, method=method,
              confidence=confidence, min_returns=min_returns, recul_min=recul_min, precision_max=precision_max,
              dispersion_min=dispersion_min, band_min=band_min, mcmc_maturity_min=mcmc_maturity_min,
              future_periods=future_periods, future_production=future_production, improvement=improvement,

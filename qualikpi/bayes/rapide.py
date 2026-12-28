@@ -40,25 +40,47 @@ class Cohorte:
         return float(np.asarray(self.counts, float)[: self.hindsight].sum())
 
 
+class _Paquet:
+    """Cohortes mises à plat une fois pour toutes : la vraisemblance s'évalue en quelques opérations vectorielles
+    (une seule fonction de répartition par âge, au lieu d'une par cohorte et par âge)."""
+
+    def __init__(self, cohortes):
+        ages, nb, idx, R, n, h = [], [], [], [], [], []
+        for c in cohortes:
+            r = np.asarray(c.counts, float)[: c.hindsight]
+            if r.sum() <= 0 or c.n <= 0:
+                continue                                  # p̂ = 0 : contribution nulle
+            nz = np.flatnonzero(r > 0)
+            ages.append(nz)
+            nb.append(r[nz])
+            idx.append(np.full(nz.size, len(R)))
+            R.append(r.sum())
+            n.append(float(c.n))
+            h.append(int(c.hindsight))
+        self.vide = not R
+        if self.vide:
+            return
+        self.ages, self.nb = np.concatenate(ages), np.concatenate(nb)
+        self.R, self.n, self.h = np.array(R), np.array(n), np.array(h)
+        self.grille = np.arange(int(self.h.max()) + 2, dtype=float)
+
+
 def _neg_loglik_profil(theta, cohortes):
-    """− log-vraisemblance profilée en ``p`` (p̂ = R / (n·F(h)), borné à 1), pour θ = (log forme, log échelle)."""
+    """− log-vraisemblance profilée en ``p`` (p̂ = R / (n·F(h)), borné à 1), pour θ = (log forme, log échelle).
+    ``cohortes`` : liste de :class:`Cohorte` ou :class:`_Paquet` déjà préparé."""
+    pq = cohortes if isinstance(cohortes, _Paquet) else _Paquet(cohortes)
+    if pq.vide:
+        return -0.0
     k, lam = np.exp(theta)
-    total = 0.0
-    for c in cohortes:
-        r = np.asarray(c.counts, float)[: c.hindsight]
-        R = r.sum()
-        if R <= 0 or c.n <= 0:
-            continue                                      # p̂ = 0 : contribution nulle
-        a = np.arange(c.hindsight, dtype=float)
-        d = weibull_cdf(a + 1, lam, k) - weibull_cdf(a, lam, k)
-        Fh = weibull_cdf(float(c.hindsight), lam, k)
-        if Fh <= 0:
-            return 1e300
-        p = min(R / (c.n * Fh), 1 - 1e-12)
-        nz = r > 0
-        total += np.sum(r[nz] * np.log(np.maximum(d[nz], 1e-300))) + R * np.log(p) \
-            + (c.n - R) * np.log(max(1 - p * Fh, 1e-300))
-    return -total
+    F = 1.0 - np.exp(-np.power(pq.grille / lam, k))
+    Fh = F[pq.h]
+    if np.any(Fh <= 0):
+        return 1e300
+    d = F[pq.ages + 1] - F[pq.ages]
+    p = np.minimum(pq.R / (pq.n * Fh), 1 - 1e-12)
+    total = np.sum(pq.nb * np.log(np.maximum(d, 1e-300))) + np.sum(pq.R * np.log(p)) \
+        + np.sum((pq.n - pq.R) * np.log(np.maximum(1 - p * Fh, 1e-300)))
+    return -float(total)
 
 
 def _hessienne(f, x, eps=1e-3):
@@ -78,7 +100,8 @@ def ajuster_weibull_commun(cohortes: list[Cohorte], min_retours: int = 20) -> di
     if sum(c.retours for c in utiles) < min_retours or not any(c.hindsight >= 2 for c in utiles):
         return None
     h_med = float(np.median([c.hindsight for c in utiles]))
-    f = lambda th: _neg_loglik_profil(th, utiles)                 # noqa: E731
+    paquet = _Paquet(utiles)
+    f = lambda th: _neg_loglik_profil(th, paquet)                 # noqa: E731
     best = None
     for k0 in (0.8, 2.0):
         for l0 in (h_med, h_med * 4):
@@ -144,20 +167,45 @@ def prior_beta(cohortes: list[Cohorte], shape: float, scale: float, maturite_min
             "cohortes_avancees": len(p_hat), "cv_entre_cohortes": cv}
 
 
+_POINTS = 240                                            # points de la grille resserrée sur la loi a posteriori
+
+
+def _grille_utile(R, n, Fh, alpha, beta):
+    """Grille log de p resserrée là où la loi a posteriori a sa masse, pour tous les F(h) tirés : de 1/40 du mode
+    le plus bas à 40 fois le plus haut (et la zone du prior). Même calcul que sur la grille complète, sur moins de
+    points inutiles."""
+    from scipy.stats import beta as loi_beta
+
+    Fh = np.asarray(Fh, float)
+    f_min, f_max = max(float(Fh.min()), 1e-12), max(float(Fh.max()), 1e-12)
+    a, b = R + alpha, (n - R) + beta
+    centre_bas = a / (a + b * f_max / max(f_min, 1e-12) + n * f_max)
+    centre_haut = a / (alpha + beta + n * f_min) if n * f_min > 0 else 0.5
+    lo, hi = centre_bas / 40, max(centre_haut * 40, centre_bas * 40)
+    try:
+        lo = min(lo, float(loi_beta.ppf(1e-6, alpha, beta)))
+        hi = max(hi, float(loi_beta.ppf(1 - 1e-6, alpha, beta)) if R == 0 else hi)
+    except (ValueError, FloatingPointError):
+        pass
+    lo, hi = float(np.clip(lo, _GRILLE[0], 0.5)), float(np.clip(hi, lo * 1.01, _GRILLE[-1]))
+    return np.logspace(np.log10(lo), np.log10(hi), _POINTS)
+
+
 def _tirer_p(R, n, Fh, alpha, beta, rng):
-    """Un tirage de p par valeur de F(h) (vecteur), depuis la loi a posteriori calculée sur la grille."""
-    g = _GRILLE[None, :]
+    """Un tirage de p par valeur de F(h) (vecteur), depuis la loi a posteriori calculée sur une grille."""
+    grille = _grille_utile(R, n, Fh, alpha, beta)
+    g = grille[None, :]
     Fh = np.asarray(Fh, float)[:, None]
-    logp = (R + alpha - 1) * np.log(g) + (n - R) * np.log(np.maximum(1 - g * Fh, 1e-300)) \
-        + (beta - 1) * np.log1p(-g) + np.log(g)                         # + log g : grille en échelle log
+    fixe = (R + alpha - 1) * np.log(grille) + (beta - 1) * np.log1p(-grille) + np.log(grille)   # + log g : échelle log
+    logp = fixe[None, :] + (n - R) * np.log(np.maximum(1 - g * Fh, 1e-300))
     logp -= logp.max(axis=1, keepdims=True)
     w = np.exp(logp)
     cdf = np.cumsum(w, axis=1)
     cdf /= cdf[:, -1:]
     u = rng.random((Fh.shape[0], 1))
-    i = np.minimum((cdf < u).sum(axis=1), _GRILLE.size - 1)
-    pas = np.log(_GRILLE[1] / _GRILLE[0])
-    return np.minimum(_GRILLE[i] * np.exp(rng.uniform(-pas / 2, pas / 2, i.size)), 0.999)
+    i = np.minimum((cdf < u).sum(axis=1), grille.size - 1)
+    pas = np.log(grille[1] / grille[0])
+    return np.minimum(grille[i] * np.exp(rng.uniform(-pas / 2, pas / 2, i.size)), 0.999)
 
 
 def projeter_rapide(cohortes: list[Cohorte], horizon: int, weib: dict, prior: dict, confidence: float = 0.95,

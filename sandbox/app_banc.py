@@ -42,7 +42,7 @@ DENOMINATEUR_OBLIGATOIRE = {"ppm", "iqle", "law_l", "tev", "constant_exposure", 
 #: KPI qui comparent un CAI aux autres : calculés par défaut sur tous les CAI chargés
 KPI_COMPARAISON = {"iqle", "law_l", "tev_compare", "funnel", "mix_rate", "cusum", "silence_index",
                    "risk_priority", "anomaly_matrix", "criteria_screening", "influential_strata",
-                   "criteria_correlation", "returns_flow", "concentration"}
+                   "criteria_correlation", "returns_flow", "concentration", "tev_bayes"}
 
 #: Rôle de la date principale de chaque table
 ROLE_DATE = {"returns": "return_date", "sales": "period", "production": "prod_date"}
