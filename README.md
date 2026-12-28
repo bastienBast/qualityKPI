@@ -417,3 +417,6 @@ Trois signaux sont injectés : une machine `FR-CLF/M3` qui dérive, le marché `
 
 `qualikpi.alerting` reprend le run d'alerte de bibeye (règles Delta N et CSBO+) : commande `run_alert`,
 installation `pip install -e ".[alerting]"`. Voir [docs/ALERTING.md](docs/ALERTING.md).
+
+**Banc des algorithmes** : un scénario fictif aux anomalies connues pour vérifier et comparer les algorithmes sur
+les mêmes données (`qualikpi.alerting.banc`, page « Banc des algorithmes » de `streamlit run sandbox/app.py`).

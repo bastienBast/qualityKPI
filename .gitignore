@@ -24,3 +24,6 @@ comparaison/
 sandbox/bilan*.html
 rejeu_fixe/
 rejeu_stat/
+
+# banc des algorithmes : scénarios enregistrés (contiennent tes tables de paramètres)
+sandbox/scenarios/

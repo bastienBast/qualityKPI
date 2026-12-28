@@ -1,4 +1,4 @@
-"""Appli globale du bac à sable : banc de débogage + données de test, dans une seule fenêtre.
+"""Appli globale du bac à sable : banc de débogage, données de test et banc des algorithmes d'alerte.
 
 Lancement (depuis la racine du projet, venv activé) :
     streamlit run sandbox/app.py
@@ -7,7 +7,8 @@ Lancement (depuis la racine du projet, venv activé) :
 - Après chaque écriture en base (insertion, modification, annulation), le banc recharge ses données
   au prochain affichage : on ajoute des données puis on revient sur le banc sans relancer l'appli.
 
-Les deux pages restent lançables seules (streamlit run sandbox/app_banc.py, sandbox/app_donnees_test.py).
+Les pages restent lançables seules (streamlit run sandbox/app_banc.py, sandbox/app_donnees_test.py,
+sandbox/app_algos.py).
 """
 from __future__ import annotations
 
@@ -41,5 +42,6 @@ with st.sidebar:
 pages = st.navigation([
     st.Page(str(ICI / "app_banc.py"), title="Banc de débogage", icon="🔧", default=True),
     st.Page(str(ICI / "app_donnees_test.py"), title="Données de test", icon="🧪"),
+    st.Page(str(ICI / "app_algos.py"), title="Banc des algorithmes", icon="🧮"),
 ])
 pages.run()

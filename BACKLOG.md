@@ -150,6 +150,9 @@ En parallèle (déjà en cours) :
     (contributions des variables) ;
 - **Registre des méthodes** (comme `@kpi`) : chaque méthode s'enregistre et devient disponible dans les KPI,
   l'alerting (`METHOD` dans `alert_param_v2`) et l'agent.
+- **Banc des algorithmes d'alerte (fait, 0.14.0)** : scénario fictif aux anomalies connues, mêmes données pour tous les
+  algorithmes, contrôle contre l'attendu, enregistrement et rejeu (`qualikpi.alerting.banc`, page du bac à sable).
+  À étendre : méthode BAYES quand elle existera.
 - **Banc d'évaluation commun** : rejeu dans le temps identique pour toutes les méthodes (données disponibles à
   la date seulement), métriques communes (erreur, couverture réelle des intervalles, calibration, avance sur
   les actions) ; choix de la méthode par segment sur ces résultats, combinaison possible.

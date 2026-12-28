@@ -3,6 +3,19 @@
 Format : une section par version, la plus récente en haut. Chaque ajout de fonction ou de KPI
 complète la section « Non publié » ; elle prend un numéro de version au moment de la fusion.
 
+## 0.14.0 — 2026-12-28
+
+### Ajouté
+- `qualikpi.alerting.banc` : banc des algorithmes d'alerte. Scénario fictif en mémoire (CAI 990001… sur de vrais
+  codes), sept anomalies injectées (saut, CSBO+, dérive lente, RD nouveau, trimestre de fabrication, année de
+  fabrication, taux élevé) et des témoins ; lancement de Delta N v1 / v2, CSBO+ v1, CSBO / CUSUM / EMERGENCE /
+  FUNNEL / PROJECTION / COHORTE v2 sur les mêmes données ; contrôle ✅ / ❌ contre le résultat attendu, comparaison
+  entre algorithmes ; réglage appliqué à chaque cas ; enregistrement et rejeu avec la liste des écarts.
+- Bac à sable : page « Banc des algorithmes » (`sandbox/app_algos.py`, aussi dans `sandbox/app.py`) qui lit tes
+  tables (paramètres et périmètres v2 sur Azure, BI1_R_ALERT_PARAM, référentiels en recette, clusters) et les rend
+  modifiables sur une copie. Requêtes en lecture seule `sandbox/sql/banc_algos_*.sql`. Sauvegardes dans
+  `sandbox/scenarios/` (ignoré par Git).
+
 ## 0.13.0 — 2026-12-28
 
 ### Ajouté

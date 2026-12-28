@@ -223,6 +223,42 @@ En Python : `rejouer(source, "15/12/2026")` (alertes seules) ou `rejouer_et_comp
 - la production tourne encore avec une version de bibeye antérieure à master : un écart peut venir de cette
   version, pas de qualikpi.
 
+## Banc des algorithmes : un scénario fictif aux anomalies connues
+
+Pour vérifier que chaque algorithme trouve ce qu'il doit trouver, et les comparer sur les mêmes données :
+`streamlit run sandbox/app.py`, page **Banc des algorithmes** (ou `sandbox/app_algos.py` seule). En Python :
+`qualikpi.alerting.banc`.
+
+- **Scénario en mémoire** : 30 CAI fictifs (990001…) posés sur de vrais codes (sculptures, clusters, lignes produit,
+  catégories, zones, pays, RD, ARD), proposés d'après ta table de paramètres v2 et modifiables. Ventes constantes,
+  retours Poisson (taux par RD × délai Weibull). Rien n'est lu ni écrit en base pendant le calcul ; la sculpture et
+  le cluster ne contiennent que les CAI du scénario, donc les références sont connues.
+- **Cas injectés**, chacun sur son couple zone × RD :
+
+  | cas | anomalie | doit alerter |
+  |---|---|---|
+  | SAUT | +15 fois le mois habituel le dernier mois (au moins 60 retours) | Delta N v1, Delta N v2 |
+  | CSBO | 30 retours Q / L / Z le dernier mois (ARD 3, 4 ou 9) | CSBO+ v1, CSBO v2 |
+  | DERIVE | ×2,2 depuis 6 mois | CUSUM v2 |
+  | NOUVEAU | RD jamais vu : 8 retours par mois depuis 3 mois | EMERGENCE v2 |
+  | COHORTE | un trimestre de fabrication ×4 (il y a 6 trimestres), RD minoritaire | COHORTE v2 |
+  | PROJECTION | l'année de fabrication précédente ×3 | PROJECTION v2 |
+  | FUNNEL | taux ×5 sur les 12 derniers mois | FUNNEL v2 |
+
+  Les autres CAI sont des **témoins** : une alerte sur un témoin est une fausse alerte. Sur un cas, un algorithme
+  qui n'est pas attendu est « indifférent » (il peut réagir sans erreur).
+- **Paramètres** : tes tables (paramètres et périmètres v2 sur Azure, `BI1_R_ALERT_PARAM` en recette), modifiables
+  à l'écran sur une copie ; l'écran montre la ligne appliquée à chaque cas.
+- **Résultats** par algorithme : résumé (cas trouvés, fausses alertes), contrôle cas par cas (valeur obtenue et
+  valeur attendue calculée à la main quand elle est comparable), tableau complet des alertes ; tableau de
+  comparaison cas × algorithmes.
+- **Enregistrer / rejouer** : `sandbox/scenarios/<nom>/` (ignoré par Git : contient tes paramètres) garde les
+  données, les paramètres, les alertes et le contrôle. Rejouer relance le code actuel et liste les écarts (alertes
+  nouvelles, disparues, de valeur changée).
+
+Avec les réglages par défaut, les neuf algorithmes trouvent leur cas sur les graines 0 à 7 ; Delta N v1 (seuil
+FIXE de 5 retours) lève aussi des alertes sur des témoins, les algorithmes v2 presque aucune.
+
 ## Les règles
 
 | Règle | Fichier | En bref |
