@@ -432,7 +432,9 @@ def tev_bayes(returns, production, by=None, target=None, levels=None, unit="Q", 
         warnings.append(f"{', '.join(doublons)} est déjà le groupe projeté (by) : retiré des niveaux du dessus "
                         f"(cascade {' → '.join([nom_fin] + levels + ['ensemble'])}).")
     if target is not None and not by:
-        raise ValueError("tev_bayes : target demande by (ex. by=\"CAI\", target=\"753125\").")
+        warnings.append(f"target = {target} ignoré : by est vide, tout le périmètre est projeté d'un bloc. Pour "
+                        "projeter un CAI avec la cascade, renseigner by (ex. by=\"CAI\", target=\"753125\").")
+        target = None
     if unit == "A" and ref.quarter != 4:
         warnings.append(f"Unité année : {ref.year} n'est pas complète au trimestre de référence {ref} ; cohortes et "
                         f"retours jusqu'à fin {ref.year - 1}.")

@@ -241,7 +241,9 @@ def formulaire_parametres(nom: str, pre_remplis: dict, cle: str, mailles: list[s
         if p in ("by", "b_by", "within", "rows", "cols", "parent", "levels") and mailles:
             aide += f"  — Colonnes disponibles : {', '.join(mailles)}."
         libelle = f"{p}  (défaut : {json.dumps(defaut, ensure_ascii=False)})"
-        k = f"{cle}_{p}"
+        # la clé suit la valeur proposée : un champ resté vide d'un affichage précédent ne masque pas un
+        # pré-remplissage nouveau (ex. by et target de tev_bayes)
+        k = f"{cle}_{p}_{json.dumps(pre_remplis.get(p), ensure_ascii=False, default=str)}"
         if p in pre_remplis:
             libelle += "  ✏️ pré-rempli"
         if "object" in _types(info) and nom == "tev_bayes":

@@ -3,6 +3,14 @@
 Format : une section par version, la plus récente en haut. Chaque ajout de fonction ou de KPI
 complète la section « Non publié » ; elle prend un numéro de version au moment de la fusion.
 
+## 0.14.3 — 2026-12-28
+
+### Corrigé
+- `tev_bayes` : `target` sans `by` n'est plus une erreur ; il est ignoré avec un avertissement (projection du
+  périmètre d'un bloc).
+- App d'essai : un champ resté vide d'un affichage précédent (ex. `by`) ne masque plus un pré-remplissage nouveau
+  (la clé du champ suit la valeur proposée).
+
 ## 0.14.2 — 2026-12-28
 
 ### Corrigé

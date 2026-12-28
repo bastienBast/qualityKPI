@@ -335,5 +335,5 @@ def test_by_deja_dans_les_niveaux_et_cible(q_niv):
     assert cible.table["level"].iloc[0] == "CLUSTER_RESULT"               # la cascade monte grâce aux autres CAI
     with pytest.raises(ValueError, match="introuvable"):
         q_niv.tev_bayes(by="reference", target="ZZ")
-    with pytest.raises(ValueError, match="demande by"):
-        q_niv.tev_bayes(target="B1")
+    sans_by = q_niv.tev_bayes(target="B1", ref_quarter="2026Q4")          # target sans by : ignoré, signalé
+    assert any("target = B1 ignoré" in w for w in sans_by.warnings) and sans_by.table["level"].iloc[0] == "périmètre"
