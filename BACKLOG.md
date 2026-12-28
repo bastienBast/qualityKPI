@@ -52,7 +52,7 @@ En parallèle (déjà en cours) :
     Inclut « prédire avant les retours » à partir de la fabrication. *Dépend de* : 4, 7.
 
 ### P2 — Valorisation
-11. Moteur bayésien : projection TEV et COHORTE — M. *Dépend de* : 7, 8.
+11. Moteur bayésien : projection TEV et COHORTE — M. *Dépend de* : 7, 8. Règle d'alerte : double comparaison CAI et sculpture / cluster (décision du 28/12/2026, section « Projection TEV bayésienne »).
 12. Rejeu historique complet et indicateur « action assez tôt ? » (délai, retours en excès, pneus fabriqués
     depuis le début de la dérive, vue d'ensemble) — S/M. *Dépend de* : 3.
 13. [W] Actions sur les graphes et indicateur « à temps » — S. *Dépend de* : 12.
@@ -213,6 +213,16 @@ En parallèle (déjà en cours) :
   - alerting v2 : `PROJECTION` (aujourd'hui `maturite_reference`, non bayésien) et `COHORTE` ;
   - apprentissage : variable « retours à venir » du modèle A ;
   - hors TEVModel (autre modèle, bêta-binomial hiérarchique) : Delta N `BAYES`, `funnel` / classement IQLE.
+- **Décision (28/12/2026) — alerting v2 bayésien : deux comparaisons, pas une.** Chaque cohorte en cours est
+  comparée à la fois :
+  1. à l'**historique du même CAI** (ses cohortes avancées) : voit un CAI dont les anciennes cohortes étaient
+     bonnes et les nouvelles plus mauvaises ;
+  2. à sa **sculpture / son cluster, sans le CAI** (même référence que Delta N) : voit un CAI mauvais depuis le
+     début, dont les nouvelles cohortes suivent la même tendance (invisible en 1), et seul possible pour un CAI
+     tout neuf.
+  Sortie : les deux écarts, la comparaison qui a déclenché (`CAI`, `SCULPTURE`/`CLUSTER` ou les deux) et le
+  niveau de la loi de délai utilisé (`level` / `level_value`), dans `INFO` puis dans des colonnes de `BOARD_V2`.
+  Le KPI `tev_bayes` fait déjà la comparaison 1 ; la 2 est à ajouter.
 - **Rattachement** : c'est le modèle B (survie, données censurées) et la partie TEV du moteur bayésien.
   *Dépend de* : « Uniformiser les prédictions » (contrat projection). *Alimente* : variable « retours à venir »
   du modèle A.
