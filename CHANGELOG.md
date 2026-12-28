@@ -3,6 +3,14 @@
 Format : une section par version, la plus récente en haut. Chaque ajout de fonction ou de KPI
 complète la section « Non publié » ; elle prend un numéro de version au moment de la fusion.
 
+## 0.14.4 — 2026-12-28
+
+### Corrigé
+- `tev_bayes` avec des colonnes aux noms de l'utilisateur (mapping, ex. `CAI` pour la référence) : le graphe en
+  courbes et la vue par année restaient vides avec `by`, et les tableaux par année / calendrier gardaient le nom
+  interne (`reference`). Les courbes sont maintenant rattachées à leur groupe par sa valeur, et les tableaux
+  reprennent les noms de l'utilisateur.
+
 ## 0.14.3 — 2026-12-28
 
 ### Corrigé

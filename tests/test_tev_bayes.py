@@ -337,3 +337,17 @@ def test_by_deja_dans_les_niveaux_et_cible(q_niv):
         q_niv.tev_bayes(by="reference", target="ZZ")
     sans_by = q_niv.tev_bayes(target="B1", ref_quarter="2026Q4")          # target sans by : ignoré, signalé
     assert any("target = B1 ignoré" in w for w in sans_by.warnings) and sans_by.table["level"].iloc[0] == "périmètre"
+
+
+def test_noms_de_colonnes_de_l_utilisateur(q_niv):
+    """Colonnes aux noms Oracle (mapping) : les courbes du groupe choisi s'affichent, tableaux aux noms Oracle."""
+    ren_r = {"reference": "CAI", "prod_date": "PROD", "return_date": "RET", "quantity": "ITEM_NB"}
+    ren_p = {"reference": "CAI", "prod_date": "PROD", "quantity": "QT"}
+    q = QualityKPI(returns=q_niv.tables["returns"].rename(columns=ren_r),
+                   production=q_niv.tables["production"].rename(columns=ren_p),
+                   mapping={"returns": ren_r, "production": ren_p})
+    res = q.tev_bayes(by="CAI", target="A2", ref_quarter="2026Q4")
+    assert len(res.to_plotly_dict(group="A2")["data"]) > 10                 # les courbes sont là
+    assert len(res.to_plotly_dict(group="A2", view="year")["data"]) > 5
+    from qualikpi.presentation import tev_bayes_tableaux
+    assert tev_bayes_tableaux(res)["par_annee"].columns[0] == "CAI"

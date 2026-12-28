@@ -322,10 +322,17 @@ def tev_bayes_tableaux(result) -> dict:
     """Tableaux additionnés de ``tev_bayes`` en DataFrame : ``par_annee`` (par année de fabrication),
     ``calendrier`` (retours attendus par période à venir), ``calendrier_par_annee``, ``futur`` (production et
     amélioration retenues pour chaque période à venir)."""
+    from .noms import noms_affiches
+
     m = result.meta
+    noms = noms_affiches(getattr(result, "noms", None) or {})       # colonnes de by aux noms de l'utilisateur
+
+    def table(enr):
+        df = pd.DataFrame(enr or [])
+        return df.rename(columns={c: u for c, u in noms.items() if c in df.columns and u not in df.columns})
     return {
-        "par_annee": pd.DataFrame(m.get("year_summary") or []),
-        "calendrier": pd.DataFrame(m.get("calendar") or []),
-        "calendrier_par_annee": pd.DataFrame(m.get("calendar_year") or []),
-        "futur": pd.DataFrame((m.get("future") or {}).get("production") or []),
+        "par_annee": table(m.get("year_summary")),
+        "calendrier": table(m.get("calendar")),
+        "calendrier_par_annee": table(m.get("calendar_year")),
+        "futur": table((m.get("future") or {}).get("production")),
     }

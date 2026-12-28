@@ -387,6 +387,10 @@ def tev_bayes_courbes(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
         courbes = spec.get("year_curves") or []
         lignes = [{k: v for k, v in c.items() if k not in ("median", "lower", "upper")} for c in courbes]
         dy = pd.DataFrame(lignes) if lignes else pd.DataFrame(columns=by + ["cohort", "status", "age_observed"])
+        if by and "_groupe" in dy.columns:            # colonnes de by aux noms de l'utilisateur (le KPI les a
+            parts = dy["_groupe"].astype(str).str.split(" / ", n=len(by) - 1, expand=True)   # écrites en canonique)
+            for i, b in enumerate(by):
+                dy[b] = parts[i] if i in parts.columns else ""
         for b in by:
             dy[b] = dy[b].astype(str)
         refs = df.assign(**{b: df[b].astype(str) for b in by}).groupby(by, sort=False)["reference_ppm"].first() \
@@ -407,7 +411,8 @@ def tev_bayes_courbes(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
             voulu = [str(v) for v in (avec if len(avec) else df)[by].iloc[0]]
         masque = (df[by].astype(str) == voulu).all(axis=1)
         df = df[masque]
-        courbes = [c for c in courbes if [str(c.get(b)) for b in by] == voulu]
+        courbes = [c for c in courbes
+                   if (c["_groupe"] == " / ".join(voulu) if "_groupe" in c else [str(c.get(b)) for b in by] == voulu)]
         if len(groupes) > 1:
             note_groupe = (f"Groupe affiché : {' / '.join(voulu)} ({len(groupes)} groupes ; "
                            f"res.plot(group=…) pour un autre, res.plot(kind=\"tev_bayes_barres\") pour tous).<br>")

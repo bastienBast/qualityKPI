@@ -642,7 +642,7 @@ def tev_bayes(returns, production, by=None, target=None, levels=None, unit="Q", 
                 "level": niveau_ligne, "level_value": valeur_txt, "level_choice": journal,
                 "method": methode, "convergence": conv, "status": "mûre" if mure else "projetée",
             })
-            courbes.append({**{str(k): str(v) for k, v in zip(by, g)}, "cohort": c.nom, "horizon": H,
+            courbes.append({**{str(k): str(v) for k, v in zip(by, g)}, "_groupe": " / ".join(str(v) for v in g), "cohort": c.nom, "horizon": H,
                             **s["courbe"]})
 
         # ---- tirages : cohortes à venir, somme par année de fabrication, retours par période calendaire
@@ -709,7 +709,7 @@ def tev_bayes(returns, production, by=None, target=None, levels=None, unit="Q", 
                 })
                 qc = np.quantile(cum / n_c * 1e6, [q_a, 0.5, 1 - q_a], axis=0) if n_c > 0 \
                     else np.zeros((3, H + 1))
-                courbes.append({**{str(k): str(v) for k, v in zip(by, g)}, "cohort": _libelle(i_c, unit),
+                courbes.append({**{str(k): str(v) for k, v in zip(by, g)}, "_groupe": " / ".join(str(v) for v in g), "cohort": _libelle(i_c, unit),
                                 "horizon": H, "median": qc[1].round(3).tolist(), "lower": qc[0].round(3).tolist(),
                                 "upper": qc[2].round(3).tolist()})
         annees_g[g] = par_an
@@ -720,7 +720,7 @@ def tev_bayes(returns, production, by=None, target=None, levels=None, unit="Q", 
             qc = np.quantile(acc["cumul"] / acc["n"] * 1e6, [q_a, 0.5, 1 - q_a], axis=0)
             h_min = min(acc["h"])
             statut = ("à venir" if acc["futures"] == len(acc["h"]) else "mûre" if h_min >= H else "projetée")
-            courbes_annee.append({**{str(k): str(v) for k, v in zip(by, g)}, "cohort": str(y), "horizon": H,
+            courbes_annee.append({**{str(k): str(v) for k, v in zip(by, g)}, "_groupe": " / ".join(str(v) for v in g), "cohort": str(y), "horizon": H,
                                   "age_observed": h_min, "status": statut, "production": acc["n"],
                                   "level": niv, "level_value": valeur_txt, "t90": a["t90"],
                                   "median": qc[1].round(3).tolist(), "lower": qc[0].round(3).tolist(),
