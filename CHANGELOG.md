@@ -3,6 +3,17 @@
 Format : une section par version, la plus récente en haut. Chaque ajout de fonction ou de KPI
 complète la section « Non publié » ; elle prend un numéro de version au moment de la fusion.
 
+## 0.12.1 — 2026-12-28
+
+### Modifié
+- `tev_bayes` : graphe par défaut en **courbes TEV** (ppM cumulé par âge, une courbe par cohorte : observé en
+  trait plein, projection en pointillé, bande d'intervalle, étiquette de fin « projeté [bas – haut] ») avec, en
+  titre, le niveau de la loi de délai et son T90. Options `group`, `cohorts`, `max_cohorts` (8 cohortes en cours
+  en couleur, les autres en gris). L'ancien graphe en barres reste disponible : `kind="tev_bayes_barres"`, avec
+  les valeurs projetées et leurs bornes au-dessus des barres.
+- `tev_bayes` sans `by` : la phrase de synthèse dit sur quelles cohortes la loi de délai a été apprise.
+- `res.plot(...)` transmet `group`, `cohorts`, `max_cohorts` aux graphes spécifiques.
+
 ## 0.12.0 — 2026-12-27
 
 ### Ajouté

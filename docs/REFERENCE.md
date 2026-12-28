@@ -4798,7 +4798,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
     "above": [
       "2026Q1"
     ],
-    "headline": "1 cohorte(s) en cours ont un taux de retour nettement au-dessus du niveau habituel (au-delà de la variabilité habituelle entre cohortes, intervalle 95 %) ; ppM projeté à 20 trimestres : 2026Q1 (665 ppM)."
+    "headline": "1 cohorte(s) en cours ont un taux de retour nettement au-dessus du niveau habituel (au-delà de la variabilité habituelle entre cohortes, intervalle 95 %) ; ppM projeté à 20 trimestres : 2026Q1 (665 ppM). Loi de délai apprise sur les cohortes du périmètre (T90 7,7 trimestres) ; préciser by (ex. CAI) pour la cascade CAI → sculpture → cluster."
   },
   "warnings": [],
   "n_rows": 12,

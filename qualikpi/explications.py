@@ -253,9 +253,8 @@ assez de **recul** (au moins la moitié de l'âge auquel 90 % des retours sont a
 trimestres de recul, prend donc la courbe de son cluster, mais garde son propre niveau de retours. La colonne
 « level_choice » explique le choix, niveau par niveau.
 
-**Lecture** : plein = observé, hachures = à venir, trait = intervalle. Rouge : taux nettement au-dessus de la
-variabilité habituelle entre cohortes du même CAI. La colonne « méthode » signale un repli (MCMC non convergé,
-cohorte trop jeune).
+**Lecture** : courbes TEV, trait plein = observé, pointillé = projection, bande = intervalle ; étiquette =
+projeté [bas – haut]. Rouge : taux au-dessus de la variabilité habituelle du CAI.
 """,
     "chain_ladder": """
 **À quoi ça sert** : estimer le ppM **final** des trimestres de fabrication récents, dont tous les retours ne sont

@@ -160,6 +160,9 @@ class KPIResult:
 
         spec = self.plot_spec(kind, x=x, y=y, color=color, title=title, highlight=highlight)
         k = spec.pop("kind")
+        for cle in ("group", "cohorts", "max_cohorts"):                     # options de graphe spécifique (ex. tev_bayes : groupe affiché)
+            if cle in px_kwargs:
+                spec[cle] = px_kwargs.pop(cle)
         extra = {**spec.pop("px_kwargs", {}), **px_kwargs}
         df = self.table.copy()
         for c in df.columns:  # Period -> str pour Plotly

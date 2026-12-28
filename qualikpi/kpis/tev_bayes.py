@@ -458,6 +458,10 @@ def tev_bayes(returns, production, by=None, levels=None, unit="Q", horizon=20, m
     if niveaux_utilises:
         head += " Loi de délai prise au niveau : " + ", ".join(f"{k} ({v} groupe(s))"
                                                                 for k, v in niveaux_utilises.items()) + "."
+    elif infos_weib:
+        w0 = next(iter(infos_weib.values()))
+        head += (f" Loi de délai apprise sur les cohortes du {w0['level']} (T90 {fr(w0['t90'], 1)} {nom_unite}) ; "
+                 f"préciser by (ex. CAI) pour la cascade CAI → sculpture → cluster.")
     replis = int(sum(v for k, v in methodes.items() if "repli" in k or "loi de délai" in k))
     if replis:
         head += f" {replis} projection(s) par méthode de repli (voir la colonne method)."
@@ -473,5 +477,5 @@ def tev_bayes(returns, production, by=None, levels=None, unit="Q", horizon=20, m
               "weibull": infos_weib, "prior": infos_prior, "methods": methodes, "levels_used": niveaux_utilises,
               "unit": unit, "confidence": confidence, "above": above["cohort"].tolist(), "headline": head},
         plot_defaults={"kind": "tev_bayes", "reference_ppm": reference, "horizon": h_unique or "auto",
-                       "unit": unit, "confidence": confidence, "by": by},
+                       "unit": unit, "confidence": confidence, "by": by, "curves": courbes},
         warnings=warnings)

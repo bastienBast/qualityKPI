@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 from scipy.stats import poisson
 
-from .viz import PALETTE, _col, register_figure
+from .viz import PALETTE, _col, _rgba, register_figure
 
 RED, ORANGE, BLUE, GREY, DARK, GREEN = "#dc2626", "#f59e0b", "#2563eb", "#9ca3af", "#111827", "#16a34a"
 LIGHT_GREY = "#e5e7eb"
@@ -358,7 +358,123 @@ def chain_ladder_figure(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
     return {"data": traces, "layout": layout}
 
 
+def _niveau_loi(df: pd.DataFrame, unite: str) -> str:
+    """« Loi de délai : CLUSTER_RESULT K1 (T90 16,7 trimestres) » pour le groupe affiché."""
+    if "level" not in df.columns or df.empty:
+        return ""
+    lv = str(df["level"].iloc[0])
+    val = str(df["level_value"].iloc[0]) if "level_value" in df.columns else ""
+    t90 = df["t90"].iloc[0] if "t90" in df.columns else np.nan
+    t90_txt = f" (T90 {_fr(t90, 1)} {unite})" if np.isfinite(t90) else ""
+    return f"Loi de délai : {lv} {val}".strip() + t90_txt
+
+
 @register_figure("tev_bayes")
+def tev_bayes_courbes(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
+    """Courbes TEV : ppM cumulé par âge, une courbe par cohorte de fabrication. Trait plein = observé,
+    pointillé = projection, bande = intervalle ; étiquette en fin de courbe : valeur projetée [basse – haute]."""
+    unite = "trimestres" if spec.get("unit", "Q") == "Q" else "mois"
+    pct = int(round(float(spec.get("confidence", 0.95)) * 100))
+    by = [c for c in (spec.get("by") or []) if c in df.columns]
+    courbes = spec.get("curves") or []
+    note_groupe = ""
+    if by and len(df):
+        groupes = df[by].astype(str).drop_duplicates()
+        voulu = spec.get("group")
+        if voulu is not None:
+            voulu = [str(v) for v in (voulu if isinstance(voulu, (list, tuple)) else [voulu])]
+        else:
+            avec = df[df["above_reference"].astype(bool)]
+            voulu = [str(v) for v in (avec if len(avec) else df)[by].iloc[0]]
+        masque = (df[by].astype(str) == voulu).all(axis=1)
+        df = df[masque]
+        courbes = [c for c in courbes if [str(c.get(b)) for b in by] == voulu]
+        if len(groupes) > 1:
+            note_groupe = (f"Groupe affiché : {' / '.join(voulu)} ({len(groupes)} groupes ; "
+                           f"res.plot(group=…) pour un autre, res.plot(kind=\"tev_bayes_barres\") pour tous).<br>")
+    info = {str(r.cohort): r for r in df.itertuples(index=False)}
+    projetees = [c for c in courbes if c["cohort"] in info and info[c["cohort"]].status == "projetée"]
+    # lisibilité : les max_cohorts cohortes en cours les plus récentes en couleur (plus toute cohorte en rouge),
+    # les autres en gris comme contexte
+    n_max = int(spec.get("max_cohorts", 8))
+    voulues = spec.get("cohorts")
+    if voulues:
+        voulues = {str(v) for v in (voulues if isinstance(voulues, (list, tuple)) else [voulues])}
+        mises_en_avant = [c for c in projetees if c["cohort"] in voulues]
+    else:
+        mises_en_avant = projetees[-n_max:] + [c for c in projetees[:-n_max]
+                                               if bool(info[c["cohort"]].above_reference)]
+    noms_avant = {c["cohort"] for c in mises_en_avant}
+    if len(projetees) > len(noms_avant):
+        note_groupe += (f"{len(projetees) - len(noms_avant)} cohorte(s) en cours plus anciennes en gris "
+                        f"(res.plot(cohorts=[…]) ou max_cohorts=… pour les afficher).<br>")
+    couleurs = {c["cohort"]: PALETTE[i % len(PALETTE)] for i, c in enumerate(mises_en_avant)}
+    traces, annotations, shapes = [], [], []
+    for c in courbes:
+        r = info.get(c["cohort"])
+        if r is None:
+            continue
+        med, lo, hi = c["median"], c["lower"], c["upper"]
+        h = min(int(r.age_observed), len(med) - 1)
+        ages = list(range(len(med)))
+        if r.status != "projetée" or c["cohort"] not in noms_avant:   # contexte : trait fin gris
+            projete = r.status == "projetée"
+            traces.append({"type": "scatter", "mode": "lines", "x": ages, "y": med, "name": c["cohort"],
+                           "legendgroup": "contexte", "showlegend": False,
+                           "line": {"color": "#cbd5e1", "width": 1.2, "dash": "dot" if projete else "solid"},
+                           "hovertemplate": c["cohort"] + "<br>âge %{x}<br>%{y:.0f} ppM"
+                                            + (" (dont projection)" if projete else " (observé)") + "<extra></extra>"})
+            continue
+        col = RED if bool(r.above_reference) else couleurs[c["cohort"]]
+        traces.append({"type": "scatter", "mode": "lines", "x": ages[h:] + ages[h:][::-1],
+                       "y": hi[h:] + lo[h:][::-1], "fill": "toself", "fillcolor": _rgba(col, 0.13),
+                       "line": {"width": 0}, "hoverinfo": "skip", "legendgroup": c["cohort"], "showlegend": False})
+        traces.append({"type": "scatter", "mode": "lines+markers", "x": ages[: h + 1], "y": med[: h + 1],
+                       "name": c["cohort"], "legendgroup": c["cohort"],
+                       "line": {"color": col, "width": 2.5}, "marker": {"size": 4, "color": col},
+                       "hovertemplate": c["cohort"] + "<br>âge %{x}<br>%{y:.0f} ppM (observé)<extra></extra>"})
+        traces.append({"type": "scatter", "mode": "lines", "x": ages[h:], "y": med[h:], "name": c["cohort"],
+                       "legendgroup": c["cohort"], "showlegend": False,
+                       "line": {"color": col, "width": 2, "dash": "dot"},
+                       "customdata": [[a, b] for a, b in zip(lo[h:], hi[h:])],
+                       "hovertemplate": c["cohort"] + "<br>âge %{x}<br>projeté %{y:.0f} ppM<br>intervalle " + str(pct)
+                                        + " % : %{customdata[0]:.0f} – %{customdata[1]:.0f}<extra></extra>"})
+        annotations.append({"x": ages[-1], "y": med[-1], "xref": "x", "yref": "y", "showarrow": False,
+                            "xanchor": "left", "xshift": 6, "font": {"size": 11, "color": col},
+                            "text": f"<b>{c['cohort']}</b> ≈ {_fr(med[-1], 0)} [{_fr(lo[-1], 0)} – {_fr(hi[-1], 0)}]"})
+    if annotations:                                       # étiquettes trop proches : décalées
+        haut = max((max(c["upper"]) for c in mises_en_avant), default=1) or 1
+        prec = None
+        for ann in sorted(annotations, key=lambda a: a["y"]):
+            if prec is not None and ann["y"] - prec["y"] < 0.05 * haut:
+                ann["yshift"] = prec.get("yshift", 0) + 15
+            prec = ann
+    ref = df["reference_ppm"].dropna().iloc[0] if "reference_ppm" in df.columns and df["reference_ppm"].notna().any() \
+        else None
+    h_proj = int(df["horizon"].dropna().iloc[0]) if "horizon" in df.columns and df["horizon"].notna().any() else None
+    if ref is not None and h_proj is not None:
+        traces.append({"type": "scatter", "mode": "markers", "x": [h_proj], "y": [ref], "name": "niveau habituel",
+                       "marker": {"symbol": "line-ew-open", "size": 26, "color": DARK, "line": {"width": 2}},
+                       "hovertemplate": f"niveau habituel à {h_proj} {unite} : {_fr(ref, 0)} ppM<extra></extra>"})
+    if h_proj is not None:
+        shapes.append({"type": "line", "xref": "x", "yref": "paper", "x0": h_proj, "x1": h_proj, "y0": 0, "y1": 1,
+                       "line": {"color": "#9ca3af", "width": 1, "dash": "dash"}})
+    layout["xaxis"].update({"title": {"text": f"Âge ({unite} depuis la fabrication)"}})
+    layout["yaxis"].update({"title": {"text": "ppM cumulé"}, "rangemode": "tozero"})
+    layout["shapes"] = shapes
+    niveau = _niveau_loi(df, unite)
+    layout["annotations"] = annotations + [{
+        "xref": "paper", "yref": "paper", "x": 0, "y": 1.08, "showarrow": False, "xanchor": "left",
+        "font": {"size": 12, "color": DARK}, "text": f"<b>{niveau}</b>" if niveau else ""}] + [_note(
+        note_groupe + f"Trait plein : observé ; pointillé : projection (médiane) ; bande : intervalle {pct} %. "
+        f"Étiquette : ppM projeté à l'horizon [bas – haut].<br>Gris : cohortes mûres (et en cours plus anciennes). Rouge : taux nettement au-dessus "
+        f"de la variabilité habituelle entre cohortes ; tiret noir : niveau habituel à l'horizon.", -0.3)]
+    layout["legend"] = {"title": {"text": "Cohorte (en cours)"}, "orientation": "v", "x": 1.02, "y": 1}
+    layout["margin"].update({"r": 260, "b": 190, "t": 90})
+    return {"data": traces, "layout": layout}
+
+
+@register_figure("tev_bayes_barres")
 def tev_bayes_figure(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
     """ppM observé (plein) + retours encore à venir (hachuré) par cohorte, intervalle du modèle TEV bayésien."""
     ref = spec.get("reference_ppm")
@@ -389,6 +505,9 @@ def tev_bayes_figure(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
                     "line": {"color": [RED if a else (GREY if r else BLUE) for a, r in zip(above, repli)],
                              "width": 1.2},
                     "pattern": {"shape": "/", "fgcolor": "#6b7280", "size": 7}},
+         "text": [f"{_fr(p, 0)}<br>[{_fr(lo, 0)} – {_fr(hi, 0)}]" if s == "projetée" and len(df) <= 25 else ""
+                  for p, lo, hi, s in zip(df["projected_ppm"], df["lower_ppm"], df["upper_ppm"], df["status"])],
+         "textposition": "outside", "textfont": {"size": 9}, "cliponaxis": False,
          "error_y": {"type": "data", "symmetric": False, "array": [num(v) for v in err_up],
                      "arrayminus": [num(v) for v in err_dn], "color": DARK, "thickness": 1.3, "width": 4},
          "customdata": [[_fr(p, 0), _fr(lo, 0), _fr(hi, 0), str(m), f"{lv} {vv}".strip()] for p, lo, hi, m, lv, vv in
@@ -413,13 +532,16 @@ def tev_bayes_figure(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
     layout["xaxis"].update({"title": {"text": "Cohorte de fabrication"}, "type": "category"})
     layout["yaxis"].update({"title": {"text": f"ppM cumulé {a_horizon}"}})
     layout["shapes"] = shapes
+    niveau = _niveau_loi(df, unite) if not by else "Loi de délai : colonne level du tableau (par groupe)"
     layout["annotations"] = notes + [_note(
+        f"<b>{niveau}</b>. "
         f"Modèle TEV bayésien : part des pneus qui reviendront × délai de retour Weibull ; barres d'erreur = "
         f"intervalle {pct} %.<br>Rouge : cohorte en cours dont le taux de retour dépasse nettement la variabilité "
         f"habituelle entre cohortes (pointillé) ; orange : cohorte terminée au-dessus.<br>"
-        f"Contour gris : projection obtenue par une méthode de repli (non-convergence).", -0.2)]
+        f"Contour gris : projection obtenue par une méthode de repli (non-convergence).",
+        -0.55 if by and len(df) > 12 else -0.32)]
     layout["legend"] = {"orientation": "h", "y": 1.1}
-    layout["margin"].update({"b": 140, "t": 80})
+    layout["margin"].update({"b": 260 if by and len(df) > 12 else 190, "t": 100})
     return {"data": traces, "layout": layout}
 
 

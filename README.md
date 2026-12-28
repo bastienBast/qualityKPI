@@ -243,6 +243,11 @@ retours ou de précision, la cohorte n'est pas projetée (`method="aucune"`). Co
   cohortes du même CAI (`reference_upper_ppm`) et que sa borne basse dépasse son niveau habituel
   (`reference_ppm`). Un CAI tout neuf n'a pas encore de niveau habituel propre : la comparaison avec sa sculpture
   reste celle des autres analyses (IQLE, loi L, funnel).
+- **Graphes** : `res.plot()` trace les **courbes TEV** (ppM cumulé par âge ; trait plein = observé, pointillé =
+  projection, bande = intervalle ; étiquette de fin = projeté [bas – haut] ; titre : niveau de la loi de délai et
+  T90). Les 8 cohortes en cours les plus récentes sont en couleur (`max_cohorts=…`, `cohorts=[…]`), les autres en
+  gris. Avec plusieurs groupes : `res.plot(group="753125")`. Vue en barres de toutes les cohortes :
+  `res.plot(kind="tev_bayes_barres")`.
 - Le modèle seul : `from qualikpi.bayes import TEVModel` (priors : nombre fixe ou `("Beta", {...})`, sans `eval`).
 
 ## Analyses de diagnostic

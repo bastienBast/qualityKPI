@@ -255,3 +255,18 @@ def test_horizon_auto_et_texte(q_niv):
     assert (q_niv.tev_bayes(by="reference", ref_quarter="2026Q4", horizon="12").table["horizon"] == 12).all()
     with pytest.raises(ValueError):
         q_niv.tev_bayes(horizon="bientôt")
+
+
+def test_graphes_courbes_et_barres(q_niv):
+    res = q_niv.tev_bayes(by="reference", ref_quarter="2026Q4")
+    d = res.to_plotly_dict(group="B1")                                # courbes TEV par défaut
+    textes = " ".join(a.get("text", "") for a in d["layout"]["annotations"])
+    assert "Loi de délai : CLUSTER_RESULT K1" in textes and "[" in textes   # niveau et bornes affichés
+    assert any(t.get("fill") == "toself" for t in d["data"])          # bande d'intervalle
+    json.dumps(d)
+    d2 = res.to_plotly_dict(group="A1", max_cohorts=2)
+    assert "en gris" in " ".join(a.get("text", "") for a in d2["layout"]["annotations"])
+    b = res.to_plotly_dict(kind="tev_bayes_barres")
+    assert b["layout"]["barmode"] == "stack"
+    fig = res.plot(group="A2")                                        # option transmise par plot()
+    assert "reference A2" in " ".join(a.text or "" for a in fig.layout.annotations)
