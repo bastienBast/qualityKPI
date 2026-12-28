@@ -76,7 +76,7 @@ def _headline(gaps: list[dict], labels, global_ratio: float, global_p: float, al
 
 def compare_tev(a: KPIResult, b: KPIResult, labels=("A", "B"), ratio_threshold: float = 1.5,
                 alpha: float = 0.01, min_returns: float = 5, persistence: int = 3,
-                layouts=LAYOUTS, drift: bool = True) -> KPIResult:
+                layouts=LAYOUTS, drift: bool = True, common_years: bool = False) -> KPIResult:
     """Compare le TEV ``a`` au TEV de référence ``b`` et repère les années où ``a`` est plus haut.
 
     ``a`` et ``b`` sont deux résultats de :func:`tev` calculés avec le même ``ref_quarter`` et le même
@@ -84,6 +84,11 @@ def compare_tev(a: KPIResult, b: KPIResult, labels=("A", "B"), ratio_threshold: 
     proposés parmi ``"side_by_side"`` (côte à côte), ``"overlay"`` (superposé) et ``"map"`` (carte des
     écarts) ; le premier est le graphe par défaut de ``.plot()``. ``drift=False`` : pas de détection d'écart
     affichée (ni bulle, ni encadré sur la carte, ni avertissement) ; ``meta["gaps"]`` reste calculé.
+
+    Années présentes d'un seul côté (ex. un CAI plus jeune que sa référence) : jamais comparées (ni ratio, ni
+    écart, ni valeur clé), mais tracées en trait fin dans leur propre graphe (côte à côte, superposé), avec la
+    mention « non comparée ». ``common_years=True`` aligne les deux périmètres : seules les années communes sont
+    tracées.
 
     Retourne un ``KPIResult`` :
 
@@ -117,8 +122,17 @@ def compare_tev(a: KPIResult, b: KPIResult, labels=("A", "B"), ratio_threshold: 
     only_a = sorted(set(ta["cohort_year"]) - set(tb["cohort_year"]))
     only_b = sorted(set(tb["cohort_year"]) - set(ta["cohort_year"]))
     if only_a or only_b:
-        warnings.append(f"Années absentes d'un des deux TEV, non comparées : "
-                        f"{', '.join(map(str, only_a + only_b))}.")
+        cote = "; ".join(t for t in (f"{la} seul : {', '.join(map(str, only_a))}" if only_a else "",
+                                     f"{lb} seule : {', '.join(map(str, only_b))}" if only_b else "") if t)
+        warnings.append(f"Années présentes d'un seul côté, non comparées ({cote})"
+                        + (" : masquées (années alignées)." if common_years else " : tracées en trait fin."))
+
+    def seules(t, annees):
+        if common_years or not annees:
+            return []
+        d = t[t["cohort_year"].isin(annees)][["cohort_year", "age", "cum_ppm", "complete"]]
+        return [{"cohort_year": int(r.cohort_year), "age": int(r.age), "cum_ppm": float(r.cum_ppm),
+                 "complete": bool(r.complete)} for r in d.itertuples(index=False) if pd.notna(r.cum_ppm)]
     m = ta.merge(tb, on=["cohort_year", "age"], suffixes=("_a", "_b")).sort_values(["cohort_year", "age"])
     m = m.reset_index(drop=True)
     m["complete"] = m["complete_a"] & m["complete_b"]
@@ -173,6 +187,7 @@ def compare_tev(a: KPIResult, b: KPIResult, labels=("A", "B"), ratio_threshold: 
 
     since = lambda g: "la fabrication" if g["first_age"] == 0 else _quarters(g["first_age"])  # noqa: E731
     plot = {"kind": f"tev_{layouts[0]}", "labels": list(labels), "drift": bool(drift),
+            "only_a": seules(ta, only_a), "only_b": seules(tb, only_b),
             "gaps": [{"cohort_year": g["cohort_year"], "age": g["age"], "y": g["cum_ppm_a"],
                       "text": f"▲ {g['cohort_year']} : ×{_fr(g['ratio'])} vs {lb}<br>écart dès {since(g)}"}
                      for g in gaps] if drift else []}
@@ -181,9 +196,11 @@ def compare_tev(a: KPIResult, b: KPIResult, labels=("A", "B"), ratio_threshold: 
         "tev_compare", m, None if not np.isfinite(global_ratio) else global_ratio, "×",
         f"TEV {la} comparé à {lb} (référence) — réf. {ref}", "",
         dict(labels=list(labels), ratio_threshold=ratio_threshold, alpha=alpha, min_returns=min_returns,
-             persistence=persistence, layouts=layouts, ref_quarter=ref, drift=bool(drift)),
+             persistence=persistence, layouts=layouts, ref_quarter=ref, drift=bool(drift),
+             common_years=bool(common_years)),
         meta={"drift": bool(drift), "gaps": gaps, "gap_headline": headline, "headline": headline, "labels": list(labels), "layouts": layouts,
               "ref_quarter": ref, "global_ratio": global_ratio if np.isfinite(global_ratio) else None,
+              "years_only_a": [int(y) for y in only_a], "years_only_b": [int(y) for y in only_b],
               "global_p_value": global_p if np.isfinite(global_p) else None},
         plot_defaults=plot, warnings=warnings)
 
@@ -199,17 +216,19 @@ def gap_summary(result: KPIResult) -> pd.DataFrame:
     return pd.DataFrame(result.meta["gaps"], columns=cols)
 
 
-def tev_compare_figures(result: KPIResult, plotly: bool = False) -> dict:
+def tev_compare_figures(result: KPIResult, plotly: bool = False, common_years: bool | None = None) -> dict:
     """Les graphes de comparaison retenus dans ``layouts`` : ``{"side_by_side": fig, "overlay": fig, "map": fig}``.
 
     Par défaut des dicts Plotly (sans dépendre du paquet plotly, utilisables avec ``go.Figure(d)``) ;
-    ``plotly=True`` renvoie directement des ``plotly.graph_objects.Figure``.
+    ``plotly=True`` renvoie directement des ``plotly.graph_objects.Figure``. ``common_years=True`` : seules les
+    années présentes des deux côtés sont tracées (sans recalcul) ; ``None`` : réglage du calcul.
     """
     if not isinstance(result, KPIResult) or result.name != "tev_compare":
         raise TypeError("tev_compare_figures : attend le résultat de compare_tev().")
+    opt = {} if common_years is None else {"common_years": bool(common_years)}
     out = {}
     for lay in result.meta["layouts"]:
-        out[lay] = result.plot(kind=f"tev_{lay}") if plotly else result.to_plotly_dict(kind=f"tev_{lay}")
+        out[lay] = result.plot(kind=f"tev_{lay}", **opt) if plotly else result.to_plotly_dict(kind=f"tev_{lay}", **opt)
     return out
 
 
@@ -265,6 +284,10 @@ from ..registry import AS_OF, kpi  # noqa: E402
                         "description": "Nombre d'âges consécutifs en écart avant de signaler."},
         "drift": {"type": "boolean", "default": False,
                   "description": "Détecter et afficher les années où A dépasse B (bulles, encadrés, alerte)."},
+        "common_years": {"type": "boolean", "default": False,
+                         "description": "Aligner A et B : ne tracer que les années de fabrication présentes des deux "
+                                        "côtés. Sinon, une année d'un seul côté est tracée en trait fin dans son "
+                                        "graphe, sans être comparée."},
         "layouts": {"type": "array", "items": {"type": "string", "enum": list(LAYOUTS)}, "default": list(LAYOUTS),
                     "description": "Graphes proposés : side_by_side, overlay, map."},
         "as_of": AS_OF,
@@ -273,7 +296,8 @@ from ..registry import AS_OF, kpi  # noqa: E402
 def tev_compare(returns: pd.DataFrame, sales: pd.DataFrame | None = None, production: pd.DataFrame | None = None,
                 by: str | None = None, a=None, b=None, ref_quarter=None, exposure: str = "sales", extra_age: int = 1,
                 ratio_threshold: float = 1.5, alpha: float = 0.01, min_returns: float = 5, persistence: int = 3,
-                layouts=LAYOUTS, drift: bool = False, b_by: str | None = None, as_of=None) -> KPIResult:
+                layouts=LAYOUTS, drift: bool = False, b_by: str | None = None, common_years: bool = False,
+                as_of=None) -> KPIResult:
     """Compare le TEV du périmètre ``by in a`` à celui du périmètre de référence ``by in b`` (défaut : le reste).
 
     Même calcul et même résultat que :func:`compare_tev`, à partir des tables canoniques : pratique pour un agent
@@ -330,6 +354,7 @@ def tev_compare(returns: pd.DataFrame, sales: pd.DataFrame | None = None, produc
     else:
         label_b = f"{b_by} = {', '.join(map(str, bv))} sans {label_a.split(' = ', 1)[1]}"
     out = compare_tev(res_a, res_b, labels=(label_a, label_b), ratio_threshold=ratio_threshold, alpha=alpha,
-                      min_returns=min_returns, persistence=persistence, layouts=layouts, drift=drift)
+                      min_returns=min_returns, persistence=persistence, layouts=layouts, drift=drift,
+                      common_years=common_years)
     out.params.update(by=by, a=av, b=bv, b_by=b_by, exposure=exposure, extra_age=extra_age)
     return out

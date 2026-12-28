@@ -1887,6 +1887,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 | `alpha` | number | 0.01 |  |
 | `persistence` | integer | 3 | Nombre d'âges consécutifs en écart avant de signaler. |
 | `drift` | boolean | False | Détecter et afficher les années où A dépasse B (bulles, encadrés, alerte). |
+| `common_years` | boolean | False | Aligner A et B : ne tracer que les années de fabrication présentes des deux côtés. Sinon, une année d'un seul côté est tracée en trait fin dans son graphe, sans être comparée. |
 | `layouts` | array | ['side_by_side', 'overlay', 'map'] | Graphes proposés : side_by_side, overlay, map. |
 | `as_of` | string / null | — | Date de référence ISO (défaut : dernière date des données). |
 
@@ -1941,6 +1942,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
     ],
     "ref_quarter": "2026Q3",
     "drift": false,
+    "common_years": false,
     "by": "family",
     "a": [
       "C"
@@ -1995,6 +1997,8 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
     ],
     "ref_quarter": "2026Q3",
     "global_ratio": 1.6795952952435158,
+    "years_only_a": [],
+    "years_only_b": [],
     "global_p_value": 1.1299246248593296e-28
   },
   "warnings": [],
@@ -3905,6 +3909,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
     "reference_ppm": 463.4663191132275,
     "curves": [
       {
+        "_groupe": "",
         "cohort": "2023Q4",
         "horizon": 20,
         "median": [
@@ -3978,6 +3983,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
         ]
       },
       {
+        "_groupe": "",
         "cohort": "2024Q1",
         "horizon": 20,
         "median": [
@@ -4051,6 +4057,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
         ]
       },
       {
+        "_groupe": "",
         "cohort": "2024Q2",
         "horizon": 20,
         "median": [
@@ -4124,6 +4131,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
         ]
       },
       {
+        "_groupe": "",
         "cohort": "2024Q3",
         "horizon": 20,
         "median": [
@@ -4197,6 +4205,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
         ]
       },
       {
+        "_groupe": "",
         "cohort": "2024Q4",
         "horizon": 20,
         "median": [
@@ -4270,6 +4279,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
         ]
       },
       {
+        "_groupe": "",
         "cohort": "2025Q1",
         "horizon": 20,
         "median": [
@@ -4343,6 +4353,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
         ]
       },
       {
+        "_groupe": "",
         "cohort": "2025Q2",
         "horizon": 20,
         "median": [
@@ -4416,6 +4427,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
         ]
       },
       {
+        "_groupe": "",
         "cohort": "2025Q3",
         "horizon": 20,
         "median": [
@@ -4489,6 +4501,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
         ]
       },
       {
+        "_groupe": "",
         "cohort": "2025Q4",
         "horizon": 20,
         "median": [
@@ -4562,6 +4575,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
         ]
       },
       {
+        "_groupe": "",
         "cohort": "2026Q1",
         "horizon": 20,
         "median": [
@@ -4635,6 +4649,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
         ]
       },
       {
+        "_groupe": "",
         "cohort": "2026Q2",
         "horizon": 20,
         "median": [
@@ -4708,6 +4723,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
         ]
       },
       {
+        "_groupe": "",
         "cohort": "2026Q3",
         "horizon": 20,
         "median": [
@@ -4985,6 +5001,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
     ],
     "year_curves": [
       {
+        "_groupe": "",
         "cohort": "2023",
         "horizon": 20,
         "age_observed": 12,
@@ -5064,6 +5081,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
         ]
       },
       {
+        "_groupe": "",
         "cohort": "2024",
         "horizon": 20,
         "age_observed": 8,
@@ -5143,6 +5161,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
         ]
       },
       {
+        "_groupe": "",
         "cohort": "2025",
         "horizon": 20,
         "age_observed": 4,
@@ -5222,6 +5241,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
         ]
       },
       {
+        "_groupe": "",
         "cohort": "2026",
         "horizon": 20,
         "age_observed": 1,

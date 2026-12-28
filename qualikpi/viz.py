@@ -223,18 +223,34 @@ def _gap_highlights(spec: dict, xref: str = "x", yref: str = "y") -> list[dict]:
             for g in spec.get("gaps") or []]
 
 
+def _seules(spec: dict, cote: str) -> pd.DataFrame:
+    """Années tracées d'un seul côté (non comparées) d'un résultat tev_compare."""
+    lignes = [] if spec.get("common_years") else spec.get(f"only_{cote}") or []     # années alignées : rien
+    d = pd.DataFrame(lignes, columns=["cohort_year", "age", "cum_ppm", "complete"])
+    return d.rename(columns={"cum_ppm": f"cum_ppm_{cote}", "complete": f"complete_{cote}"})
+
+
+def _toutes_annees(df: pd.DataFrame, spec: dict) -> dict:
+    return _year_colors(df["cohort_year"], *(_seules(spec, c)["cohort_year"] for c in ("a", "b")))
+
+
 def _tev_side_by_side(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
     la, lb = spec.get("labels", ["A", "B"])
-    colors = _year_colors(df["cohort_year"])
+    colors = _toutes_annees(df, spec)
     traces = (_tev_lines(df, "cum_ppm_a", "complete_a", colors, markers=True, group="y")
               + _tev_lines(df, "cum_ppm_b", "complete_b", colors, "x2", "y2", markers=True, showlegend=False,
-                           suffix=f" – {lb}", group="y"))
+                           suffix=f" – {lb}", group="y")
+              # années d'un seul côté : trait fin, dans leur graphe, non comparées
+              + _tev_lines(_seules(spec, "a"), "cum_ppm_a", "complete_a", colors, width=1.4, opacity=0.6,
+                           suffix=" (non comparée)", group="y")
+              + _tev_lines(_seules(spec, "b"), "cum_ppm_b", "complete_b", colors, "x2", "y2", width=1.4,
+                           opacity=0.6, suffix=f" – {lb} (non comparée)", group="y"))
     for t in traces[: len(traces)]:
         if t["xaxis"] == "x":
             t["hovertemplate"] = t["hovertemplate"].replace("<br>âge", f" – {la}<br>âge", 1)
     _tev_layout(layout)
     layout["xaxis"].update({"domain": [0, 0.46], "anchor": "y"})
-    layout["xaxis2"] = {**layout["xaxis"], "domain": [0.54, 1], "anchor": "y2"}
+    layout["xaxis2"] = {**layout["xaxis"], "domain": [0.54, 1], "anchor": "y2", "matches": "x"}   # mêmes âges
     layout["yaxis2"] = {**layout["yaxis"], "anchor": "x2", "matches": "y", "title": {"text": ""}}
     layout["margin"]["t"] = 80
     notes = [{"text": f"<b>{la}</b>", "x": 0, "y": 1.04, "xref": "paper", "yref": "paper", "showarrow": False,
@@ -250,10 +266,14 @@ def _tev_side_by_side(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
 
 def _tev_overlay(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
     la, lb = spec.get("labels", ["A", "B"])
-    colors = _year_colors(df["cohort_year"])
+    colors = _toutes_annees(df, spec)
     traces = (_tev_lines(df, "cum_ppm_b", "complete_b", colors, width=1.6, opacity=0.45, showlegend=False,
                          suffix=f" – {lb}", group="y")
-              + _tev_lines(df, "cum_ppm_a", "complete_a", colors, width=3, markers=True, suffix="", group="y"))
+              + _tev_lines(df, "cum_ppm_a", "complete_a", colors, width=3, markers=True, suffix="", group="y")
+              + _tev_lines(_seules(spec, "b"), "cum_ppm_b", "complete_b", colors, width=1.2, opacity=0.35,
+                           suffix=f" – {lb} (non comparée)", group="y")
+              + _tev_lines(_seules(spec, "a"), "cum_ppm_a", "complete_a", colors, width=1.4, opacity=0.6,
+                           suffix=" (non comparée)", group="y"))
     for t in traces:
         if "–" not in t["name"]:
             t["hovertemplate"] = t["hovertemplate"].replace("<br>âge", f" – {la}<br>âge", 1)

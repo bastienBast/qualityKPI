@@ -3,6 +3,19 @@
 Format : une section par version, la plus récente en haut. Chaque ajout de fonction ou de KPI
 complète la section « Non publié » ; elle prend un numéro de version au moment de la fusion.
 
+## 0.15.0 — 2026-12-28
+
+### Ajouté
+- `tev_compare` / `compare_tev` : les années de fabrication présentes d'un seul côté (ex. un CAI plus jeune que sa
+  référence) sont tracées en trait fin dans leur propre graphe (côte à côte, superposé), avec la mention « non
+  comparée » ; elles n'entrent toujours dans aucun calcul (ratios, écarts, valeur clé). L'avertissement dit de quel
+  côté elles sont. `common_years=True` aligne les deux périmètres (seules les années communes sont tracées) ; même
+  option au tracé, sans recalcul : `res.plot(common_years=True)`, `tev_compare_figures(res, common_years=True)`.
+  `meta["years_only_a"]`, `meta["years_only_b"]`.
+
+### Modifié
+- `tev_compare` côte à côte : les deux graphes partagent l'axe des âges (comme celui des ppM).
+
 ## 0.14.4 — 2026-12-28
 
 ### Corrigé

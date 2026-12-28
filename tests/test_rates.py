@@ -629,3 +629,31 @@ def test_tev_titre_du_graphe(synth):
     res = synth.tev(ref_quarter="2025Q2")
     assert res.plot_spec()["title"] == "TEV - ref 2025Q2"
     assert res.to_plotly_dict()["layout"]["title"]["text"].startswith("TEV - ref 2025Q2")
+
+
+def test_compare_tev_annees_d_un_seul_cote():
+    """Un CAI plus jeune que sa référence : ses années absentes sont tracées côté référence, sans être comparées."""
+    from dataclasses import replace
+
+    from qualikpi import compare_tev
+    a, b = _pair({}, {})
+    jeune = replace(a, table=a.table[a.table["cohort_year"] >= 2024])
+    cmp = compare_tev(jeune, b, labels=("CAI", "Famille"))
+    assert set(cmp.table["cohort_year"]) == {2024, 2025}                       # comparaison : années communes
+    assert cmp.meta["years_only_b"] == [2022, 2023] and not cmp.meta["years_only_a"]
+    assert any("Famille seule : 2022, 2023" in w and "trait fin" in w for w in cmp.warnings)
+    for kind in ("tev_side_by_side", "tev_overlay"):
+        d = cmp.to_plotly_dict(kind=kind)
+        seules = [t for t in d["data"] if "(non comparée)" in t.get("name", "")]
+        assert {t["name"][:4] for t in seules} == {"2022", "2023"}
+        assert all(t["line"]["width"] < 2 for t in seules)
+        if kind == "tev_side_by_side":
+            assert all(t["xaxis"] == "x2" for t in seules)                     # dans le graphe de la référence
+    alignee = compare_tev(jeune, b, labels=("CAI", "Famille"), common_years=True)
+    assert not [t for t in alignee.to_plotly_dict(kind="tev_side_by_side")["data"]
+                if "(non comparée)" in t.get("name", "")]
+    assert any("masquées" in w for w in alignee.warnings)
+    assert alignee.value == pytest.approx(cmp.value)                            # même calcul
+    from qualikpi import tev_compare_figures                                    # alignées au tracé, sans recalcul
+    d = tev_compare_figures(cmp, common_years=True)["side_by_side"]
+    assert not [t for t in d["data"] if "(non comparée)" in t.get("name", "")]
