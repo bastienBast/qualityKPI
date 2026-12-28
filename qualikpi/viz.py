@@ -71,6 +71,30 @@ def highlight_items(highlights: list[dict], color_of) -> tuple[list[dict], dict 
 CUSTOM_FIGURES: dict = {}
 
 
+def etiquettes_liees(traces: list[dict], annotations: list[dict], ecart: float | None = None
+                     ) -> tuple[list[dict], list[dict]]:
+    """Étiquettes de fin de courbe liées à leur courbe : chaque annotation qui porte ``_groupe`` (le legendgroup
+    de la courbe) devient une trace texte du même groupe. Masquer la courbe dans la légende masque alors aussi son
+    étiquette (une annotation Plotly, elle, reste affichée). ``ecart`` : écart vertical minimal entre deux
+    étiquettes (unités de l'axe y) ; les étiquettes trop proches sont remontées. Renvoie (traces, annotations
+    restantes)."""
+    liees = [a for a in annotations if "_groupe" in a]
+    autres = [a for a in annotations if "_groupe" not in a]
+    precedente = None
+    for a in sorted(liees, key=lambda a: a["y"]):
+        y = float(a["y"])
+        if ecart and precedente is not None and y - precedente < ecart:
+            y = precedente + ecart
+        precedente = y
+        police = a.get("font", {})
+        traces.append({"type": "scatter", "mode": "text", "x": [a["x"]], "y": [y], "text": ["  " + a["text"]],
+                       "textposition": "middle right", "textfont": {"size": police.get("size", 11),
+                                                                    "color": police.get("color", "#111827")},
+                       "legendgroup": a["_groupe"], "showlegend": False, "hoverinfo": "skip", "cliponaxis": False,
+                       "name": f"{a['_groupe']} (étiquette)"})
+    return traces, autres
+
+
 def register_figure(kind: str):
     """Décorateur : déclare un type de graphe spécifique, utilisable par ``to_plotly_dict()`` et ``plot()``."""
     def deco(func):
@@ -153,18 +177,16 @@ def _tev_projection(df: pd.DataFrame, colors: dict, spec: dict) -> tuple[list[di
                        "hovertemplate": f"{nom} — projeté<br>âge %{{x}} trim.<br>%{{y:.0f}} ppM "
                                         "[%{customdata[0]:.0f} – %{customdata[1]:.0f}]<extra></extra>"})
         annotations.append({"x": ages[-1], "y": v[-1], "xref": "x", "yref": "y", "showarrow": False,
-                            "xanchor": "left", "xshift": 6, "font": {"size": 11, "color": c},
+                            "xanchor": "left", "xshift": 6, "font": {"size": 11, "color": c}, "_groupe": str(int(year)),
                             "text": f"<b>{nom}</b> ≈ {v[-1]:,.0f} [{lo[-1]:,.0f}–{hi[-1]:,.0f}]"
                                     .replace(",", " ")})
-    # étiquettes de fin trop proches : décalées verticalement pour rester lisibles
+    # étiquettes de fin liées à leur courbe (masquées avec elle), décalées si trop proches
     if annotations:
         haut = max(float(np.nanmax(p["proj_high"])), float(np.nanmax(df["cum_ppm"])) if "cum_ppm" in df else 0)
-        ecart_min = 0.05 * (haut or 1)
-        precedent = None
-        for i, ann in enumerate(sorted(annotations, key=lambda a: a["y"])):
-            if precedent is not None and ann["y"] - precedent["y"] < ecart_min:
-                ann["yshift"] = precedent.get("yshift", 0) + 15
-            precedent = ann
+        x_max = max(float(a["x"]) for a in annotations if "_groupe" in a)
+        traces, annotations = etiquettes_liees(traces, annotations, ecart=0.05 * (haut or 1))
+        shapes.append({"type": "line", "xref": "x", "yref": "paper", "x0": x_max * 1.45 + 1, "x1": x_max * 1.45 + 1,
+                       "y0": 0, "y1": 0, "line": {"width": 0}})              # élargit l'axe : place des étiquettes
     for name, style in (("projection", {"dash": "dot", "width": 2}),):
         traces.append({"type": "scatter", "mode": "lines", "x": [None], "y": [None], "legendrank": 2000,
                        "name": "projection (bande : 90 %)", "line": {"color": "#6b7280", **style},

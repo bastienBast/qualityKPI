@@ -3,6 +3,13 @@
 Format : une section par version, la plus récente en haut. Chaque ajout de fonction ou de KPI
 complète la section « Non publié » ; elle prend un numéro de version au moment de la fusion.
 
+## 0.14.2 — 2026-12-28
+
+### Corrigé
+- Graphes TEV (classique et bayésien) : les étiquettes de fin de courbe (« valeur [bas – haut] ») restaient affichées
+  quand on masquait une courbe en cliquant sur la légende. Elles sont maintenant liées à leur courbe (même groupe
+  de légende) et disparaissent avec elle ; l'axe est élargi pour qu'elles restent dans le graphe.
+
 ## 0.14.1 — 2026-12-28
 
 ### Corrigé

@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 from scipy.stats import poisson
 
-from .viz import PALETTE, _col, _rgba, register_figure
+from .viz import etiquettes_liees, PALETTE, _col, _rgba, register_figure
 
 RED, ORANGE, BLUE, GREY, DARK, GREEN = "#dc2626", "#f59e0b", "#2563eb", "#9ca3af", "#111827", "#16a34a"
 LIGHT_GREY = "#e5e7eb"
@@ -466,15 +466,13 @@ def tev_bayes_courbes(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
                        "hovertemplate": c["cohort"] + "<br>âge %{x}<br>projeté %{y:.0f} ppM<br>intervalle " + str(pct)
                                         + " % : %{customdata[0]:.0f} – %{customdata[1]:.0f}<extra></extra>"})
         annotations.append({"x": ages[-1], "y": med[-1], "xref": "x", "yref": "y", "showarrow": False,
-                            "xanchor": "left", "xshift": 6, "font": {"size": 11, "color": col},
+                            "xanchor": "left", "xshift": 6, "font": {"size": 11, "color": col}, "_groupe": c["cohort"],
                             "text": f"<b>{c['cohort']}</b> ≈ {_fr(med[-1], 0)} [{_fr(lo[-1], 0)} – {_fr(hi[-1], 0)}]"})
-    if annotations:                                       # étiquettes trop proches : décalées
+    if annotations:                                       # liées à leur courbe, décalées si trop proches
         haut = max((max(c["upper"]) for c in mises_en_avant), default=1) or 1
-        prec = None
-        for ann in sorted(annotations, key=lambda a: a["y"]):
-            if prec is not None and ann["y"] - prec["y"] < 0.05 * haut:
-                ann["yshift"] = prec.get("yshift", 0) + 15
-            prec = ann
+        x_max = max(float(a["x"]) for a in annotations)
+        traces, annotations = etiquettes_liees(traces, annotations, ecart=0.05 * haut)
+        layout.setdefault("xaxis", {})["range"] = [-0.5, x_max * 1.45 + 1]     # place des étiquettes dans le graphe
     ref = df["reference_ppm"].dropna().iloc[0] if "reference_ppm" in df.columns and df["reference_ppm"].notna().any() \
         else None
     h_proj = int(df["horizon"].dropna().iloc[0]) if "horizon" in df.columns and df["horizon"].notna().any() else None
