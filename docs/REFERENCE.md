@@ -233,7 +233,7 @@ Exemple :
 | [`influential_strata`](#influential_strata) | returns | — | Dive-in — strates influentes de reference D004 (strates) |
 | [`criteria_correlation`](#criteria_correlation) | returns | — | Dive-in — corrélations entre critères (groupes) |
 | [`returns_flow`](#returns_flow) | returns | — | Dive-in — parcours des retours de reference D004 (%) |
-| [`tev_bayes`](#tev_bayes) | returns, production | — | Projection TEV bayésienne à 20 trimestres — réf. 2026Q3 (cohortes) |
+| [`tev_bayes`](#tev_bayes) | returns, production | — | Cohortes en dérive — TEV bayésienne à 20 trimestres (cohorte(s) au-dessus du niveau habituel) |
 | [`cgl_completion`](#cgl_completion) | returns, cgl_production | — | Remplissage des codes CGL / MACRO (% exploitables) |
 | [`cgl_production_check`](#cgl_production_check) | cgl_production, production | — | PROD_CGL comparée à F_PRODUCTION (%) |
 | [`cgl_materials`](#cgl_materials) | returns, cgl_production, cgl_components | — | ppM par matière et composant — 12 mois à fin 2026Q3 (matières) |
@@ -3862,16 +3862,16 @@ res = q.tev_bayes()
 | `above_reference` | booléen |
 | `finished_above` | booléen |
 
-Valeur clé sur les données d'exemple : `1` cohortes
+Valeur clé sur les données d'exemple : `1` cohorte(s) au-dessus du niveau habituel
 
 Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 
 ```json
 {
   "kpi": "tev_bayes",
-  "label": "Projection TEV bayésienne à 20 trimestres — réf. 2026Q3",
+  "label": "Cohortes en dérive — TEV bayésienne à 20 trimestres",
   "value": 1.0,
-  "unit": "cohortes",
+  "unit": "cohorte(s) au-dessus du niveau habituel",
   "description": "",
   "params": {
     "by": null,

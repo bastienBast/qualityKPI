@@ -468,7 +468,8 @@ def tev_bayes(returns, production, by=None, levels=None, unit="Q", horizon=20, m
     reference = next(iter(references.values())) if len(references) == 1 else None
     h_unique = next(iter(horizons.values())) if len(set(horizons.values())) == 1 else None
     return KPIResult(
-        "tev_bayes", t, float(len(above)), "cohortes", f"Projection TEV bayésienne {h_txt} — réf. {ref}", "",
+        "tev_bayes", t, float(len(above)), "cohorte(s) au-dessus du niveau habituel",
+        f"Cohortes en dérive — TEV bayésienne {h_txt}", "",
         dict(by=by or None, levels=niveaux_actifs or None, unit=unit, horizon=horizon, method=method,
              confidence=confidence, min_returns=min_returns, recul_min=recul_min, precision_max=precision_max,
              dispersion_min=dispersion_min, band_min=band_min, mcmc_maturity_min=mcmc_maturity_min,

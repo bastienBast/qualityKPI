@@ -3,6 +3,12 @@
 Format : une section par version, la plus récente en haut. Chaque ajout de fonction ou de KPI
 complète la section « Non publié » ; elle prend un numéro de version au moment de la fusion.
 
+## 0.12.2 — 2026-12-28
+
+### Modifié
+- `tev_bayes` : la valeur clé dit ce qu'elle compte (« cohorte(s) au-dessus du niveau habituel ») et le titre
+  devient « Cohortes en dérive — TEV bayésienne à H … » ; « 0 » se lisait comme « aucune cohorte calculée ».
+
 ## 0.12.1 — 2026-12-28
 
 ### Modifié
