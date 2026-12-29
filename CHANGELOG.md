@@ -3,6 +3,17 @@
 Format : une section par version, la plus récente en haut. Chaque ajout de fonction ou de KPI
 complète la section « Non publié » ; elle prend un numéro de version au moment de la fusion.
 
+## 0.18.1 — 2026-12-29
+
+### Ajouté
+- `confronter_au_reel(res, q)` (module `qualikpi.rejeu_projections`) : une projection `tev_bayes` faite à un
+  trimestre de référence passé, face à ce qui s'est passé depuis. Le KPI ignore déjà ce qui suit la référence ;
+  la réalité vient du même calcul refait à la fin des données. Chaque cohorte en cours ou à venir à la référence,
+  vue plus loin depuis, est jugée au dernier âge réellement observé : projeté [bas – haut] face au réel, écart,
+  dans l'intervalle ou non ; résumé (couverture, écart médian), par cohorte et par année.
+- `ajouter_reel(figure, reel, annee=False)` : superpose ce réel au graphe `tev_bayes` (trait fin à croix de la
+  couleur de la cohorte, masqué avec elle depuis la légende).
+
 ## 0.18.0 — 2026-12-29
 
 ### Ajouté

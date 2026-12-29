@@ -88,3 +88,24 @@ def test_donnees_courtes_et_erreurs():
     assert not rj["detail"].empty                                  # tourne, même sans recul pour le bayésien
     with pytest.raises(ValueError):
         rejouer_projections(q, coupures=["2026Q3"], horizon=8)       # pas avant la fin des données
+
+
+def test_confronter_au_reel(stable):
+    from qualikpi.rejeu_projections import ajouter_reel, confronter_au_reel
+    r = stable.tev_bayes(by="reference", target="A1", ref_quarter="2025Q1", horizon=8)
+    c = confronter_au_reel(r, stable)
+    assert c["reference"] == "2025Q1" and c["fin"] == "2026Q3"
+    t = c["table"]
+    assert len(t) and (t["age_reel"] > t["age_reference"]).all() and (t["reference"] == "A1").all()
+    assert c["resume"]["cohortes"] == len(t) and 0 <= c["resume"]["couverture_pct"] <= 100
+    # réalité = partie observée du même calcul à la fin des données
+    plein = stable.tev_bayes(by="reference", target="A1", ref_quarter="2026Q3", horizon=8)
+    k = t.iloc[0]
+    courbe = next(d for d in plein.meta["curves"] if d["cohort"] == k["cohort"] and d["_groupe"] == "A1")
+    assert k["reel_ppm"] == pytest.approx(courbe["median"][int(k["age_reel"])])
+    f = ajouter_reel(r.to_plotly_dict(group="A1"), c)
+    assert any(str(d.get("name", "")).endswith(" réel") for d in f["data"])
+    assert any(d.get("name") == "réel depuis 2025Q1" for d in f["data"])
+    assert c["table_annee"]["dans_intervalle"].notna().all()
+    # référence à la fin des données : rien à comparer
+    assert confronter_au_reel(plein, stable) is None

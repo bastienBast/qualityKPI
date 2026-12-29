@@ -306,3 +306,132 @@ def synthese_rejeu(detail: pd.DataFrame) -> pd.DataFrame:
 
 
 __all__ = ["rejouer_projections", "synthese_rejeu", "METHODES"]
+
+
+# --------------------------------------------------------------------- une projection face à la réalité
+def confronter_au_reel(res, q) -> dict | None:
+    """Projection ``tev_bayes`` faite à un trimestre de référence passé, face à ce qui s'est passé depuis.
+
+    ``res`` : résultat de ``tev_bayes`` ; ``q`` : les mêmes données, **sans coupure** (elles vont au-delà du
+    trimestre de référence). Le KPI ignore déjà tout ce qui suit le trimestre de référence : ``res`` est la
+    projection qu'on aurait faite à l'époque. La réalité vient du même calcul refait à la fin des données
+    (mêmes réglages, mêmes dénominateurs) : sa partie observée.
+
+    Chaque cohorte vue plus loin depuis la référence est jugée au dernier âge réellement observé (ou à
+    l'horizon) : ``prevu_ppm`` [``bas_ppm`` – ``haut_ppm``] à cet âge face à ``reel_ppm``, ``ecart_pct``,
+    ``dans_intervalle``. Les cohortes « à venir » à la référence comptent aussi, une fois fabriquées.
+
+    Renvoie ``None`` si le trimestre de référence n'est pas avant la fin des données, sinon
+    ``{"table", "table_annee", "courbes", "courbes_annee", "fin", "reference", "resume"}`` (``courbes`` : partie
+    réelle de chaque cohorte, pour :func:`ajouter_reel`).
+    """
+    from .registry import REGISTRY
+
+    if getattr(res, "name", None) != "tev_bayes":
+        raise ValueError("confronter_au_reel : attend un résultat de tev_bayes.")
+    ref = pd.Period(str(res.params.get("ref_quarter")), freq="Q")
+    fin = _dernier_trimestre(q)
+    if ref >= fin:
+        return None
+    acceptes = set(REGISTRY["tev_bayes"].params)
+    reglages = {k: v for k, v in res.params.items() if k in acceptes and v is not None}
+    for k in ("future_periods", "future_production", "improvement"):
+        reglages.pop(k, None)
+    horizon = res.table["horizon"].dropna()
+    if len(horizon):
+        reglages["horizon"] = int(horizon.max())
+    reglages.update(ref_quarter=str(fin), method="rapide")
+    plein = q.compute("tev_bayes", **reglages)
+    by = list(res.params.get("by") or [])
+
+    def cle(d) -> tuple:
+        return (str(d.get("_groupe", "")), str(d["cohort"]))
+
+    def groupe_de(row) -> str:
+        return " / ".join(str(row[c]) for c in by) if by else ""
+
+    def infos(table) -> dict:
+        return {(groupe_de(r), str(r["cohort"])): r for _, r in table.iterrows()}
+
+    info_ref, info_plein = infos(res.table), infos(plein.table)
+    lignes, courbes = [], []
+    for c in res.meta.get("curves") or []:
+        k = cle(c)
+        r_ref, r_plein = info_ref.get(k), info_plein.get(k)
+        reel = next((d for d in plein.meta.get("curves") or [] if cle(d) == k), None)
+        if r_ref is None or r_plein is None or reel is None or r_ref.get("status") == "mûre":
+            continue
+        a_ref = int(r_ref.get("age_observed") or 0) - 1
+        a_reel = min(int(r_plein.get("age_observed") or 0) - 1, len(reel["median"]) - 1, len(c["median"]) - 1)
+        if a_reel <= a_ref or a_reel < 0:
+            continue                                  # rien de plus vu depuis la référence
+        x = list(range(a_reel + 1))
+        courbes.append({"_groupe": k[0], "cohort": k[1], "x": x, "y": reel["median"][: a_reel + 1]})
+        lignes.append({**({col: r_ref[col] for col in by}), "cohort": k[1], "statut_reference": r_ref.get("status"),
+                       "age_reference": a_ref, "age_reel": a_reel, "horizon_atteint": a_reel == len(c["median"]) - 1,
+                       "prevu_ppm": c["median"][a_reel], "bas_ppm": c["lower"][a_reel], "haut_ppm": c["upper"][a_reel],
+                       "reel_ppm": reel["median"][a_reel]})
+    lignes_a, courbes_a = [], []
+    reels_a = {cle(d): d for d in plein.meta.get("year_curves") or []}
+    for c in res.meta.get("year_curves") or []:
+        k = cle(c)
+        reel = reels_a.get(k)
+        if reel is None or c.get("status") == "mûre":
+            continue
+        a_ref = int(c.get("age_observed") or 0) - 1
+        a_reel = min(int(reel.get("age_observed") or 0) - 1, len(reel["median"]) - 1, len(c["median"]) - 1)
+        if a_reel <= a_ref or a_reel < 0:
+            continue
+        courbes_a.append({"_groupe": k[0], "cohort": k[1], "x": list(range(a_reel + 1)),
+                          "y": reel["median"][: a_reel + 1]})
+        lignes_a.append({"groupe": k[0], "cohort": k[1], "age_reference": a_ref, "age_reel": a_reel,
+                         "horizon_atteint": a_reel == len(c["median"]) - 1, "prevu_ppm": c["median"][a_reel],
+                         "bas_ppm": c["lower"][a_reel], "haut_ppm": c["upper"][a_reel],
+                         "reel_ppm": reel["median"][a_reel]})
+
+    def finir(lig):
+        t = pd.DataFrame(lig)
+        if t.empty:
+            return t
+        t["ecart_pct"] = (t["prevu_ppm"] / t["reel_ppm"].where(t["reel_ppm"] > 0) - 1) * 100
+        t["dans_intervalle"] = (t["bas_ppm"] <= t["reel_ppm"]) & (t["reel_ppm"] <= t["haut_ppm"])
+        return t
+
+    table, table_a = finir(lignes), finir(lignes_a)
+    resume = {"cohortes": int(len(table)),
+              "couverture_pct": round(100 * float(table["dans_intervalle"].mean()), 0) if len(table) else None,
+              "ecart_median_pct": round(float(table["ecart_pct"].median()), 1) if len(table) else None,
+              "niveau_pct": int(round(100 * float(res.params.get("confidence", 0.95))))}
+    return {"table": table, "table_annee": table_a, "courbes": courbes, "courbes_annee": courbes_a, "fin": str(fin),
+            "reference": str(ref), "resume": resume}
+
+
+def ajouter_reel(figure: dict, reel: dict, annee: bool = False) -> dict:
+    """Ajoute à un graphe ``tev_bayes`` (dict Plotly) la réalité observée depuis la référence : pour chaque
+    cohorte tracée en couleur, un trait fin à croix de sa couleur, masqué avec elle depuis la légende."""
+    couleurs = {}
+    for t in figure.get("data", []):
+        g = t.get("legendgroup")
+        if g and g not in ("contexte", "niveau habituel") and "line" in t and t["line"].get("color") \
+                and t.get("mode", "").startswith("lines") and "fill" not in t:
+            couleurs.setdefault(g, t["line"]["color"])
+    ajoutes = 0
+    for c in reel["courbes_annee" if annee else "courbes"]:
+        col = couleurs.get(c["cohort"])
+        if col is None:
+            continue                                  # cohorte non tracée en couleur (contexte, autre groupe)
+        figure["data"].append({"type": "scatter", "mode": "lines+markers", "x": c["x"], "y": c["y"],
+                               "name": f"{c['cohort']} réel", "legendgroup": c["cohort"], "showlegend": False,
+                               "line": {"color": col, "width": 1.5},
+                               "marker": {"symbol": "x", "size": 6, "color": col},
+                               "hovertemplate": f"{c['cohort']} réel" + "<br>âge %{x}<br>%{y:.0f} ppM<extra></extra>"})
+        ajoutes += 1
+    if ajoutes:
+        figure["data"].append({"type": "scatter", "mode": "lines+markers", "x": [None], "y": [None],
+                               "name": f"réel depuis {reel['reference']}", "legendgroup": "réel",
+                               "line": {"color": "#374151", "width": 1.5},
+                               "marker": {"symbol": "x", "size": 6, "color": "#374151"}})
+    return figure
+
+
+__all__ += ["confronter_au_reel", "ajouter_reel"]
