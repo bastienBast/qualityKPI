@@ -48,7 +48,11 @@ En parallèle (déjà en cours) :
 9. [W] Suivi des alertes (fonctionnement à définir) — M. Donne les statuts dont dépendent la boucle de retour et
    l'amélioration du modèle A.
 10. Modèle B : survie / projection des retours à venir (données censurées), branché comme variable du modèle A
-    — L. **Commencé** : KPI `tev_bayes` (0.11.0 / 0.12.0, section « Projection TEV bayésienne »).
+    — L. **Bien avancé** : KPI `tev_bayes` (0.11.0 → 0.15.4 : cascade de niveaux, niveau imposé `law_level`,
+    ventes ou production, cohortes à venir et améliorations, vues année et calendrier, suivi du MCMC, déploiement
+    webapp) et **comparaison à la projection actuelle** `comparer_bayes` (0.16.0), affichée sous chaque projection
+    de la webapp (TEV, chain-ladder, Weibull) pour trancher cas par cas. Reste : rejeu dans le temps (couverture des
+    intervalles), projection de l'IQLE en bayésien, bascule par défaut si le rejeu la justifie.
     Inclut « prédire avant les retours » à partir de la fabrication. *Dépend de* : 4, 7.
 
 ### P2 — Valorisation

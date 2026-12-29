@@ -3,6 +3,23 @@
 Format : une section par version, la plus récente en haut. Chaque ajout de fonction ou de KPI
 complète la section « Non publié » ; elle prend un numéro de version au moment de la fusion.
 
+## 0.16.0 — 2026-12-29
+
+### Ajouté
+- `comparer_bayes(res, q)` (module `qualikpi.comparaison_bayes`) : projection actuelle face à la projection
+  bayésienne, dans les mêmes conditions. Prend le résultat de `tev` (avec `projection=True`), `chain_ladder` ou
+  `maturity_projection` et calcule `tev_bayes` (méthode rapide) avec le même périmètre, le même dénominateur, le même
+  trimestre de référence, le même horizon (conventions d'âge alignées) et un intervalle à 90 % comme les méthodes
+  actuelles. Renvoie la projection bayésienne, les options de son graphe (vue par année pour la TEV) et un tableau
+  cohorte par cohorte : observé, actuelle (médiane, bornes), bayésienne (médiane, bornes), écart en %, intervalles
+  disjoints, niveau de la loi de délai. Une cohorte trop récente pour le chain-ladder garde sa ligne avec la seule
+  valeur bayésienne. `by` / `target` / `levels` / `law_level` pour apprendre la loi sur un niveau plus large.
+  `comparable(res)` dit si un résultat se compare.
+
+### Corrigé
+- `tev_bayes`, graphe : la note explicative ne chevauche plus le titre de l'axe des âges (placée sous l'axe, en
+  pixels, quelle que soit la hauteur du graphe).
+
 ## 0.15.4 — 2026-12-29
 
 ### Modifié

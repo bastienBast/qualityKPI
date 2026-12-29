@@ -265,6 +265,25 @@ retours ou de précision, la cohorte n'est pas projetée (`method="aucune"`). Co
   Intervalles par somme des simulations.
 - Le modèle seul : `from qualikpi.bayes import TEVModel` (priors : nombre fixe ou `("Beta", {...})`, sans `eval`).
 
+### Comparer avec la projection actuelle (`comparer_bayes`)
+
+Pour juger le bayésien face aux méthodes actuelles (chain-ladder et Bornhuetter-Ferguson de la TEV et de
+`chain_ladder`, Weibull unique de `maturity_projection`), `comparer_bayes` refait la projection en bayésien dans
+les **mêmes conditions** (périmètre, dénominateur, trimestre de référence, horizon, maille, intervalle à 90 %) :
+
+```python
+from qualikpi import comparer_bayes
+
+res = q.chain_ladder()
+cmp = comparer_bayes(res, q)
+cmp["table"]                      # cohorte : observé, actuelle [bas – haut], bayésienne [bas – haut], écart %
+cmp["bayes"].plot(**cmp["plot"])  # même graphe que tev_bayes (vue par année pour une TEV)
+```
+
+`disjoint` signale les cohortes dont les deux intervalles ne se recouvrent pas. Par défaut, la loi de délai est
+apprise sur le même périmètre ; `by="CAI", target="753125", levels=[...]` avec des données plus larges (sculpture)
+la fait emprunter au niveau du dessus. La webapp ATB affiche ce bloc sous chaque projection.
+
 ## Analyses de diagnostic
 
 Huit analyses pour comprendre **où, quand et pourquoi** le taux de retour bouge. Toutes suivent les conventions des

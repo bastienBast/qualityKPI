@@ -505,7 +505,9 @@ def tev_bayes_courbes(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
         note_groupe + vue + f"Trait plein : observé ; pointillé : projection (médiane) ; tirets : cohorte à venir "
         f"(production saisie ou moyenne) ; bande : intervalle {pct} %. Étiquette : ppM projeté à l'horizon "
         f"[bas – haut].<br>{'Gris : cohortes en cours plus anciennes' if mures_visibles else 'Gris : cohortes mûres (et en cours plus anciennes) — show_mature=True pour les colorer'}. Rouge : taux nettement au-dessus "
-        f"de la variabilité habituelle entre cohortes ; tiret noir : niveau habituel à l'horizon.", -0.3)]
+        f"de la variabilité habituelle entre cohortes ; tiret noir : niveau habituel à l'horizon.", 0)]
+    # note sous le titre de l'axe des âges, quelle que soit la hauteur du graphe (décalage en pixels)
+    layout["annotations"][-1].update({"yanchor": "top", "yshift": -58})
     layout["legend"] = {"title": {"text": "Année de fabrication" if par_annee else ("Cohorte" if mures_visibles else "Cohorte (en cours / à venir)")},
                         "orientation": "v", "x": 1.02, "y": 1}
     layout["margin"].update({"r": 260, "b": 190, "t": 90})
