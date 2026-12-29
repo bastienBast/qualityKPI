@@ -3,6 +3,19 @@
 Format : une section par version, la plus récente en haut. Chaque ajout de fonction ou de KPI
 complète la section « Non publié » ; elle prend un numéro de version au moment de la fusion.
 
+## 0.15.2 — 2026-12-29
+
+### Ajouté
+- `tev_bayes`, graphe : option `show_mature=True` (`res.plot(show_mature=True)`, `to_plotly_dict(show_mature=True)`)
+  pour tracer les cohortes mûres en couleur, avec leur entrée de légende, comme les cohortes en cours. Par défaut,
+  elles restent en gris (contexte).
+
+### Modifié
+- `tev_bayes`, graphe : le rouge de la palette n'est plus attribué à une cohorte ordinaire ; il reste réservé aux
+  cohortes au-dessus du niveau habituel.
+- `tev_bayes` : `law_level` placé juste après `levels` dans les paramètres ; description précisée (la loi est
+  apprise sur tous les retours du niveau imposé, CAI compris).
+
 ## 0.15.1 — 2026-12-29
 
 ### Ajouté

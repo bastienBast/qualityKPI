@@ -394,3 +394,14 @@ def test_exposition_ventes():
     assert not seules.tev_bayes(by="reference", ref_quarter="2026Q4", exposure="sales").table.empty
     with pytest.raises(ValueError):
         seules.tev_bayes(by="reference", ref_quarter="2026Q4")       # production demandée, absente
+
+
+def test_cohortes_mures_en_couleur(q_niv):
+    """show_mature=True : les cohortes mûres ont leur entrée de légende, comme les autres."""
+    res = q_niv.tev_bayes(by="reference", target="A1", ref_quarter="2026Q4")
+    mures = res.table.loc[res.table["status"] == "mûre", "cohort"].astype(str).tolist()
+    assert mures
+    def legende(d):
+        return {t["name"] for t in d["data"] if t.get("showlegend", True) and t.get("legendgroup") not in ("contexte",)}
+    assert not set(mures) & legende(res.to_plotly_dict())
+    assert set(mures) <= legende(res.to_plotly_dict(show_mature=True))

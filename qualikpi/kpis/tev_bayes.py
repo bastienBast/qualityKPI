@@ -241,18 +241,19 @@ def _mcmc_cohorte(c: Cohorte, horizon, weib, prior, confidence, draws, tune, cha
                                   "projetés (calcul plus court) mais servent aux niveaux du dessus (sculpture, "
                                   "cluster) : charger le périmètre de la sculpture ou du cluster, pas seulement le "
                                   "CAI. Plusieurs colonnes dans by : « valeur1 / valeur2 »."},
-        "law_level": {"type": ["string", "null"], "default": None,
-                      "description": "Niveau de la loi de délai imposé (ex. SCULPTURE_C, un des levels, ou "
-                                     "« ensemble ») : les niveaux plus fins (dont by, ex. le CAI) ne sont pas "
-                                     "testés. S'il ne remplit pas lui-même les conditions, la cascade remonte au "
-                                     "niveau du dessus (avertissement). Seul le taux de retours p reste propre "
-                                     "à chaque groupe. Défaut (vide) : automatique, le niveau le plus fin qui "
-                                     "remplit les conditions."},
         "levels": {"type": ["array", "null"], "default": NIVEAUX_DEFAUT,
                    "description": "Niveaux supérieurs pour la loi de délai, du plus fin au plus large, après "
                                   "« by » et avant l'ensemble des données. Défaut : sculpture puis cluster "
                                   "(SCULPTURE_C, CLUSTER_RESULT) ; ex. [\"SCULPTURE_C\", \"PCP\"]. Un niveau "
                                   "absent des données est ignoré (avertissement)."},
+        "law_level": {"type": ["string", "null"], "default": None,
+                      "description": "Niveau de la loi de délai imposé (ex. SCULPTURE_C, un des levels, ou "
+                                     "« ensemble ») : la forme des délais est apprise sur tous les retours de ce "
+                                     "niveau (CAI compris) ; les niveaux plus fins (dont by, le CAI seul) ne sont "
+                                     "pas testés. S'il ne remplit pas lui-même les conditions, la cascade remonte au "
+                                     "niveau du dessus (avertissement). Seul le taux de retours p reste propre "
+                                     "à chaque groupe. Défaut (vide) : automatique, le niveau le plus fin qui "
+                                     "remplit les conditions."},
         "unit": {"type": "string", "enum": list(UNITES), "default": "Q",
                  "description": "Unité des cohortes et des âges : trimestre (Q), mois (M) ou année (A : toutes les "
                                 "fabrications d'une année forment une cohorte ; année de référence entamée exclue)."},

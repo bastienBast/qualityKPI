@@ -417,7 +417,9 @@ def tev_bayes_courbes(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
             note_groupe = (f"Groupe affiché : {' / '.join(voulu)} ({len(groupes)} groupes ; "
                            f"res.plot(group=…) pour un autre, res.plot(kind=\"tev_bayes_barres\") pour tous).<br>")
     info = {str(r.cohort): r for r in df.itertuples(index=False)}
-    en_cours = ("projetée", "à venir")
+    mures_visibles = bool(spec.get("show_mature"))             # cohortes mûres en couleur, comme les autres
+    en_cours = ("projetée", "à venir", "mûre") if mures_visibles else ("projetée", "à venir")
+    mures = [c for c in courbes if c["cohort"] in info and info[c["cohort"]].status == "mûre"] if mures_visibles else []
     projetees = [c for c in courbes if c["cohort"] in info and info[c["cohort"]].status == "projetée"]
     futures = [c for c in courbes if c["cohort"] in info and info[c["cohort"]].status == "à venir"]
     # lisibilité : les max_cohorts cohortes en cours les plus récentes en couleur (plus toute cohorte en rouge),
@@ -426,19 +428,21 @@ def tev_bayes_courbes(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
     voulues = spec.get("cohorts")
     if voulues:
         voulues = {str(v) for v in (voulues if isinstance(voulues, (list, tuple)) else [voulues])}
-        mises_en_avant = [c for c in projetees + futures if c["cohort"] in voulues]
+        mises_en_avant = [c for c in mures + projetees + futures if c["cohort"] in voulues]
     else:
         n_fut = min(len(futures), n_max // 2)              # avec des cohortes à venir : moitié / moitié
         n_proj = n_max - n_fut
         mises_en_avant = (projetees[-n_proj:] if n_proj else []) + [
             c for c in (projetees[:-n_proj] if n_proj else projetees) if bool(info[c["cohort"]].above_reference)] \
             + futures[:n_fut]
+        mises_en_avant = mures + mises_en_avant             # toutes les mûres en plus, en tête (les plus anciennes)
     noms_avant = {c["cohort"] for c in mises_en_avant}
-    caches = len(projetees) + len(futures) - len(noms_avant)
+    caches = len(mures) + len(projetees) + len(futures) - len(noms_avant)
     if caches > 0:
         note_groupe += (f"{caches} cohorte(s) en cours ou à venir en gris "
                         f"(res.plot(cohorts=[…]) ou max_cohorts=… pour les afficher).<br>")
-    couleurs = {c["cohort"]: PALETTE[i % len(PALETTE)] for i, c in enumerate(mises_en_avant)}
+    sans_rouge = [p for p in PALETTE if p != "#ef4444"]     # le rouge est réservé aux cohortes au-dessus
+    couleurs = {c["cohort"]: sans_rouge[i % len(sans_rouge)] for i, c in enumerate(mises_en_avant)}
     traces, annotations, shapes = [], [], []
     for c in courbes:
         r = info.get(c["cohort"])
@@ -500,9 +504,9 @@ def tev_bayes_courbes(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
         "font": {"size": 12, "color": DARK}, "text": f"<b>{niveau}</b>" if niveau else ""}] + [_note(
         note_groupe + vue + f"Trait plein : observé ; pointillé : projection (médiane) ; tirets : cohorte à venir "
         f"(production saisie ou moyenne) ; bande : intervalle {pct} %. Étiquette : ppM projeté à l'horizon "
-        f"[bas – haut].<br>Gris : cohortes mûres (et en cours plus anciennes). Rouge : taux nettement au-dessus "
+        f"[bas – haut].<br>{'Gris : cohortes en cours plus anciennes' if mures_visibles else 'Gris : cohortes mûres (et en cours plus anciennes) — show_mature=True pour les colorer'}. Rouge : taux nettement au-dessus "
         f"de la variabilité habituelle entre cohortes ; tiret noir : niveau habituel à l'horizon.", -0.3)]
-    layout["legend"] = {"title": {"text": "Année de fabrication" if par_annee else "Cohorte (en cours / à venir)"},
+    layout["legend"] = {"title": {"text": "Année de fabrication" if par_annee else ("Cohorte" if mures_visibles else "Cohorte (en cours / à venir)")},
                         "orientation": "v", "x": 1.02, "y": 1}
     layout["margin"].update({"r": 260, "b": 190, "t": 90})
     return {"data": traces, "layout": layout}
