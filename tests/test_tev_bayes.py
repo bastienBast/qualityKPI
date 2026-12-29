@@ -405,3 +405,17 @@ def test_cohortes_mures_en_couleur(q_niv):
         return {t["name"] for t in d["data"] if t.get("showlegend", True) and t.get("legendgroup") not in ("contexte",)}
     assert not set(mures) & legende(res.to_plotly_dict())
     assert set(mures) <= legende(res.to_plotly_dict(show_mature=True))
+
+
+def test_suivi_de_l_avancement(q_niv):
+    """suivi : une étape par cohorte projetée, jusqu'à total ; rien sans suivi actif."""
+    from qualikpi.suivi import signaler, suivi
+    etapes = []
+    with suivi(lambda fait, total, texte: etapes.append((fait, total, texte))):
+        res = q_niv.tev_bayes(by="reference", target="B1", ref_quarter="2026Q4")
+    total = etapes[0][1]
+    assert total == len(res.table[res.table["status"] != "à venir"])
+    assert etapes[-1][:2] == (total, total) and [f for f, _, _ in etapes] == sorted(f for f, _, _ in etapes)
+    signaler(1, 2, "hors suivi")                                  # sans suivi : sans effet
+    with suivi(lambda *a: 1 / 0):                                  # une erreur du suivi ne casse pas le calcul
+        q_niv.tev_bayes(by="reference", target="B1", ref_quarter="2026Q4")

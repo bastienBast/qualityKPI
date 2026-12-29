@@ -3,6 +3,14 @@
 Format : une section par version, la plus récente en haut. Chaque ajout de fonction ou de KPI
 complète la section « Non publié » ; elle prend un numéro de version au moment de la fusion.
 
+## 0.15.3 — 2026-12-29
+
+### Ajouté
+- `qualikpi.suivi` : suivi de l'avancement des calculs longs. `with suivi(rappel): …` appelle
+  `rappel(fait, total, texte)` à chaque étape ; sans `suivi`, rien n'est signalé. `tev_bayes` signale chaque
+  cohorte projetée (en MCMC : avant et après l'échantillonnage de chaque cohorte), ce qui permet une barre de
+  progression dans une webapp. Une erreur dans le rappel n'interrompt jamais le calcul.
+
 ## 0.15.2 — 2026-12-29
 
 ### Ajouté
