@@ -436,3 +436,75 @@ retours, pas forcément leur cause : regarder avec un groupe de dommage cohéren
 def explication(nom: str) -> str:
     """Explication en Markdown du KPI ``nom`` (texte vide si elle n'existe pas encore)."""
     return EXPLICATIONS.get(nom, "").strip()
+
+
+#: Guides de réglage, plus longs que les explications : comment jouer sur les paramètres d'un KPI
+GUIDES = {
+    "tev_bayes": """
+#### 1. Ce qui est projeté : `by` et `target`
+**Comparer par** (`by`, ex. CAI) : chaque élément a sa propre projection (son taux de retours, ses cohortes, son
+intervalle). **Élément étudié** (`target`) : seul cet élément est projeté ; les autres données servent à la loi
+de délai. `by` est aussi le premier niveau essayé pour la loi de délai.
+
+#### 2. Où chercher la loi de délai : `levels` (Niveaux du dessus)
+La loi de délai, c'est **quand** les pneus reviennent (forme de la courbe, T90). La cascade lit la liste **du plus
+fin au plus large** : `by` → sculpture → cluster → catégorie → ensemble des données, et garde **le plus fin** qui
+remplit les trois conditions (point 4). L'ordre compte : un niveau large placé avant un plus fin serait retenu à
+tort. Un avertissement signale un ordre qui paraît inversé, ou deux niveaux qui ne s'emboîtent pas (un cluster
+réparti sur plusieurs catégories) : la cascade entre ces deux niveaux est alors discutable.
+
+**Important** : un niveau ne contient que les données fournies. Si seul le CAI est chargé, « sa sculpture » ne
+contient que lui et n'apporte rien.
+
+#### 3. Fournir les données des niveaux du dessus
+Dans la webapp : **Données utilisées pour la loi de délai** charge en base toute la sculpture, tout le cluster ou
+toute la catégorie de l'élément (le choix suit la liste du point 2). Charger un niveau large comprend les plus
+fins : tout le cluster permet aussi d'apprendre sur toute la sculpture. Les filtres de géographie, d'usine, de
+dommage et la plage de dates sont gardés : avec un filtre étroit, le niveau peut ne contenir que l'élément étudié
+(un avertissement le dit).
+
+**Charger ne force pas** : `level = CAI` avec la sculpture chargée est normal. Le CAI a alors assez de recul, de
+retours et de précision pour sa propre loi, ce qui est préférable. La sculpture sert de contrôle (le recul du CAI
+est jugé sur le T90 de la sculpture) et de repli.
+
+#### 4. Les trois conditions d'un niveau
+- **Retours minimum par niveau** (`min_returns`, 10) : volume de retours du niveau.
+- **Recul minimum** (`recul_min`, 0,5) : recul du niveau ≥ 0,5 × T90 du niveau du dessus.
+- **Précision du T90** (`precision_max`, ± 20 %) : souvent la condition qui bloque. Avec 50 à 100 retours à des
+  âges jeunes, on sait **combien** de pneus reviennent mais mal **quand** : le T90 est connu à ± 50 % ou plus.
+
+La colonne **level_choice** (Détails du calcul) donne, niveau par niveau, retours, recul et précision, et dit
+lequel bloque. Baisser `min_returns` n'aide pas si c'est la précision qui bloque. Assouplir `precision_max`
+débloque le calcul, mais la méthode rapide traite alors une loi très incertaine comme connue : l'intervalle est
+trop serré (préférer MCMC, ou un niveau plus large).
+
+#### 5. Imposer le niveau : `law_level` (Niveau de la loi de délai)
+**Automatique** : la cascade du point 2. **Sculpture / Cluster / Catégorie** : la loi est apprise sur tous les
+retours de ce niveau, élément étudié compris, sans tester l'élément seul ; s'il ne remplit pas les conditions, le
+niveau du dessus est pris (avertissement). Le taux de retours reste celui de l'élément. Le niveau imposé doit être
+chargé (point 3).
+
+#### 6. Jusqu'où projeter : `horizon` (Âge final)
+Dernier âge compris dans la projection, comme la maturité de la TEV (10 = âges 0 à 10). **auto** : jusqu'au T90
+du niveau retenu. Le **T90** n'est pas un réglage : c'est l'âge auquel 90 % des retours sont arrivés, estimé sur
+les données. Changer l'âge final ne change pas le niveau retenu, seulement la valeur projetée et les cohortes
+mûres (dont le recul dépasse l'âge final).
+
+#### 7. Volumes, méthode, scénario
+- **Dénominateur** (`exposure`) : production ou ventes. Un filtre de pays ou de zone ne filtre que les ventes : la
+  production reste toutes zones et le ppM serait sous-estimé (un avertissement le dit).
+- **Méthode** (`method`) : **rapide** (secondes, intervalle sur le taux de retours) ; **mcmc** (PyMC, long,
+  intervalle qui inclut l'incertitude de la loi de délai, repli automatique s'il ne converge pas).
+- **Niveau de confiance** (`confidence`) : largeur de l'intervalle (95 % par défaut).
+- **Production à venir** et **% d'amélioration** : projettent les cohortes à fabriquer et les retours par période.
+
+#### 8. Quand rien n'est projeté
+« Aucune projection » : aucun niveau ne remplit les conditions. Dans l'ordre : lire `level_choice`, charger un
+niveau plus large, alléger les filtres (dommage, pays, dates), puis seulement assouplir les seuils.
+""",
+}
+
+
+def guide(nom: str) -> str:
+    """Guide de réglage en Markdown du KPI ``nom`` (texte vide s'il n'en a pas)."""
+    return GUIDES.get(nom, "").strip()

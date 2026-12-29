@@ -3,6 +3,15 @@
 Format : une section par version, la plus récente en haut. Chaque ajout de fonction ou de KPI
 complète la section « Non publié » ; elle prend un numéro de version au moment de la fusion.
 
+## 0.17.5 — 2026-12-29
+
+### Ajouté
+- `qualikpi.explications.guide(nom)` : guide de réglage d'un KPI, plus long que son explication. Premier guide :
+  `tev_bayes` — ce qui est projeté (`by`, `target`), où chercher la loi de délai (`levels`, ordre), fournir les
+  données des niveaux du dessus (charger ne force pas : `level = CAI` avec la sculpture chargée est normal), les
+  trois conditions et laquelle bloque (`level_choice`), imposer le niveau (`law_level`), âge final et T90, volumes,
+  méthode, scénario, que faire quand rien n'est projeté.
+
 ## 0.17.4 — 2026-12-29
 
 ### Corrigé
