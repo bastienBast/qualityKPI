@@ -143,6 +143,9 @@ def comparer_bayes(result: KPIResult, q, by=None, target=None, levels=None, law_
     if target is not None and result.name != "tev":            # seule la cible est projetée en bayésien
         actuelle = actuelle[actuelle["cohort"].isin(bay["cohort"])]
     table = actuelle.merge(bay, on=cles, how="left")
+    for col in ("bayes_ppm", "bayes_lower", "bayes_upper", "bayes_level"):
+        if col not in table.columns:                          # rien de projeté en bayésien
+            table[col] = np.nan
     if result.name == "chain_ladder":                           # trop récentes : seule la valeur bayésienne
         table["status"] = table["status"].fillna("projetée")
     with np.errstate(divide="ignore", invalid="ignore"):

@@ -1,0 +1,90 @@
+"""Rejeu des projections dans le temps : on coupe les données à une date passée, on projette, on compare."""
+import numpy as np
+import pandas as pd
+import pytest
+
+from qualikpi import QualityKPI
+from qualikpi.datasets import make_synthetic
+from qualikpi.rejeu_projections import _tronquer, rejouer_projections
+from test_tev_bayes import _jeu_niveaux
+
+
+@pytest.fixture(scope="module")
+def stable():
+    """3 CAI d'une même sculpture, 5-6 ans de production, délai Weibull stable : un cas où le bayésien doit
+    bien faire (mêmes hypothèses que son modèle)."""
+    d = _jeu_niveaux().tables
+    garder = ["A1", "A2", "A3"]
+    return QualityKPI(returns=d["returns"][d["returns"]["reference"].isin(garder)],
+                      production=d["production"][d["production"]["reference"].isin(garder)])
+
+
+@pytest.fixture(scope="module")
+def rejeu(stable):
+    return rejouer_projections(stable, horizon=8, methodes=("chain_ladder", "bayes", "tev", "bayes (année)"))
+
+
+def test_structure(rejeu):
+    d, s = rejeu["detail"], rejeu["synthese"]
+    assert len(rejeu["coupures"]) == 3 and rejeu["fin_donnees"] == "2026Q3"
+    assert {"chain_ladder", "bayes", "tev", "bayes (année)"} <= set(d["methode"])
+    assert {"erreur_abs_mediane_pct", "biais_median_pct", "couverture_pct", "largeur_mediane_pct",
+            "projetees_pct"} <= set(s.columns)
+    assert (s["tranche_recul"] == "toutes").sum() == 4
+    # une cohorte jugée est jeune à la coupure (recul < horizon) et mûre à la fin des données
+    t = d[d["maille"] == "trimestre"]
+    assert t["recul"].between(1, 8).all()
+    assert (t.apply(lambda r: pd.Period(r["cohort"], freq="Q") + 8 <= pd.Period("2026Q3", freq="Q") + 1,
+                    axis=1)).all()
+
+
+def test_realite_juste(stable, rejeu):
+    """La réalité d'une cohorte = ses retours des âges 0 à horizon − 1, sur toute la production."""
+    r, p = stable.tables["returns"], stable.tables["production"]
+    k = rejeu["detail"].query("methode == 'chain_ladder'")["cohort"].iloc[0]
+    c = pd.Period(k, freq="Q")
+    age = (pd.to_datetime(r["return_date"]).dt.to_period("Q") - pd.to_datetime(r["prod_date"]).dt.to_period("Q")) \
+        .map(lambda x: x.n)
+    sel = (pd.to_datetime(r["prod_date"]).dt.to_period("Q") == c) & (age <= 7)
+    n_ret = r.loc[sel, "quantity"].sum() if "quantity" in r.columns else sel.sum()
+    n_prod = p.loc[pd.to_datetime(p["prod_date"]).dt.to_period("Q") == c, "quantity"].sum()
+    reel = rejeu["detail"].query("methode == 'chain_ladder' and cohort == @k")["reel_ppm"].iloc[0]
+    assert reel == pytest.approx(n_ret / n_prod * 1e6, rel=1e-6)
+
+
+def test_bayes_sur_un_processus_stable(rejeu):
+    """Données conformes au modèle : le bayésien projette, se trompe peu et son intervalle couvre."""
+    s = rejeu["synthese"].set_index(["methode", "tranche_recul"])
+    b = s.loc[("bayes", "toutes")]
+    assert b["projetees_pct"] >= 80 and b["erreur_abs_mediane_pct"] < 15 and b["couverture_pct"] >= 60
+
+
+def test_aucune_information_future(stable):
+    """Ce qui arrive après la coupure ne change pas les projections faites à cette coupure."""
+    r = stable.tables["returns"]
+    tard = r[pd.to_datetime(r["return_date"]) > pd.Timestamp("2025-03-31")]
+    gonfle = QualityKPI(returns=pd.concat([r, tard, tard]), production=stable.tables["production"])
+    a = rejouer_projections(stable, coupures=["2025Q1"], horizon=8, methodes=("chain_ladder", "bayes"))["detail"]
+    b = rejouer_projections(gonfle, coupures=["2025Q1"], horizon=8, methodes=("chain_ladder", "bayes"))["detail"]
+    m = a.merge(b, on=["methode", "cohort"])
+    assert np.allclose(m["prevu_ppm_x"], m["prevu_ppm_y"], equal_nan=True, rtol=1e-9)
+    assert (m["reel_ppm_y"] > m["reel_ppm_x"]).any()             # seule la réalité change
+    t = _tronquer(gonfle, pd.Period("2025Q1"))
+    assert pd.to_datetime(t.tables["returns"]["return_date"]).max() <= pd.Timestamp("2025-03-31")
+
+
+def test_par_groupe_et_niveaux(stable):
+    rj = rejouer_projections(stable, horizon=8, by="reference", max_groupes=2, methodes=("chain_ladder", "bayes"))
+    assert set(rj["detail"]["groupe"]) <= {"A1", "A2", "A3"} and rj["detail"]["groupe"].nunique() == 2
+    # le bayésien apprend sur toutes les données (cascade), ne projette que le groupe
+    rj2 = rejouer_projections(stable, horizon=8, by="reference", groupes=["A3"], methodes=("bayes",),
+                              bayes_levels=["SCULPTURE_C"])
+    assert rj2["detail"]["prevu_ppm"].notna().any()
+
+
+def test_donnees_courtes_et_erreurs():
+    q = QualityKPI(**make_synthetic(seed=0))
+    rj = rejouer_projections(q, horizon=8)
+    assert not rj["detail"].empty                                  # tourne, même sans recul pour le bayésien
+    with pytest.raises(ValueError):
+        rejouer_projections(q, coupures=["2026Q3"], horizon=8)       # pas avant la fin des données

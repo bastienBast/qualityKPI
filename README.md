@@ -265,6 +265,23 @@ retours ou de précision, la cohorte n'est pas projetée (`method="aucune"`). Co
   Intervalles par somme des simulations.
 - Le modèle seul : `from qualikpi.bayes import TEVModel` (priors : nombre fixe ou `("Beta", {...})`, sans `eval`).
 
+### Quelle méthode prévoit le mieux ? (`rejouer_projections`)
+
+Le rejeu se place à des trimestres passés, ne garde que ce qui était connu, projette avec chaque méthode
+(chain-ladder, Weibull unique, TEV, bayésien) et compare à ce qui s'est réellement passé depuis :
+
+```python
+from qualikpi import rejouer_projections
+
+rj = rejouer_projections(q, by="CAI", max_groupes=30, horizon=12)
+rj["synthese"]   # méthode × recul : erreur, biais, couverture des intervalles (vs 90 %), largeur, % projetées
+rj["detail"]     # coupure, groupe, méthode, cohorte : réel, prévu [bas – haut]
+```
+
+Une couverture nettement sous 90 % signale un intervalle trop confiant. Les conclusions ne valent que sur de
+vraies données avec un long historique (au moins `horizon` trimestres après la coupure la plus ancienne) : voir
+`sandbox/rejeu_projections.py` (lecture seule, résultats ignorés par git) ou une recette Dataiku.
+
 ### Comparer avec la projection actuelle (`comparer_bayes`)
 
 Pour juger le bayésien face aux méthodes actuelles (chain-ladder et Bornhuetter-Ferguson de la TEV et de

@@ -3,6 +3,23 @@
 Format : une section par version, la plus récente en haut. Chaque ajout de fonction ou de KPI
 complète la section « Non publié » ; elle prend un numéro de version au moment de la fusion.
 
+## 0.18.0 — 2026-12-29
+
+### Ajouté
+- `rejouer_projections(q, …)` (module `qualikpi.rejeu_projections`) : rejeu des projections dans le temps. Coupe
+  les données à des trimestres passés (retours arrivés, production et ventes faites à cette date), projette avec
+  chaque méthode — `chain_ladder`, `maturity_projection`, `bayes` (`tev_bayes`) par trimestre de fabrication ;
+  `tev` et `bayes (année)` par année — et compare à la réalité atteinte depuis à l'horizon. Synthèse par méthode
+  et tranche de recul : erreur absolue médiane, biais, couverture des intervalles (à comparer aux 90 % annoncés),
+  largeur, part des cohortes projetées ; détail cohorte par cohorte. Périmètre entier ou groupe par groupe
+  (`by`, `max_groupes`), bayésien strict ou avec cascade sur toutes les données (`bayes_levels`). Avancement via
+  `qualikpi.suivi`.
+- `sandbox/rejeu_projections.py` : le rejeu sur les vraies données du banc d'essai (lecture seule), résultats en
+  CSV dans `sandbox/rejeu_projections/` (ignoré par git).
+
+### Corrigé
+- `comparer_bayes` : ne plante plus quand le bayésien ne projette rien (colonnes bayésiennes vides).
+
 ## 0.17.5 — 2026-12-29
 
 ### Ajouté

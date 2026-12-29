@@ -1,0 +1,308 @@
+"""Rejeu des projections dans le temps : quelle méthode aurait le mieux prévu ce qui s'est réellement passé ?
+
+On se place à des trimestres passés (les **coupures**), on ne garde que ce qui était connu à cette date (retours
+arrivés, production et ventes déjà faites), on projette avec chaque méthode, puis on compare à la **réalité**
+observée depuis : le ppM réellement atteint par chaque cohorte à l'horizon.
+
+    from qualikpi.rejeu_projections import rejouer_projections
+    rj = rejouer_projections(q, horizon=12)                 # périmètre entier
+    rj = rejouer_projections(q, by="CAI", max_groupes=30)   # CAI par CAI (les 30 qui ont le plus de retours)
+    rj["synthese"]                                          # une ligne par méthode et tranche de recul
+    rj["detail"]                                            # une ligne par coupure, groupe, méthode, cohorte
+
+Méthodes comparées (même dénominateur, même horizon, intervalles au même niveau) :
+
+- par trimestre de fabrication : ``chain_ladder``, ``maturity_projection`` (Weibull unique, sans intervalle,
+  production seulement) et ``bayes`` (``tev_bayes``, méthode rapide) ;
+- par année de fabrication : ``tev`` (projection de la TEV : chain-ladder + Bornhuetter-Ferguson) et
+  ``bayes (année)`` (``tev_bayes`` sommé par année, comme :func:`qualikpi.comparer_bayes`).
+
+Horizon : ``horizon`` trimestres de vie (âges 0 à horizon − 1, convention de ``chain_ladder``). La réalité d'une
+cohorte n'existe que si elle a atteint cet âge à la fin des données : les cohortes trop récentes n'entrent pas
+dans le rejeu.
+
+Indicateurs de la synthèse, par méthode et tranche de recul (âges déjà vus à la coupure) :
+
+- ``erreur_abs_mediane_pct`` : écart typique entre projection et réalité, en % de la réalité ;
+- ``biais_median_pct`` : signe de l'écart (positif : la méthode surestime) ;
+- ``couverture_pct`` : part des cohortes dont la réalité tombe dans l'intervalle ; proche du niveau annoncé
+  (90 %) = intervalle honnête ; nettement en dessous = trop confiant ; au-dessus = trop prudent ;
+- ``largeur_mediane_pct`` : largeur de l'intervalle en % de la réalité (à couverture égale, plus étroit = mieux) ;
+- ``projetees_pct`` : part des cohortes que la méthode a su projeter (le chain-ladder refuse les plus jeunes).
+
+**Les conclusions ne valent que sur de vraies données** : sur des données de test tirées au hasard, le rejeu
+vérifie seulement que le calcul tourne.
+"""
+from __future__ import annotations
+
+import copy
+
+import numpy as np
+import pandas as pd
+
+from .suivi import signaler
+
+NIVEAU = 0.9
+METHODES = ("chain_ladder", "maturity_projection", "bayes", "tev", "bayes (année)")
+#: colonne de date de chaque table : on garde ce qui était connu à la coupure
+_DATES = {"returns": ("return_date", "prod_date"), "production": ("prod_date",), "sales": ("period",)}
+_TRANCHES_T = [(1, 2, "1-2"), (3, 4, "3-4"), (5, 8, "5-8"), (9, 10**6, "9+")]
+_TRANCHES_A = [(0, 1, "0-1"), (2, 3, "2-3"), (4, 6, "4-6"), (7, 10**6, "7+")]
+
+
+def _fin(trimestre: pd.Period) -> pd.Timestamp:
+    return trimestre.end_time.normalize()
+
+
+def _tronquer(q, coupure: pd.Period):
+    """Copie de ``q`` qui ne voit que ce qui était connu à la fin du trimestre ``coupure``."""
+    fin = _fin(coupure)
+    qc = copy.copy(q)
+    tables = {}
+    for nom, df in q.tables.items():
+        cols = [c for c in _DATES.get(nom, ()) if c in df.columns]
+        masque = pd.Series(True, index=df.index)
+        for c in cols:
+            masque &= pd.to_datetime(df[c]) <= fin
+        tables[nom] = df[masque]
+    qc.tables = tables
+    return qc
+
+
+def _filtrer(q, colonne: str, valeur):
+    """Copie de ``q`` limitée à un groupe (``colonne`` canonique) dans chaque table qui a la colonne."""
+    qc = copy.copy(q)
+    qc.tables = {n: (df[df[colonne] == valeur] if colonne in df.columns else df) for n, df in q.tables.items()}
+    return qc
+
+
+def _dernier_trimestre(q) -> pd.Period:
+    """Dernier trimestre complet des retours (celui de la date maximale, sauf s'il est fini ce jour-là)."""
+    dmax = pd.to_datetime(q.tables["returns"]["return_date"]).max()
+    t = dmax.to_period("Q")
+    return t if dmax.normalize() >= _fin(t) else t - 1
+
+
+def _tranche(recul, tranches) -> str:
+    for lo, hi, nom in tranches:
+        if lo <= recul <= hi:
+            return nom
+    return "?"
+
+
+# --------------------------------------------------------------------------------------------- réalité
+def _realite_trimestres(q, fin: pd.Period, horizon: int, exposure: str) -> pd.Series:
+    """ppM réellement atteint à l'horizon par chaque trimestre de fabrication mûr à la fin des données."""
+    t = q.compute("chain_ladder", ref_quarter=str(fin), horizon=horizon, exposure=exposure).table
+    t = t[t["status"] == "mûre"]
+    return pd.Series(t["observed_ppm"].to_numpy(float), index=t["cohort"].astype(str))
+
+
+def _realite_annees(q, fin: pd.Period, horizon: int, exposure: str) -> pd.Series:
+    """ppM réellement atteint à l'âge horizon − 1 par chaque année de fabrication complète à cet âge."""
+    t = q.compute("tev", ref_quarter=str(fin), exposure=exposure).table
+    t = t[(t["age"] == horizon - 1) & t["complete"].astype(bool)]
+    return pd.Series(t["cum_ppm"].to_numpy(float), index=t["cohort_year"].astype(int).astype(str))
+
+
+# ------------------------------------------------------------------------------------------ prévisions
+def _prev_chain_ladder(qc, c, horizon, exposure):
+    t = qc.compute("chain_ladder", ref_quarter=str(c), horizon=horizon, exposure=exposure).table
+    t = t[t["status"] != "mûre"]
+    return pd.DataFrame({"cohort": t["cohort"].astype(str), "recul": t["age_observed"],
+                         "prevu": t["projected_ppm"], "bas": t["lower_ppm"], "haut": t["upper_ppm"]})
+
+
+def _prev_maturity(qc, c, horizon, exposure):
+    t = qc.compute("maturity_projection", maturity_quarters=horizon, cohort_freq="Q",
+                   as_of=str(_fin(c).date())).table
+    t = t[t["completion_pct"] < 99.5]
+    return pd.DataFrame({"cohort": t["cohort"].astype(str), "recul": (t["age_months"] // 3).astype(int),
+                         "prevu": t["projected_ppm"], "bas": np.nan, "haut": np.nan})
+
+
+def _prev_bayes(qc, c, horizon, exposure, options):
+    t = qc.compute("tev_bayes", unit="Q", horizon=horizon - 1, exposure=exposure, ref_quarter=str(c),
+                   confidence=NIVEAU, method="rapide", **({"levels": []} | options)).table
+    if "target" in options:
+        t = t[t[options["by"]].astype(str) == str(options["target"])] if options.get("by") in t.columns else t
+    t = t[~t["status"].isin(["à venir", "mûre"])]
+    t = t[t["age_observed"] < horizon]
+    return pd.DataFrame({"cohort": t["cohort"].astype(str), "recul": t["age_observed"],
+                         "prevu": t["projected_ppm"], "bas": t["lower_ppm"], "haut": t["upper_ppm"]})
+
+
+def _prev_annees(qc, c, horizon, exposure, options):
+    """TEV (projection) et bayésien sommé par année, sur la même coupure."""
+    from .comparaison_bayes import comparer_bayes
+
+    r = qc.compute("tev", projection=True, maturity_quarters=horizon - 1, ref_quarter=str(c), exposure=exposure)
+    proj = [d for d in r.meta.get("projection") or [] if d.get("observed_age") is not None
+            and d["observed_age"] < horizon - 1]
+    tev = pd.DataFrame({"cohort": [str(d["cohort_year"]) for d in proj],
+                        "recul": [d["observed_age"] for d in proj], "prevu": [d["projected_ppm"] for d in proj],
+                        "bas": [d.get("low_ppm") for d in proj], "haut": [d.get("high_ppm") for d in proj]})
+    bay = pd.DataFrame(columns=tev.columns)
+    if len(tev):
+        t = comparer_bayes(r, qc, **options)["table"]
+        for col in ("bayes_ppm", "bayes_lower", "bayes_upper"):
+            if col not in t.columns:                       # rien de projeté en bayésien à cette coupure
+                t[col] = np.nan
+        t = t[t["cohort"].isin(tev["cohort"])]
+        bay = pd.DataFrame({"cohort": t["cohort"], "recul": t["age_observed"], "prevu": t["bayes_ppm"],
+                            "bas": t["bayes_lower"], "haut": t["bayes_upper"]})
+    return tev, bay
+
+
+# ------------------------------------------------------------------------------------------ rejeu
+def rejouer_projections(q, coupures=None, horizon: int = 12, exposure: str = "production", by=None,
+                        groupes=None, max_groupes: int = 30, methodes=METHODES, bayes_levels=None) -> dict:
+    """Rejoue les projections à des trimestres passés et les compare à la réalité observée depuis.
+
+    - ``q`` : ``QualityKPI`` avec ``returns`` et ``production`` (et ``sales`` si ``exposure="sales"``), sur une
+      longue période : il faut au moins ``horizon`` trimestres après la coupure la plus ancienne ;
+    - ``coupures`` : trimestres de coupure (``"2023Q4"``…) ; défaut : fin des données − horizon, − 3/4 et − 1/2
+      de l'horizon ;
+    - ``horizon`` : trimestres de vie projetés (âges 0 à horizon − 1) ;
+    - ``by`` (ex. ``"CAI"``) : rejeu groupe par groupe (``groupes`` ou les ``max_groupes`` qui ont le plus de
+      retours), chaque méthode ne voyant que le groupe. Sans ``by`` : le périmètre entier ;
+    - ``bayes_levels`` (avec ``by``) : le bayésien apprend la loi de délai sur toutes les données avec cette
+      cascade (ex. ``["SCULPTURE_C", "CLUSTER_RESULT"]``) et ne projette que le groupe — ce qu'il fait le mieux
+      sur les groupes jeunes. Défaut : comparaison stricte, même données pour toutes les méthodes ;
+    - ``methodes`` : sous-ensemble de :data:`METHODES`.
+
+    Renvoie ``{"detail", "synthese", "coupures", "fin_donnees", "horizon", "notes"}``. Avancement signalé par
+    :mod:`qualikpi.suivi`.
+    """
+    from .noms import vers_canonique
+
+    methodes = [m for m in methodes if m in METHODES]
+    notes = []
+    if exposure != "production" and "maturity_projection" in methodes:
+        methodes.remove("maturity_projection")
+        notes.append("maturity_projection ignorée : elle ne se calcule qu'avec la production.")
+    fin = _dernier_trimestre(q)
+    if coupures is None:
+        coupures = sorted({fin - horizon, fin - (3 * horizon) // 4, fin - horizon // 2})
+    coupures = sorted(pd.Period(str(c), freq="Q") for c in coupures)
+    if not coupures:
+        raise ValueError("rejouer_projections : aucune coupure.")
+    trop_recentes = [str(c) for c in coupures if c >= fin]
+    if trop_recentes:
+        raise ValueError(f"rejouer_projections : coupure(s) {trop_recentes} pas avant la fin des données ({fin}).")
+
+    # groupes
+    canon = vers_canonique(by, q.mapping.noms_utilisateur()) if by else None
+    if canon:
+        if canon not in q.tables["returns"].columns:
+            raise KeyError(f"rejouer_projections : colonne '{by}' absente des retours.")
+        valeurs = list(groupes) if groupes is not None else \
+            q.tables["returns"][canon].value_counts().head(int(max_groupes)).index.tolist()
+        perimetres = [(v, _filtrer(q, canon, v)) for v in valeurs]
+    else:
+        perimetres = [(None, q)]
+    total, fait = len(perimetres) * len(coupures), 0
+
+    lignes = []
+    for valeur, qg in perimetres:
+        etiquette = "périmètre" if valeur is None else str(valeur)
+        try:
+            vrai_t = _realite_trimestres(qg, fin, horizon, exposure)
+        except Exception as exc:  # noqa: BLE001 - un groupe sans données ne doit pas arrêter le rejeu
+            notes.append(f"{etiquette} : réalité par trimestre non calculable ({exc}).")
+            vrai_t = pd.Series(dtype=float)
+        vrai_a = pd.Series(dtype=float)
+        if {"tev", "bayes (année)"} & set(methodes):
+            try:
+                vrai_a = _realite_annees(qg, fin, horizon, exposure)
+            except Exception as exc:  # noqa: BLE001
+                notes.append(f"{etiquette} : réalité par année non calculable ({exc}).")
+        opt_bayes = {}
+        if canon and bayes_levels is not None:
+            opt_bayes = {"by": by, "target": valeur, "levels": list(bayes_levels)}
+        for c in coupures:
+            signaler(fait, total, f"rejeu {etiquette}, coupure {c}")
+            qc_g = _tronquer(qg, c)
+            qc_bayes = _tronquer(q, c) if opt_bayes else qc_g
+            prev = {}
+            for m, f in (("chain_ladder", lambda: _prev_chain_ladder(qc_g, c, horizon, exposure)),
+                         ("maturity_projection", lambda: _prev_maturity(qc_g, c, horizon, exposure)),
+                         ("bayes", lambda: _prev_bayes(qc_bayes, c, horizon, exposure, opt_bayes))):
+                if m in methodes:
+                    try:
+                        prev[m] = ("trimestre", f())
+                    except Exception as exc:  # noqa: BLE001 - une méthode qui échoue ne coupe pas les autres
+                        notes.append(f"{etiquette}, {c}, {m} : non calculable ({exc}).")
+            if {"tev", "bayes (année)"} & set(methodes):
+                try:
+                    tev, bay = _prev_annees(qc_g, c, horizon, exposure,
+                                            {k: v for k, v in opt_bayes.items()} if opt_bayes else {})
+                    if "tev" in methodes:
+                        prev["tev"] = ("année", tev)
+                    if "bayes (année)" in methodes:
+                        prev["bayes (année)"] = ("année", bay)
+                except Exception as exc:  # noqa: BLE001
+                    notes.append(f"{etiquette}, {c}, TEV : non calculable ({exc}).")
+            for m, (maille, p) in prev.items():
+                vrai = vrai_t if maille == "trimestre" else vrai_a
+                # cohortes à juger : jeunes à la coupure et mûres à la fin des données
+                if maille == "trimestre":
+                    a_juger = [k for k in vrai.index if c - horizon < pd.Period(k, freq="Q") <= c]
+                    recul = {k: (c - pd.Period(k, freq="Q")).n + 1 for k in a_juger}
+                else:
+                    a_juger = [k for k in vrai.index if k in set(p["cohort"])]
+                    recul = dict(zip(p["cohort"], p["recul"]))
+                p = p.set_index("cohort")
+                for k in a_juger:
+                    ligne = {"coupure": str(c), "groupe": etiquette, "maille": maille, "methode": m, "cohort": k,
+                             "recul": recul.get(k), "reel_ppm": float(vrai[k]), "prevu_ppm": np.nan,
+                             "bas_ppm": np.nan, "haut_ppm": np.nan}
+                    if k in p.index:
+                        r = p.loc[k]
+                        ligne.update(prevu_ppm=float(r["prevu"]) if pd.notna(r["prevu"]) else np.nan,
+                                     bas_ppm=float(r["bas"]) if pd.notna(r["bas"]) else np.nan,
+                                     haut_ppm=float(r["haut"]) if pd.notna(r["haut"]) else np.nan)
+                    lignes.append(ligne)
+            fait += 1
+    signaler(total, total, "rejeu terminé")
+    detail = pd.DataFrame(lignes, columns=["coupure", "groupe", "maille", "methode", "cohort", "recul", "reel_ppm",
+                                           "prevu_ppm", "bas_ppm", "haut_ppm"])
+    reel = detail["reel_ppm"].where(detail["reel_ppm"] > 0)
+    detail["erreur_pct"] = (detail["prevu_ppm"] / reel - 1) * 100
+    detail["dans_intervalle"] = np.where(detail["bas_ppm"].notna() & detail["haut_ppm"].notna(),
+                                         (detail["bas_ppm"] <= detail["reel_ppm"])
+                                         & (detail["reel_ppm"] <= detail["haut_ppm"]), np.nan)
+    detail["largeur_pct"] = (detail["haut_ppm"] - detail["bas_ppm"]) / reel * 100
+    detail["tranche_recul"] = [_tranche(r, _TRANCHES_T if m == "trimestre" else _TRANCHES_A) if pd.notna(r) else "?"
+                               for r, m in zip(detail["recul"], detail["maille"])]
+    synthese = synthese_rejeu(detail)
+    notes.insert(0, f"Coupures {', '.join(map(str, coupures))} ; réalité à la fin des données ({fin}) ; horizon "
+                    f"{horizon} trimestres de vie ; intervalles à {int(NIVEAU * 100)} % ; "
+                    f"{len(perimetres)} périmètre(s).")
+    return {"detail": detail, "synthese": synthese, "coupures": [str(c) for c in coupures], "fin_donnees": str(fin),
+            "horizon": horizon, "notes": notes}
+
+
+def synthese_rejeu(detail: pd.DataFrame) -> pd.DataFrame:
+    """Synthèse du détail : une ligne par maille, méthode et tranche de recul, plus une ligne « toutes »."""
+    def resume(g: pd.DataFrame) -> dict:
+        e = g["erreur_pct"].dropna()
+        cov = g["dans_intervalle"].dropna().astype(float)
+        return {"cohortes": len(g), "projetees_pct": round(100 * g["prevu_ppm"].notna().mean(), 1) if len(g) else np.nan,
+                "erreur_abs_mediane_pct": round(float(e.abs().median()), 1) if len(e) else np.nan,
+                "biais_median_pct": round(float(e.median()), 1) if len(e) else np.nan,
+                "couverture_pct": round(100 * float(cov.mean()), 1) if len(cov) else np.nan,
+                "largeur_mediane_pct": round(float(g["largeur_pct"].median()), 1) if g["largeur_pct"].notna().any()
+                else np.nan}
+
+    lignes = []
+    for (maille, m), g in detail.groupby(["maille", "methode"], sort=False):
+        lignes.append({"maille": maille, "methode": m, "tranche_recul": "toutes", **resume(g)})
+        for t, gt in g.groupby("tranche_recul", sort=True):
+            lignes.append({"maille": maille, "methode": m, "tranche_recul": t, **resume(gt)})
+    cols = ["maille", "methode", "tranche_recul", "cohortes", "projetees_pct", "erreur_abs_mediane_pct",
+            "biais_median_pct", "couverture_pct", "largeur_mediane_pct"]
+    return pd.DataFrame(lignes, columns=cols)
+
+
+__all__ = ["rejouer_projections", "synthese_rejeu", "METHODES"]

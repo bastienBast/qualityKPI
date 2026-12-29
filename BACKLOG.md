@@ -51,8 +51,8 @@ En parallèle (déjà en cours) :
     — L. **Bien avancé** : KPI `tev_bayes` (0.11.0 → 0.15.4 : cascade de niveaux, niveau imposé `law_level`,
     ventes ou production, cohortes à venir et améliorations, vues année et calendrier, suivi du MCMC, déploiement
     webapp) et **comparaison à la projection actuelle** `comparer_bayes` (0.16.0), affichée sous chaque projection
-    de la webapp (TEV, chain-ladder, Weibull) pour trancher cas par cas. Reste : rejeu dans le temps (couverture des
-    intervalles), projection de l'IQLE en bayésien, bascule par défaut si le rejeu la justifie.
+    de la webapp (TEV, chain-ladder, Weibull) pour trancher cas par cas. Rejeu dans le temps écrit (`rejouer_projections`,
+    0.18.0) : à lancer sur les vraies données (Dataiku). Reste : projection de l'IQLE en bayésien, bascule par défaut si le rejeu la justifie.
     Inclut « prédire avant les retours » à partir de la fabrication. *Dépend de* : 4, 7.
 
 ### P2 — Valorisation
