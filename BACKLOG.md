@@ -4,7 +4,44 @@ Idées validées, pas encore planifiées. Le détail de chaque sujet est dans sa
 est fixé par la liste « Priorités » ci-dessous (qualikpi et webapp ATB ensemble, [W] = webapp).
 Effort : S = quelques jours, M = quelques semaines, L = plus d'un mois.
 
-## Priorités (mise à jour du 27/12/2026 : algorithme prédictif sur les actions en urgence)
+## Tests à faire (mise à jour du 29/12/2026)
+
+### Sur le PC, avec la recette (données fictives) : vérifier que tout tourne et se lit bien
+Les données de recette sont générées : aucun verdict sur les méthodes ne se tire de ces chiffres.
+
+1. **Rejeu des projections** (qualikpi 0.18.0), depuis `sandbox/` :
+   - `python rejeu_projections.py --exemple` : le script tourne ;
+   - `python rejeu_projections.py --by CAI --max-groupes 10` : il lit les tables de la recette (noms Oracle,
+     mapping) et écrit synthèse, détail et notes en CSV dans `sandbox/rejeu_projections/` (ignoré par git).
+     À refaire tel quel dans Dataiku : les soucis de colonnes se découvrent ici.
+2. **[W] TEV bayésienne face à la réalité** (0.18.1) : un CAI, trimestre de référence 1 à 2 ans en arrière →
+   croix « réel » face aux pointillés, résumé (part dans l'intervalle, écart médian) et tableau lisibles.
+3. **[W] Comparaison bayésienne sous chaque projection** (0.16 → 0.17) : TEV avec projection, chain-ladder,
+   projection Weibull (page Analyse KPI) et chain-ladder du bilan d'alerte ; choix « Données de la loi de
+   délai » avec un seul CAI ; courbes superposables (même convention d'âge), mêmes couleurs par année.
+4. **[W] TEV bayésienne, réglages** : « Données utilisées » qui suit « Niveaux du dessus » (ajouter PCP),
+   avertissement « un seul CAI chargé », ordre des niveaux, niveau imposé (réglages avancés), ventes ou
+   production avec un filtre pays (détrompeur), message clair quand rien n'est projeté, légende des cohortes
+   projetées, cohortes mûres en couleur, section « Bien régler ce KPI » de l'onglet Comprendre.
+5. **[W] Écrans** : accueil (tous les écrans du menu en blocs de même taille) ; onglet TEV de l'alerte
+   (tableaux Trimestre / Année, étiquettes masquées avec leur courbe) ; vue globale (retours de l'alerte qui
+   défilent au-delà de 8 lignes) ; bilan détaillé (TEV comparée : années d'un seul côté en trait fin, case
+   « Aligner les années »).
+6. **MCMC** : ne pas le tester sur le PC Windows (chaînes parallèles bloquées sous Streamlit) ; méthode rapide
+   en local.
+
+### Semaine prochaine, dans Dataiku, sur les vraies données
+7. **Rejeu des projections — le vrai verdict.** Recette Python (code dans l'en-tête de
+   `sandbox/rejeu_projections.py`) : `by="CAI", max_groupes=30`, horizon 12, d'abord strict (mêmes données
+   pour toutes les méthodes), puis avec `bayes_levels` (sculpture, cluster). Regarder par méthode et tranche de
+   recul : erreur, biais, **couverture** (face à 90 %), largeur, part projetée. Décide la bascule du moteur de
+   projection (point 10) et la suite de l'intervalle rapide (point 10, « premier signal »).
+8. **MCMC** : `import pytensor; print(repr(pytensor.config.cxx))` doit donner un chemin (compilateur) ; script
+   de test 1 puis 4 chaînes ; puis `tev_bayes(method="mcmc")` sur un CAI, barre de progression comprise.
+9. **Alerting v2 en parallèle de la v1** (point 6) : comparaison semaine par semaine.
+10. **Base actions** dès l'accès : étape 1 du P0.
+
+## Priorités (mise à jour du 29/12/2026 ; P0 du 27/12/2026 : algorithme prédictif sur les actions en urgence)
 
 ### P0 — Urgent : algorithme prédictif appris sur les actions (modèle A)
 Détail dans « Apprendre des actions passées (ML) » et « Rejeu historique et actions ». Étapes dans l'ordre :
@@ -48,11 +85,16 @@ En parallèle (déjà en cours) :
 9. [W] Suivi des alertes (fonctionnement à définir) — M. Donne les statuts dont dépendent la boucle de retour et
    l'amélioration du modèle A.
 10. Modèle B : survie / projection des retours à venir (données censurées), branché comme variable du modèle A
-    — L. **Bien avancé** : KPI `tev_bayes` (0.11.0 → 0.15.4 : cascade de niveaux, niveau imposé `law_level`,
-    ventes ou production, cohortes à venir et améliorations, vues année et calendrier, suivi du MCMC, déploiement
-    webapp) et **comparaison à la projection actuelle** `comparer_bayes` (0.16.0), affichée sous chaque projection
-    de la webapp (TEV, chain-ladder, Weibull) pour trancher cas par cas. Rejeu dans le temps écrit (`rejouer_projections`,
-    0.18.0) : à lancer sur les vraies données (Dataiku). Reste : projection de l'IQLE en bayésien, bascule par défaut si le rejeu la justifie.
+    — L. **Bien avancé** : KPI `tev_bayes` (0.11.0 → 0.17.5 : cascade de niveaux, niveau imposé `law_level`,
+    ventes ou production, cohortes à venir et améliorations, vues année et calendrier, suivi du MCMC, convention
+    d'âge de la TEV, ordre des niveaux vérifié, guide de réglage, déploiement webapp) ; **comparaison à la
+    projection actuelle** `comparer_bayes` (0.16.0), affichée sous chaque projection de la webapp ; **rejeu dans
+    le temps** `rejouer_projections` (0.18.0) et **projection passée face à la réalité** `confronter_au_reel`
+    (0.18.1, webapp). **Premier signal** (données de test, à confirmer par le rejeu sur vraies données) :
+    l'intervalle de la méthode rapide est trop serré (couverture ≈ 65-75 % pour 90-95 % annoncés), car la loi de
+    délai y est traitée comme connue ; piste si confirmé : propager son incertitude (bootstrap ou approximation
+    de Laplace) dans la méthode rapide. Reste : verdict du rejeu (test 7), projection de l'IQLE en bayésien,
+    bascule par défaut si le rejeu la justifie.
     Inclut « prédire avant les retours » à partir de la fabrication. *Dépend de* : 4, 7.
 
 ### P2 — Valorisation
@@ -230,6 +272,15 @@ En parallèle (déjà en cours) :
   Sortie : les deux écarts, la comparaison qui a déclenché (`CAI`, `SCULPTURE`/`CLUSTER` ou les deux) et le
   niveau de la loi de délai utilisé (`level` / `level_value`), dans `INFO` puis dans des colonnes de `BOARD_V2`.
   Le KPI `tev_bayes` fait déjà la comparaison 1 ; la 2 est à ajouter.
+- **Fait depuis (0.13 → 0.18.1)** : unité année, production à venir et % d'amélioration, résumés par année et par
+  calendrier ; `target` et accélération ×3-4 ; `law_level` ; `exposure` (ventes) ; suivi de l'avancement
+  (`qualikpi.suivi`, tirage par tirage en MCMC) ; convention d'âge de la TEV (horizon = dernier âge compris) ;
+  ordre et emboîtement des niveaux signalés ; message quand rien n'est projeté ; guide de réglage ;
+  `comparer_bayes` ; `rejouer_projections` ; `confronter_au_reel` / `ajouter_reel`. Webapp : déploiement dans la
+  page Analyse KPI (niveaux du dessus chargés, réglages, comparaison et réalité affichées).
+- **Idées notées (non décidées)** : contrôle de précision mesuré à l'horizon (part des retours arrivée à l'âge
+  projeté) plutôt que sur le T90 quand l'horizon est avant le T90 ; loi de délai apprise sur tous les codes CT du
+  niveau, le code ne servant qu'à compter les retours du CAI (option « garder les filtres de dommage »).
 - **Rattachement** : c'est le modèle B (survie, données censurées) et la partie TEV du moteur bayésien.
   *Dépend de* : « Uniformiser les prédictions » (contrat projection). *Alimente* : variable « retours à venir »
   du modèle A.
