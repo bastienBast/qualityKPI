@@ -432,14 +432,30 @@ def test_convention_d_age_de_la_tev(q_niv):
     assert c["median"][12] == pytest.approx(m["projected_ppm"], rel=1e-6)   # valeur à l'horizon = point à l'âge 12
 
 
-def test_niveaux_remis_dans_l_ordre_et_emboitement(q_niv):
-    """levels saisis dans le désordre : remis du plus fin au plus large, même résultat, avec un avertissement."""
-    bon = q_niv.tev_bayes(by="reference", ref_quarter="2026Q4", levels=["SCULPTURE_C", "CLUSTER_RESULT"])
-    inv = q_niv.tev_bayes(by="reference", ref_quarter="2026Q4", levels=["CLUSTER_RESULT", "SCULPTURE_C"])
-    assert inv.params["levels"] == ["SCULPTURE_C", "CLUSTER_RESULT"]
-    assert any("remis du plus fin au plus large" in w for w in inv.warnings)
-    assert not any("remis" in w for w in bon.warnings)
-    assert inv.table["level"].tolist() == bon.table["level"].tolist()
+def test_niveaux_ordre_inverse_signale_sans_reordonner():
+    """levels dans le désordre : l'ordre saisi est gardé (les données sont souvent un extrait), avec un
+    avertissement quand les données montrent l'inversion."""
+    d = _jeu_niveaux().tables
+    r, p = d["returns"].copy(), d["production"].copy()
+    for t in (r, p):                       # ici le « cluster » est plus fin : K1 et K2 dans S1, K3 dans S2
+        t["CLUSTER_RESULT"] = t["reference"].map({"A1": "K1", "A2": "K1", "A3": "K2", "B1": "K3"})
+    q = QualityKPI(returns=r, production=p)
+    inv = q.tev_bayes(by="reference", ref_quarter="2026Q4", levels=["SCULPTURE_C", "CLUSTER_RESULT"])
+    assert inv.params["levels"] == ["SCULPTURE_C", "CLUSTER_RESULT"]            # ordre saisi gardé
+    assert any("paraît plus fin" in w for w in inv.warnings)
+    bon = q.tev_bayes(by="reference", ref_quarter="2026Q4", levels=["CLUSTER_RESULT", "SCULPTURE_C"])
+    assert not any("Niveaux :" in w or "n'est pas inclus" in w for w in bon.warnings)
+
+
+def test_extrait_d_une_sculpture_pas_d_avertissement(q_niv):
+    """Une seule sculpture chargée : elle a une valeur, rien à conclure sur l'ordre."""
+    d = q_niv.tables
+    r = d["returns"][d["returns"]["SCULPTURE_C"] == "S1"]
+    p = d["production"][d["production"]["SCULPTURE_C"] == "S1"]
+    res = QualityKPI(returns=r, production=p).tev_bayes(by="reference", ref_quarter="2026Q4",
+                                                        levels=["SCULPTURE_C", "CLUSTER_RESULT"])
+    assert res.params["levels"] == ["SCULPTURE_C", "CLUSTER_RESULT"]
+    assert not any("Niveaux" in w or "inclus" in w for w in res.warnings)
 
 
 def test_niveaux_non_emboites():

@@ -186,32 +186,38 @@ def _correspondance(by, niveau, returns, production) -> dict:
 
 
 def _ordonner_niveaux(niveaux: list, correspondances: dict, warnings: list) -> list:
-    """Remet les niveaux du plus fin au plus large et vérifie qu'ils s'emboîtent.
+    """Vérifie l'ordre et l'emboîtement des niveaux, sans rien réordonner.
 
-    La cascade lit ``levels`` dans l'ordre : un niveau plus large placé avant un plus fin serait retenu à tort et
-    le contrôle du recul comparerait chaque niveau au mauvais voisin. Plus fin = plus de valeurs distinctes sur
-    les groupes. Emboîtés : chaque valeur du niveau fin tombe dans une seule valeur du suivant (ex. tous les CAI
-    d'une sculpture dans le même cluster). Avec un seul groupe chargé, rien ne se vérifie.
+    La cascade lit ``levels`` dans l'ordre saisi, du plus fin au plus large. Les données fournies sont souvent un
+    extrait (ex. une seule sculpture chargée) : un niveau y a alors une seule valeur et paraît « large » à tort.
+    On ne réordonne donc pas ; on avertit seulement quand les données le montrent nettement, entre deux niveaux
+    qui ont chacun au moins deux valeurs :
+
+    - ordre inversé : le niveau suivant est inclus dans le précédent, pas l'inverse ;
+    - pas d'emboîtement : une valeur du niveau fin est répartie sur plusieurs valeurs du suivant.
     """
-    groupes = set().union(*(set(correspondances[n]) for n in niveaux)) if niveaux else set()
-    if len(niveaux) < 2 or len(groupes) < 2:
-        return niveaux
-    distincts = {n: len(set(correspondances[n].values())) for n in niveaux}
-    ordre = sorted(niveaux, key=lambda n: -distincts[n])          # tri stable : égalités dans l'ordre saisi
-    if ordre != niveaux:
-        warnings.append("Niveaux du dessus remis du plus fin au plus large : " + " → ".join(ordre)
-                        + f" (saisis : {' → '.join(niveaux)}).")
-    for fin, large in zip(ordre, ordre[1:]):
-        vers = {}
+    def vers(fin, large):
+        m = {}
         for g, v in correspondances[fin].items():
             if g in correspondances[large]:
-                vers.setdefault(v, set()).add(correspondances[large][g])
-        a_cheval = [v for v, dessus in vers.items() if len(dessus) > 1]
-        if a_cheval:
+                m.setdefault(v, set()).add(correspondances[large][g])
+        return m
+
+    for fin, large in zip(niveaux, niveaux[1:]):
+        if min(len(set(correspondances[n].values())) for n in (fin, large)) < 2:
+            continue                                  # extrait des données : rien à conclure
+        a_cheval = [v for v, dessus in vers(fin, large).items() if len(dessus) > 1]
+        if not a_cheval:
+            continue
+        inverse = all(len(d) == 1 for d in vers(large, fin).values())
+        if inverse:
+            warnings.append(f"Niveaux : « {large} » paraît plus fin que « {fin} » (chaque {large} tombe dans un "
+                            f"seul {fin}) ; la cascade lit levels du plus fin au plus large : vérifier l'ordre.")
+        else:
             warnings.append(f"« {fin} » n'est pas inclus dans « {large} » ({len(a_cheval)} valeur(s) de {fin} "
                             f"réparties sur plusieurs {large}, ex. {a_cheval[0]}) : la cascade entre ces deux "
                             "niveaux n'a pas de sens.")
-    return ordre
+    return niveaux
 
 
 def _mcmc_cohorte(c: Cohorte, horizon, weib, prior, confidence, draws, tune, chains, seed, seule=True,
@@ -276,9 +282,9 @@ def _mcmc_cohorte(c: Cohorte, horizon, weib, prior, confidence, draws, tune, cha
                    "description": "Niveaux supérieurs pour la loi de délai, du plus fin au plus large, après "
                                   "« by » et avant l'ensemble des données. Défaut : sculpture puis cluster "
                                   "(SCULPTURE_C, CLUSTER_RESULT) ; ex. [\"SCULPTURE_C\", \"PCP\"]. Un niveau "
-                                  "absent des données est ignoré (avertissement). L'ordre compte : il est "
-                                  "vérifié sur les données et remis du plus fin au plus large si besoin, et un "
-                                  "avertissement signale deux niveaux qui ne s'emboîtent pas. Ces niveaux ne "
+                                  "absent des données est ignoré (avertissement). L'ordre compte (lu du "
+                                  "plus fin au plus large) : un avertissement signale un ordre qui paraît inversé "
+                                  "ou deux niveaux qui ne s'emboîtent pas. Ces niveaux ne "
                                   "contiennent que les données fournies : pour emprunter à toute la sculpture, la "
                                   "fournir (ex. webapp : « Données utilisées pour la loi de délai »)."},
         "law_level": {"type": ["string", "null"], "default": None,

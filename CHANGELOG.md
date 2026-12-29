@@ -3,6 +3,15 @@
 Format : une section par version, la plus récente en haut. Chaque ajout de fonction ou de KPI
 complète la section « Non publié » ; elle prend un numéro de version au moment de la fusion.
 
+## 0.17.4 — 2026-12-29
+
+### Corrigé
+- `tev_bayes` : les niveaux ne sont plus réordonnés d'après les données (0.17.2). Les données fournies sont
+  souvent un extrait — une seule sculpture chargée y a une seule valeur et passait pour le niveau le plus large,
+  d'où « CLUSTER_CODE → CATEGORY_TB → SCULPTURE_L ». L'ordre saisi est gardé ; un avertissement signale un ordre
+  qui paraît inversé, ou deux niveaux qui ne s'emboîtent pas, seulement entre niveaux qui ont chacun au moins deux
+  valeurs dans les données.
+
 ## 0.17.3 — 2026-12-29
 
 ### Corrigé
