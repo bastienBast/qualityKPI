@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 from scipy.stats import poisson
 
-from .viz import etiquettes_liees, PALETTE, _col, _rgba, register_figure
+from .viz import etiquettes_liees, couleur_annee, PALETTE, _col, _rgba, register_figure
 
 RED, ORANGE, BLUE, GREY, DARK, GREEN = "#dc2626", "#f59e0b", "#2563eb", "#9ca3af", "#111827", "#16a34a"
 LIGHT_GREY = "#e5e7eb"
@@ -442,7 +442,9 @@ def tev_bayes_courbes(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
         note_groupe += (f"{caches} cohorte(s) en cours ou à venir en gris "
                         f"(res.plot(cohorts=[…]) ou max_cohorts=… pour les afficher).<br>")
     sans_rouge = [p for p in PALETTE if p != "#ef4444"]     # le rouge est réservé aux cohortes au-dessus
-    couleurs = {c["cohort"]: sans_rouge[i % len(sans_rouge)] for i, c in enumerate(mises_en_avant)}
+    couleurs = {c["cohort"]: (couleur_annee(c["cohort"]) if par_annee and str(c["cohort"]).isdigit()
+                              else sans_rouge[i % len(sans_rouge)])       # années : mêmes couleurs que la TEV
+                for i, c in enumerate(mises_en_avant)}
     traces, annotations, shapes = [], [], []
     for c in courbes:
         r = info.get(c["cohort"])

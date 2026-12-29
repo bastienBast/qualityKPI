@@ -3,6 +3,14 @@
 Format : une section par version, la plus récente en haut. Chaque ajout de fonction ou de KPI
 complète la section « Non publié » ; elle prend un numéro de version au moment de la fusion.
 
+## 0.17.1 — 2026-12-29
+
+### Modifié
+- Couleur fixe par année de fabrication (`qualikpi.viz.couleur_annee`) : une année a la même couleur dans la TEV,
+  la TEV comparée et la vue par année de la TEV bayésienne, d'un graphe à l'autre et d'un périmètre à l'autre.
+  Le rouge n'est plus donné à une année (réservé aux alertes). Les couleurs des TEV changent donc par rapport
+  aux versions précédentes.
+
 ## 0.17.0 — 2026-12-29
 
 ### Modifié (à noter)

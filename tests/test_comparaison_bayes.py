@@ -67,3 +67,18 @@ def test_courbes_superposables_a_la_tev(q):
     tev0 = r.table[(r.table["cohort_year"] == an) & (r.table["age"] == 0)]["cum_ppm"].iloc[0]
     bay = next(d for d in c["bayes"].meta["year_curves"] if d["cohort"] == str(an))
     assert bay["median"][0] == pytest.approx(tev0, rel=0.02)
+
+
+def test_memes_couleurs_par_annee(q):
+    """Une année a la même couleur dans la TEV et dans la vue par année de la TEV bayésienne."""
+    from qualikpi.viz import couleur_annee
+    r = q.tev(projection=True)
+    c = comparer_bayes(r, q)
+
+    def couleurs(d):
+        return {t["name"]: t["line"]["color"] for t in d["data"] if t.get("mode", "").startswith("lines")
+                and str(t.get("name", "")).isdigit() and "line" in t and "color" in t["line"]}
+    tev, bay = couleurs(r.to_plotly_dict()), couleurs(c["bayes"].to_plotly_dict(**c["plot"]))
+    communes = (set(tev) & set(bay)) - {a for a in bay if bay[a] in ("#dc2626", "#cbd5e1")}   # rouge, gris (mûre)
+    assert communes and all(tev[a] == bay[a] == couleur_annee(a) for a in communes)
+    assert "#ef4444" not in tev.values()

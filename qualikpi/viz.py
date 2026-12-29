@@ -107,9 +107,19 @@ def register_figure(kind: str):
 TEV_KINDS = ("tev", "tev_side_by_side", "tev_overlay", "tev_map")
 
 
+#: couleurs des années de fabrication : le rouge est réservé aux alertes (dérive, cohorte au-dessus)
+PALETTE_ANNEES = [c for c in PALETTE if c != "#ef4444"]
+
+
+def couleur_annee(annee) -> str:
+    """Couleur fixe d'une année de fabrication, la même dans tous les graphes (TEV, TEV comparée, TEV
+    bayésienne…) : deux graphes côte à côte se lisent d'un coup d'œil. Années consécutives : couleurs distinctes."""
+    return PALETTE_ANNEES[int(annee) % len(PALETTE_ANNEES)]
+
+
 def _year_colors(*years) -> dict[int, str]:
     allyears = sorted({int(y) for ys in years for y in ys})
-    return {y: PALETTE[i % len(PALETTE)] for i, y in enumerate(allyears)}
+    return {y: couleur_annee(y) for y in allyears}
 
 
 def _tev_lines(df: pd.DataFrame, y: str, complete: str, colors: dict, xaxis: str = "x", yaxis: str = "y",
