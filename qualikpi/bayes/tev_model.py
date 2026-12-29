@@ -176,7 +176,7 @@ class TEVModel:
     def fit(self, priors: dict | None = None, approx: bool = False, draws: int = 1000, tune: int = 1000,
             chains: int = 4, cores: int | None = None, max_n_seed_tries: int = 2, nuts_sampling: bool = True,
             target_accept: float = 0.9, max_treedepth: int = 10, random_seed=None, progressbar: bool = False,
-            verbose: bool = False, seuils: dict | None = None) -> "TEVModel":
+            verbose: bool = False, seuils: dict | None = None, rappel=None) -> "TEVModel":
         """Ajuste le modèle par MCMC.
 
         ``priors`` : dictionnaire facultatif ``{"shift" | "shape" | "scale" | "return_probability": spec}`` où
@@ -184,6 +184,8 @@ class TEVModel:
         :data:`PRIORS_AUTORISES`). Par défaut : uniformes larges autour de l'ajustement grossier, ``shift`` = 0.
 
         Après échantillonnage, ``self.convergence`` contient ``ok``, ``r_hat``, ``ess``, ``divergences``.
+        ``rappel(fait, total)`` : appelé pendant l'échantillonnage (tirages faits, toutes chaînes, chauffe comprise,
+        sur ``chains × (tune + draws)``), pour suivre l'avancement.
         """
         if approx:
             raise NotImplementedError("approx=True : l'approximation normale de PyMC 2 n'existe plus.")
@@ -221,9 +223,18 @@ class TEVModel:
                 step = (pm.NUTS(vars=libres, target_accept=target_accept, max_treedepth=max_treedepth)
                         if nuts_sampling else pm.Metropolis(vars=libres))
                 graine = None if random_seed is None else int(random_seed) + essai
+                suivi_tirages = None
+                if rappel is not None:
+                    total_tirages, compte = int(chains) * (int(tune) + int(draws)), [0]
+
+                    def suivi_tirages(**_):
+                        compte[0] += 1
+                        if compte[0] % max(1, total_tirages // 100) == 0:    # au plus une centaine de signaux
+                            rappel(min(compte[0], total_tirages), total_tirages)
                 try:
                     idata = pm.sample(draws=int(draws), tune=int(tune), chains=int(chains), cores=cores, step=step,
-                                      random_seed=graine, progressbar=progressbar, compute_convergence_checks=False)
+                                      random_seed=graine, progressbar=progressbar, compute_convergence_checks=False,
+                                      callback=suivi_tirages)
                 except Exception as exc:                    # SamplingError, valeurs de départ invalides…
                     erreur = exc
                     continue

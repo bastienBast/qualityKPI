@@ -16,7 +16,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Callable, Iterator, Optional
 
-Rappel = Callable[[int, int, str], None]
+Rappel = Callable[[float, int, str], None]
 _RAPPEL: ContextVar[Optional[Rappel]] = ContextVar("qualikpi_suivi", default=None)
 
 
@@ -30,12 +30,13 @@ def suivi(rappel: Rappel) -> Iterator[None]:
         _RAPPEL.reset(jeton)
 
 
-def signaler(fait: int, total: int, texte: str = "") -> None:
-    """Étape franchie (appelé par les KPI). Sans suivi actif, ne fait rien."""
+def signaler(fait: float, total: int, texte: str = "") -> None:
+    """Étape franchie (appelé par les KPI). ``fait`` peut être fractionnaire (étape en cours à moitié faite).
+    Sans suivi actif, ne fait rien."""
     rappel = _RAPPEL.get()
     if rappel is None:
         return
     try:
-        rappel(int(fait), int(total), str(texte))
+        rappel(float(fait), int(total), str(texte))
     except Exception:  # noqa: BLE001 - le suivi ne doit jamais casser le calcul
         pass

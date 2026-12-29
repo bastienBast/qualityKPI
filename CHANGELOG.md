@@ -3,6 +3,16 @@
 Format : une section par version, la plus récente en haut. Chaque ajout de fonction ou de KPI
 complète la section « Non publié » ; elle prend un numéro de version au moment de la fusion.
 
+## 0.15.4 — 2026-12-29
+
+### Modifié
+- `tev_bayes` en MCMC : le suivi avance pendant l'échantillonnage de chaque cohorte (tirages faits, toutes chaînes
+  et chauffe comprises, environ cent signaux par cohorte), et non plus seulement entre deux cohortes. Le total ne
+  compte que les cohortes échantillonnées (les cohortes mûres, instantanées, faussaient le temps restant). Le texte
+  dit l'essai en cours (cohorte seule, ou loi du niveau retenu).
+- `TEVModel.fit(rappel=…)` : rappel `(tirages faits, total)` pendant `pm.sample` (paramètre `callback` de PyMC).
+- `qualikpi.suivi.signaler` : `fait` peut être fractionnaire (étape en cours).
+
 ## 0.15.3 — 2026-12-29
 
 ### Ajouté

@@ -186,7 +186,7 @@ def _correspondance(by, niveau, returns, production) -> dict:
 
 
 def _mcmc_cohorte(c: Cohorte, horizon, weib, prior, confidence, draws, tune, chains, seed, seule=True,
-                  niveau_loi="groupe"):
+                  niveau_loi="groupe", rappel=None):
     """MCMC d'une cohorte (TEVModel), puis repli : forme / échelle du niveau retenu, puis Bayes empirique (None).
 
     ``seule=False`` : la cohorte est trop jeune pour estimer sa propre loi de délai, on passe directement à la loi
@@ -197,8 +197,9 @@ def _mcmc_cohorte(c: Cohorte, horizon, weib, prior, confidence, draws, tune, cha
             (niveau_loi, {"shape": weib["shape"], "scale": weib["scale"],
                           "return_probability": ("Beta", {"alpha": prior["alpha"], "beta": prior["beta"]})}),):
         try:
+            suivi = None if rappel is None else (lambda f, t, niv=niveau: rappel(f, t, niv))
             m = TEVModel(c.counts, c.n, c.hindsight).fit(priors=priors, draws=draws, tune=tune, chains=chains,
-                                                         random_seed=seed)
+                                                         random_seed=seed, rappel=suivi)
         except Exception as exc:                                  # échantillonnage impossible, PyMC absent…
             essais.append(f"{niveau} : échec ({type(exc).__name__})")
             continue
@@ -635,7 +636,16 @@ def tev_bayes(returns, production=None, by=None, target=None, levels=None, law_l
     annees_g, calendrier_g, courbes_annee = {}, {}, []
     infos_weib, infos_prior, references, cv_groupes, niveaux_ref, fh_groupes, horizons = {}, {}, {}, {}, {}, {}, {}
     a_projeter = [g for g in groupes if cibles is None or g in cibles]
-    total_suivi, fait_suivi = sum(len(groupes[g]) for g in a_projeter), 0
+    if method == "mcmc":                                     # suivi : seules les cohortes échantillonnées comptent
+        total_suivi = 0
+        for g in a_projeter:
+            ret = choisir(g)[0]
+            if ret is not None:
+                H_g = max(1, int(math.ceil(ret[2]["t90"]))) if auto else int(horizon)
+                total_suivi += sum(c.hindsight < H_g for c in groupes[g])
+    else:
+        total_suivi = sum(len(groupes[g]) for g in a_projeter)
+    fait_suivi = 0
     signaler(0, total_suivi, f"{len(a_projeter)} groupe(s) à projeter ({method})")
     for i_g, (g, cohortes) in enumerate(groupes.items()):
         if cibles is not None and g not in cibles:
@@ -652,7 +662,8 @@ def tev_bayes(returns, production=None, by=None, target=None, levels=None, law_l
                 lignes.append({**dict(zip(by, g)), "cohort": c.nom, "production": c.n, "age_observed": c.hindsight,
                                "observed_returns": c.retours, "method": "aucune", "level": "—",
                                "level_choice": journal, "convergence": "données insuffisantes"})
-            fait_suivi += len(cohortes)
+            if method != "mcmc":
+                fait_suivi += len(cohortes)
             signaler(fait_suivi, total_suivi, f"{etiquette} : projection impossible")
             continue
         niv, val, a = retenu
@@ -679,10 +690,16 @@ def tev_bayes(returns, production=None, by=None, target=None, levels=None, law_l
             if mure:
                 methode, conv = "observé", "—"
             elif method == "mcmc":
-                signaler(fait_suivi, total_suivi, f"MCMC : cohorte {c.nom} de {etiquette}")
+                signaler(fait_suivi, total_suivi, f"MCMC : cohorte {c.nom} de {etiquette}, préparation du modèle")
+
+                def tirages(f, t, essai, nom=c.nom, base=fait_suivi):
+                    signaler(base + f / t, total_suivi, f"MCMC : cohorte {c.nom} de {etiquette} ({essai}), "
+                                                        f"tirage {f} / {t}")
                 seule = float(weibull_cdf(float(c.hindsight), weib["scale"], weib["shape"])) >= mcmc_maturity_min
                 res, m_mcmc, niv_mcmc, jr = _mcmc_cohorte(c, H, weib, prior, confidence, draws, tune, chains, seed,
-                                                          seule=seule, niveau_loi=niv)
+                                                          seule=seule, niveau_loi=niv, rappel=tirages)
+                fait_suivi += 1
+                signaler(fait_suivi, total_suivi, f"MCMC : cohorte {c.nom} de {etiquette} terminée")
                 if res is not None:
                     s, methode, conv = res, m_mcmc, jr
                     niveau_ligne = niv_mcmc
@@ -702,8 +719,9 @@ def tev_bayes(returns, production=None, by=None, target=None, levels=None, law_l
             })
             courbes.append({**{str(k): str(v) for k, v in zip(by, g)}, "_groupe": " / ".join(str(v) for v in g), "cohort": c.nom, "horizon": H,
                             **s["courbe"]})
-            fait_suivi += 1
-            signaler(fait_suivi, total_suivi, f"cohorte {c.nom} de {etiquette} : {methode}")
+            if method != "mcmc":
+                fait_suivi += 1
+                signaler(fait_suivi, total_suivi, f"cohorte {c.nom} de {etiquette} : {methode}")
 
         # ---- tirages : cohortes à venir, somme par année de fabrication, retours par période calendaire
         shapes, scales = tir["shapes"], tir["scales"]
