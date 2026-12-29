@@ -416,6 +416,15 @@ def tev_bayes_courbes(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
         if len(groupes) > 1:
             note_groupe = (f"Groupe affiché : {' / '.join(voulu)} ({len(groupes)} groupes ; "
                            f"res.plot(group=…) pour un autre, res.plot(kind=\"tev_bayes_barres\") pour tous).<br>")
+    if not courbes:                                   # rien de projeté : un message, pas des axes vides
+        layout["annotations"] = [{"text": "Aucune projection : aucun niveau n'a assez de retours, de recul et de "
+                                          "précision pour la loi de délai.<br>Voir level_choice (Détails du "
+                                          "calcul) ; charger un niveau plus large ou assouplir les seuils.",
+                                  "xref": "paper", "yref": "paper", "x": 0.5, "y": 0.5, "showarrow": False,
+                                  "font": {"size": 14, "color": "#6b7280"}}]
+        layout["xaxis"] = {**layout.get("xaxis", {}), "visible": False}
+        layout["yaxis"] = {**layout.get("yaxis", {}), "visible": False}
+        return {"data": [], "layout": layout}
     info = {str(r.cohort): r for r in df.itertuples(index=False)}
     mures_visibles = bool(spec.get("show_mature"))             # cohortes mûres en couleur, comme les autres
     en_cours = ("projetée", "à venir", "mûre") if mures_visibles else ("projetée", "à venir")

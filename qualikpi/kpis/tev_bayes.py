@@ -185,6 +185,35 @@ def _correspondance(by, niveau, returns, production) -> dict:
     return {}
 
 
+def _ordonner_niveaux(niveaux: list, correspondances: dict, warnings: list) -> list:
+    """Remet les niveaux du plus fin au plus large et vérifie qu'ils s'emboîtent.
+
+    La cascade lit ``levels`` dans l'ordre : un niveau plus large placé avant un plus fin serait retenu à tort et
+    le contrôle du recul comparerait chaque niveau au mauvais voisin. Plus fin = plus de valeurs distinctes sur
+    les groupes. Emboîtés : chaque valeur du niveau fin tombe dans une seule valeur du suivant (ex. tous les CAI
+    d'une sculpture dans le même cluster). Avec un seul groupe chargé, rien ne se vérifie.
+    """
+    groupes = set().union(*(set(correspondances[n]) for n in niveaux)) if niveaux else set()
+    if len(niveaux) < 2 or len(groupes) < 2:
+        return niveaux
+    distincts = {n: len(set(correspondances[n].values())) for n in niveaux}
+    ordre = sorted(niveaux, key=lambda n: -distincts[n])          # tri stable : égalités dans l'ordre saisi
+    if ordre != niveaux:
+        warnings.append("Niveaux du dessus remis du plus fin au plus large : " + " → ".join(ordre)
+                        + f" (saisis : {' → '.join(niveaux)}).")
+    for fin, large in zip(ordre, ordre[1:]):
+        vers = {}
+        for g, v in correspondances[fin].items():
+            if g in correspondances[large]:
+                vers.setdefault(v, set()).add(correspondances[large][g])
+        a_cheval = [v for v, dessus in vers.items() if len(dessus) > 1]
+        if a_cheval:
+            warnings.append(f"« {fin} » n'est pas inclus dans « {large} » ({len(a_cheval)} valeur(s) de {fin} "
+                            f"réparties sur plusieurs {large}, ex. {a_cheval[0]}) : la cascade entre ces deux "
+                            "niveaux n'a pas de sens.")
+    return ordre
+
+
 def _mcmc_cohorte(c: Cohorte, horizon, weib, prior, confidence, draws, tune, chains, seed, seule=True,
                   niveau_loi="groupe", rappel=None):
     """MCMC d'une cohorte (TEVModel), puis repli : forme / échelle du niveau retenu, puis Bayes empirique (None).
@@ -247,7 +276,11 @@ def _mcmc_cohorte(c: Cohorte, horizon, weib, prior, confidence, draws, tune, cha
                    "description": "Niveaux supérieurs pour la loi de délai, du plus fin au plus large, après "
                                   "« by » et avant l'ensemble des données. Défaut : sculpture puis cluster "
                                   "(SCULPTURE_C, CLUSTER_RESULT) ; ex. [\"SCULPTURE_C\", \"PCP\"]. Un niveau "
-                                  "absent des données est ignoré (avertissement)."},
+                                  "absent des données est ignoré (avertissement). L'ordre compte : il est "
+                                  "vérifié sur les données et remis du plus fin au plus large si besoin, et un "
+                                  "avertissement signale deux niveaux qui ne s'emboîtent pas. Ces niveaux ne "
+                                  "contiennent que les données fournies : pour emprunter à toute la sculpture, la "
+                                  "fournir (ex. webapp : « Données utilisées pour la loi de délai »)."},
         "law_level": {"type": ["string", "null"], "default": None,
                       "description": "Niveau de la loi de délai imposé (ex. SCULPTURE_C, un des levels, ou "
                                      "« ensemble ») : la forme des délais est apprise sur tous les retours de ce "
@@ -520,6 +553,7 @@ def tev_bayes(returns, production=None, by=None, target=None, levels=None, law_l
                 correspondances[niv] = m
             else:
                 warnings.append(f"Niveau « {niv} » absent des données : ignoré pour la loi de délai.")
+        niveaux_actifs = _ordonner_niveaux(niveaux_actifs, correspondances, warnings)
     if isinstance(law_level, str) and law_level.strip().lower() in ("", "auto", "automatique"):
         law_level = None
     if law_level is not None:
@@ -944,10 +978,15 @@ def tev_bayes(returns, production=None, by=None, target=None, levels=None, law_l
         head = (f"{len(above)} cohorte(s) en cours ont un taux de retour nettement au-dessus du niveau habituel "
                 f"(au-delà de la variabilité habituelle entre cohortes, intervalle {pct} %) ; ppM projeté {h_txt} : "
                 f"{lst}{'…' if len(above) > 4 else ''}.")
+    elif projetes.empty:
+        head = ("Aucune projection : aucun niveau n'a assez de retours, de recul et de précision pour la loi de "
+                "délai (détail par niveau dans level_choice). Charger un niveau plus large (sculpture, cluster) ou "
+                "assouplir min_returns / precision_max.")
     else:
-        ref_txt = fr(next(iter(references.values()), float("nan")), 0) if len(references) == 1 else "par groupe"
-        head = (f"Aucune cohorte en cours ne se projette nettement au-dessus du niveau habituel ({ref_txt} ppM "
-                f"{h_txt}).")
+        refs = [v for v in references.values() if np.isfinite(v)]
+        ref_txt = (f" ({fr(refs[0], 0)} ppM {h_txt})" if len(refs) == 1 else
+                   f" (propre à chaque groupe, {h_txt})" if refs else f" ({h_txt})")
+        head = f"Aucune cohorte en cours ne se projette nettement au-dessus du niveau habituel{ref_txt}."
     if niveaux_utilises:
         head += " Loi de délai prise au niveau : " + ", ".join(f"{k} ({v} groupe(s))"
                                                                 for k, v in niveaux_utilises.items()) + "."

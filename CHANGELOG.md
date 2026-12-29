@@ -3,6 +3,20 @@
 Format : une section par version, la plus récente en haut. Chaque ajout de fonction ou de KPI
 complète la section « Non publié » ; elle prend un numéro de version au moment de la fusion.
 
+## 0.17.2 — 2026-12-29
+
+### Modifié
+- `tev_bayes` : l'ordre de `levels` est vérifié sur les données. Des niveaux saisis dans le désordre (ex. cluster
+  avant sculpture) sont remis du plus fin au plus large (plus de valeurs distinctes = plus fin), avec un
+  avertissement ; avant, le niveau large était pris pour le plus fin, et le contrôle du recul comparait chaque
+  niveau au mauvais voisin. Deux niveaux qui ne s'emboîtent pas (une sculpture répartie sur plusieurs clusters)
+  sont signalés.
+
+### Corrigé
+- `tev_bayes`, rien de projeté (aucun niveau n'a assez de retours, de recul et de précision) : message clair
+  (« Aucune projection… », avec les pistes) au lieu de « niveau habituel (— ppM …) », et le graphe affiche ce
+  message au lieu d'axes vides.
+
 ## 0.17.1 — 2026-12-29
 
 ### Modifié

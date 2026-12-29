@@ -430,3 +430,31 @@ def test_convention_d_age_de_la_tev(q_niv):
     assert len(c["median"]) >= 13 and c["median"][0] > 0          # âge 0 : ses propres retours, pas 0
     m = t[t["status"] == "mûre"].iloc[0]
     assert c["median"][12] == pytest.approx(m["projected_ppm"], rel=1e-6)   # valeur à l'horizon = point à l'âge 12
+
+
+def test_niveaux_remis_dans_l_ordre_et_emboitement(q_niv):
+    """levels saisis dans le désordre : remis du plus fin au plus large, même résultat, avec un avertissement."""
+    bon = q_niv.tev_bayes(by="reference", ref_quarter="2026Q4", levels=["SCULPTURE_C", "CLUSTER_RESULT"])
+    inv = q_niv.tev_bayes(by="reference", ref_quarter="2026Q4", levels=["CLUSTER_RESULT", "SCULPTURE_C"])
+    assert inv.params["levels"] == ["SCULPTURE_C", "CLUSTER_RESULT"]
+    assert any("remis du plus fin au plus large" in w for w in inv.warnings)
+    assert not any("remis" in w for w in bon.warnings)
+    assert inv.table["level"].tolist() == bon.table["level"].tolist()
+
+
+def test_niveaux_non_emboites():
+    d = _jeu_niveaux().tables
+    r, p = d["returns"].copy(), d["production"].copy()
+    # A1 et B1 passent dans le cluster K2 : la sculpture de A1 est à cheval sur K1 et K2
+    for t in (r, p):
+        t.loc[t["reference"].isin(["A1", "B1"]), "CLUSTER_RESULT"] = "K2"
+    res = QualityKPI(returns=r, production=p).tev_bayes(by="reference", ref_quarter="2026Q4",
+                                                        levels=["SCULPTURE_C", "CLUSTER_RESULT"])
+    assert any("n'est pas inclus dans" in w for w in res.warnings)
+
+
+def test_rien_de_projete_message_clair(q_niv):
+    res = q_niv.tev_bayes(by="reference", ref_quarter="2026Q4", min_returns=10**9)
+    assert res.meta["headline"].startswith("Aucune projection") and "ppM" not in res.meta["headline"]
+    d = res.to_plotly_dict()
+    assert not d["data"] and "Aucune projection" in d["layout"]["annotations"][0]["text"]
