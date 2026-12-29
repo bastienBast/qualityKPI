@@ -227,8 +227,13 @@ def _mcmc_cohorte(c: Cohorte, horizon, weib, prior, confidence, draws, tune, cha
                 "niveau le plus fin qui a assez de recul, de retours et de précision (CAI → sculpture → cluster → "
                 "ensemble, réglable) ; le niveau de retours reste propre à chaque CAI. Méthode rapide par défaut "
                 "(Bayes empirique, sans MCMC) ; méthode MCMC (TEVModel de bibeye) au choix, avec repli automatique.",
-    requires=("returns", "production"), category=CATEGORY,
+    requires=("returns",), optional=("production", "sales"), category=CATEGORY,
     params={
+        "exposure": {"type": "string", "enum": ["production", "sales"], "default": "production",
+                     "description": "Volumes des cohortes : production (défaut, cohorte = mois de fabrication) ou "
+                                    "ventes (cohorte = mois de vente, comme la TEV). Avec un filtre de pays ou "
+                                    "de zone, seules les ventes sont filtrées : la production reste celle de "
+                                    "toutes les zones et le ppM est alors sous-estimé."},
         "by": {"type": ["string", "array", "null"], "default": None,
                "description": "Groupe projeté (niveau le plus fin), ex. CAI. Défaut : tout le périmètre d'un bloc."},
         "target": {"type": ["string", "number", "array", "null"], "default": None,
@@ -236,6 +241,13 @@ def _mcmc_cohorte(c: Cohorte, horizon, weib, prior, confidence, draws, tune, cha
                                   "projetés (calcul plus court) mais servent aux niveaux du dessus (sculpture, "
                                   "cluster) : charger le périmètre de la sculpture ou du cluster, pas seulement le "
                                   "CAI. Plusieurs colonnes dans by : « valeur1 / valeur2 »."},
+        "law_level": {"type": ["string", "null"], "default": None,
+                      "description": "Niveau de la loi de délai imposé (ex. SCULPTURE_C, un des levels, ou "
+                                     "« ensemble ») : les niveaux plus fins (dont by, ex. le CAI) ne sont pas "
+                                     "testés. S'il ne remplit pas lui-même les conditions, la cascade remonte au "
+                                     "niveau du dessus (avertissement). Seul le taux de retours p reste propre "
+                                     "à chaque groupe. Défaut (vide) : automatique, le niveau le plus fin qui "
+                                     "remplit les conditions."},
         "levels": {"type": ["array", "null"], "default": NIVEAUX_DEFAUT,
                    "description": "Niveaux supérieurs pour la loi de délai, du plus fin au plus large, après "
                                   "« by » et avant l'ensemble des données. Défaut : sculpture puis cluster "
@@ -295,8 +307,8 @@ def _mcmc_cohorte(c: Cohorte, horizon, weib, prior, confidence, draws, tune, cha
         "as_of": AS_OF,
     },
 )
-def tev_bayes(returns, production, by=None, target=None, levels=None, unit="Q", horizon=20, future_periods=None,
-              future_production=None, improvement=None, method="rapide", confidence=0.95, min_returns=10, recul_min=0.5, precision_max=0.2, dispersion_min=0.3, band_min=0.1,
+def tev_bayes(returns, production=None, by=None, target=None, levels=None, law_level=None, unit="Q", horizon=20, future_periods=None,
+              future_production=None, improvement=None, exposure="production", sales=None, method="rapide", confidence=0.95, min_returns=10, recul_min=0.5, precision_max=0.2, dispersion_min=0.3, band_min=0.1,
               mcmc_maturity_min=0.5, draws=1000, tune=1000, chains=4, seed=0, ref_quarter=None,
               as_of=None) -> KPIResult:
     """Projection TEV bayésienne : quel ppM chaque cohorte de fabrication atteindra-t-elle à ``horizon`` ?
@@ -325,6 +337,10 @@ def tev_bayes(returns, production, by=None, target=None, levels=None, unit="Q", 
            le niveau est refusé, quel que soit le seuil de volume).
 
         L'ensemble doit au moins remplir les conditions 2 et 3 ; sinon, pas de projection (signalé). Colonnes
+        ``law_level`` impose un niveau (ex. ``law_level="SCULPTURE_C"``) : les niveaux plus fins, ``by``
+        compris, ne sont pas testés (« écarté (niveau imposé) » dans ``level_choice``) ; si le niveau imposé ne
+        remplit pas les conditions, le premier niveau du dessus qui les remplit est pris, avec un avertissement.
+
         ``level`` / ``level_value`` : niveau retenu ; ``t90`` : son âge de maturité ; ``level_choice`` : détail
         des conditions, niveau par niveau. Exemple : un CAI premier de sa sculpture, avec 3 trimestres de recul,
         prend la forme de son cluster et garde son propre niveau de retours.
@@ -386,7 +402,11 @@ def tev_bayes(returns, production, by=None, target=None, levels=None, unit="Q", 
 
     Entrées
         - ``returns`` : ``return_date``, ``prod_date``, ``quantity`` (+ colonnes de ``by``).
-        - ``production`` : ``prod_date``, ``quantity`` (+ colonnes de ``by``).
+        - ``production`` : ``prod_date``, ``quantity`` (+ colonnes de ``by``) ; ou, avec ``exposure="sales"``,
+          ``sales`` : ``period`` (mois de vente), ``quantity`` (+ colonnes de ``by``). Les ventes sont un
+          substitut de la production : la cohorte est le mois de vente, l'âge des retours reste compté depuis la
+          fabrication (comme la TEV). La colonne ``production`` du résultat porte alors les ventes de la cohorte,
+          et ``future_production`` les ventes à venir.
         - Colonnes des ``levels`` dans l'une des deux tables (correspondance groupe → niveau).
 
     Sortie (``table``, une ligne par groupe × cohorte)
@@ -416,10 +436,15 @@ def tev_bayes(returns, production, by=None, target=None, levels=None, unit="Q", 
     auto = isinstance(horizon, str)
     if auto and horizon.strip().lower() != "auto":
         raise ValueError("tev_bayes : horizon doit être un entier ou \"auto\".")
+    if exposure not in ("production", "sales"):
+        raise ValueError("tev_bayes : exposure doit valoir 'production' ou 'sales'.")
+    volumes = production if exposure == "production" else sales
+    if volumes is None:
+        raise ValueError(f"tev_bayes : la table '{exposure}' est nécessaire avec exposure='{exposure}'.")
     by = as_list(by)
     for c in by:
-        if c not in returns.columns or c not in production.columns:
-            raise KeyError(f"tev_bayes : colonne '{c}' absente de returns ou de production.")
+        if c not in returns.columns or c not in volumes.columns:
+            raise KeyError(f"tev_bayes : colonne '{c}' absente de returns ou de {exposure}.")
     levels = NIVEAUX_DEFAUT if levels is None else as_list(levels)
     ref = _resolve_ref(ref_quarter, returns["return_date"], as_of=as_of)
     ref_idx = indice_reference(ref, unit)
@@ -440,7 +465,7 @@ def tev_bayes(returns, production, by=None, target=None, levels=None, unit="Q", 
                         f"retours jusqu'à fin {ref.year - 1}.")
 
     # ------------------------------------------------------------------ triangle par groupe le plus fin
-    exp, _ = _exposure_frame("production", None, production, "tev_bayes")
+    exp, _ = _exposure_frame(exposure, sales, production, "tev_bayes")   # cohorte = mois de fabrication ou de vente
     exp = exp.assign(_c=_index(exp["_date"], unit))
     vol = exp[exp["_c"] <= ref_idx].groupby(by + ["_c"])["_qty"].sum()
     vol = vol[vol > 0]
@@ -484,12 +509,25 @@ def tev_bayes(returns, production, by=None, target=None, levels=None, unit="Q", 
     niveaux_actifs, correspondances = [], {}
     if by:
         for niv in levels:
-            m = _correspondance(by, niv, returns, production)
+            m = _correspondance(by, niv, returns, volumes)
             if m:
                 niveaux_actifs.append(niv)
                 correspondances[niv] = m
             else:
                 warnings.append(f"Niveau « {niv} » absent des données : ignoré pour la loi de délai.")
+    if isinstance(law_level, str) and law_level.strip().lower() in ("", "auto", "automatique"):
+        law_level = None
+    if law_level is not None:
+        if law_level in by or law_level == nom_fin:
+            law_level = None                                 # le groupe projeté lui-même : cascade normale
+        elif law_level != ENSEMBLE and law_level not in niveaux_actifs:
+            if law_level in levels:
+                raise ValueError(f"tev_bayes : law_level « {law_level} » absent des données.")
+            raise ValueError(f"tev_bayes : law_level doit être un des niveaux du dessus "
+                             f"({', '.join(niveaux_actifs + [ENSEMBLE]) or ENSEMBLE}) ; « {law_level} » n'en est pas un.")
+        elif not by:
+            warnings.append(f"law_level = {law_level} ignoré : by est vide, il n'y a pas de cascade.")
+            law_level = None
     noeuds: dict[tuple, list[Cohorte]] = {}
 
     def cohortes_noeud(niv, val):
@@ -523,6 +561,11 @@ def tev_bayes(returns, production, by=None, target=None, levels=None, unit="Q", 
         chaine = [(nom_fin, g)] + [(n, correspondances[n][g]) for n in niveaux_actifs if g in correspondances[n]]
         if by:
             chaine.append((ENSEMBLE, ENSEMBLE))
+        ecartes = []
+        if law_level is not None:                            # niveau imposé : les plus fins ne sont pas testés
+            i_impose = next((i for i, (n, _) in enumerate(chaine) if n == law_level), None)
+            if i_impose is not None:
+                ecartes, chaine = chaine[:i_impose], chaine[i_impose:]
         retenu, journal = None, []
         for niv, val in reversed(chaine):
             a = ajustement(niv, val)
@@ -546,6 +589,10 @@ def tev_bayes(returns, production, by=None, target=None, levels=None, unit="Q", 
                 retenu = (niv, val, a)
                 journal.append(f"{nom} : retenu (T90 {a['t90']:.1f} {nom_unite} à ± {a['incertitude'] * 100:.0f} %, "
                                f"recul {a['recul']}, {a['retours']:.0f} retours)")
+        for niv, val in reversed(ecartes):
+            nom = niv if niv in (ENSEMBLE, "périmètre") else \
+                f"{niv} {' / '.join(map(str, val)) if isinstance(val, tuple) else val}"
+            journal.append(f"{nom} : écarté (niveau imposé : {law_level})")
         return retenu, " ; ".join(journal)
 
     # ------------------------------------------------------------------ périodes à venir
@@ -590,6 +637,9 @@ def tev_bayes(returns, production, by=None, target=None, levels=None, unit="Q", 
             continue                                         # sert seulement aux niveaux du dessus
         etiquette = " / ".join(str(x) for x in g) if g else "périmètre"
         retenu, journal = choisir(g)
+        if law_level is not None and retenu is not None and retenu[0] != law_level:
+            warnings.append(f"{etiquette} : niveau imposé {law_level} refusé (conditions non remplies), loi de "
+                            f"délai prise au niveau du dessus ({retenu[0]}). Détail dans level_choice.")
         if retenu is None:
             warnings.append(f"{etiquette} : projection impossible (aucun niveau n'a assez de retours et de "
                             f"précision pour la loi de délai).")
@@ -892,7 +942,7 @@ def tev_bayes(returns, production, by=None, target=None, levels=None, unit="Q", 
     return KPIResult(
         "tev_bayes", t, float(len(above)), "cohorte(s) au-dessus du niveau habituel",
         f"Cohortes en dérive — TEV bayésienne {h_txt}", "",
-        dict(by=by or None, target=target, levels=niveaux_actifs or None, unit=unit, horizon=horizon, method=method,
+        dict(by=by or None, target=target, levels=niveaux_actifs or None, law_level=law_level, exposure=exposure, unit=unit, horizon=horizon, method=method,
              confidence=confidence, min_returns=min_returns, recul_min=recul_min, precision_max=precision_max,
              dispersion_min=dispersion_min, band_min=band_min, mcmc_maturity_min=mcmc_maturity_min,
              future_periods=future_periods, future_production=future_production, improvement=improvement,

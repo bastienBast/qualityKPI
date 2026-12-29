@@ -351,3 +351,46 @@ def test_noms_de_colonnes_de_l_utilisateur(q_niv):
     assert len(res.to_plotly_dict(group="A2", view="year")["data"]) > 5
     from qualikpi.presentation import tev_bayes_tableaux
     assert tev_bayes_tableaux(res)["par_annee"].columns[0] == "CAI"
+
+
+def test_niveau_de_loi_impose(q_niv):
+    """law_level : le CAI n'est pas testé, la loi vient du niveau imposé ; p reste celui du CAI."""
+    auto = q_niv.tev_bayes(by="reference", ref_quarter="2026Q4").table
+    res = q_niv.tev_bayes(by="reference", ref_quarter="2026Q4", law_level="CLUSTER_RESULT")
+    t = res.table
+    assert (t["level"] == "CLUSTER_RESULT").all() and res.params["law_level"] == "CLUSTER_RESULT"
+    a1 = t[t["reference"] != "B1"]["level_choice"].iloc[0]
+    assert "écarté (niveau imposé : CLUSTER_RESULT)" in a1 and "reference" in a1
+    # le niveau de retours reste propre à chaque CAI : B1 toujours au-dessus des A
+    assert t[t["reference"] == "B1"]["projected_ppm"].median() > 1.4 * t[t["reference"] != "B1"]["projected_ppm"].median()
+    assert not (auto["level"] == "CLUSTER_RESULT").all()
+    # niveau imposé refusé (S2 manque de recul pour B1) : remontée au cluster, avec un avertissement
+    r2 = q_niv.tev_bayes(by="reference", ref_quarter="2026Q4", law_level="SCULPTURE_C")
+    b1 = r2.table[r2.table["reference"] == "B1"]
+    assert (b1["level"] == "CLUSTER_RESULT").all() and any("niveau imposé SCULPTURE_C refusé" in w for w in r2.warnings)
+    # automatique et by lui-même : cascade normale
+    for v in (None, "auto", "reference"):
+        assert (q_niv.tev_bayes(by="reference", ref_quarter="2026Q4", law_level=v).table["level"]
+                .tolist() == auto["level"].tolist())
+    with pytest.raises(ValueError):
+        q_niv.tev_bayes(by="reference", ref_quarter="2026Q4", law_level="PAYS")
+
+
+def test_exposition_ventes():
+    """exposure="sales" : mêmes calculs avec les ventes comme volumes (ici égales à la production)."""
+    d = _jeu_niveaux().tables
+    p = d["production"]
+    ventes = p.assign(period=p["prod_date"]).drop(columns="prod_date")
+    q = QualityKPI(returns=d["returns"], production=p, sales=ventes)
+    a = q.tev_bayes(by="reference", ref_quarter="2026Q4").table
+    b_res = q.tev_bayes(by="reference", ref_quarter="2026Q4", exposure="sales")
+    b = b_res.table
+    assert b_res.params["exposure"] == "sales"
+    assert a["projected_ppm"].round(6).tolist() == b["projected_ppm"].round(6).tolist()
+    assert a["level"].tolist() == b["level"].tolist()
+    # ventes seules : le KPI tourne sans la production
+    seules = QualityKPI(returns=d["returns"], sales=ventes)
+    assert "tev_bayes" in seules.available
+    assert not seules.tev_bayes(by="reference", ref_quarter="2026Q4", exposure="sales").table.empty
+    with pytest.raises(ValueError):
+        seules.tev_bayes(by="reference", ref_quarter="2026Q4")       # production demandée, absente

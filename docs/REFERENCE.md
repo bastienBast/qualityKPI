@@ -233,7 +233,7 @@ Exemple :
 | [`influential_strata`](#influential_strata) | returns | — | Dive-in — strates influentes de reference D004 (strates) |
 | [`criteria_correlation`](#criteria_correlation) | returns | — | Dive-in — corrélations entre critères (groupes) |
 | [`returns_flow`](#returns_flow) | returns | — | Dive-in — parcours des retours de reference D004 (%) |
-| [`tev_bayes`](#tev_bayes) | returns, production | — | Cohortes en dérive — TEV bayésienne à 20 trimestres (cohorte(s) au-dessus du niveau habituel) |
+| [`tev_bayes`](#tev_bayes) | returns | production, sales | Cohortes en dérive — TEV bayésienne à 20 trimestres (cohorte(s) au-dessus du niveau habituel) |
 | [`cgl_completion`](#cgl_completion) | returns, cgl_production | — | Remplissage des codes CGL / MACRO (% exploitables) |
 | [`cgl_production_check`](#cgl_production_check) | cgl_production, production | — | PROD_CGL comparée à F_PRODUCTION (%) |
 | [`cgl_materials`](#cgl_materials) | returns, cgl_production, cgl_components | — | ppM par matière et composant — 12 mois à fin 2026Q3 (matières) |
@@ -3801,14 +3801,16 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 
 **Projection TEV bayésienne (retours encore à venir)** : Projette le ppM cumulé de chaque cohorte de fabrication à un âge donné (ou à maturité) avec le modèle TEV bayésien : proportion de pneus qui reviendront × délai de retour Weibull, censure des pneus pas encore revenus, intervalle de confiance. La forme de la courbe des délais vient du niveau le plus fin qui a assez de recul, de retours et de précision (CAI → sculpture → cluster → ensemble, réglable) ; le niveau de retours reste propre à chaque CAI. Méthode rapide par défaut (Bayes empirique, sans MCMC) ; méthode MCMC (TEVModel de bibeye) au choix, avec repli automatique.
 
-- Tables requises : `returns, production`
+- Tables requises : `returns` ; optionnelles : `production, sales`
 
 **Paramètres**
 
 | Paramètre | Type | Défaut | Description |
 |---|---|---|---|
+| `exposure` | string | production | Volumes des cohortes : production (défaut, cohorte = mois de fabrication) ou ventes (cohorte = mois de vente, comme la TEV). Avec un filtre de pays ou de zone, seules les ventes sont filtrées : la production reste celle de toutes les zones et le ppM est alors sous-estimé. |
 | `by` | string / array / null | None | Groupe projeté (niveau le plus fin), ex. CAI. Défaut : tout le périmètre d'un bloc. |
 | `target` | string / number / array / null | None | Groupe(s) de by à projeter, ex. un CAI. Les autres groupes chargés ne sont pas projetés (calcul plus court) mais servent aux niveaux du dessus (sculpture, cluster) : charger le périmètre de la sculpture ou du cluster, pas seulement le CAI. Plusieurs colonnes dans by : « valeur1 / valeur2 ». |
+| `law_level` | string / null | None | Niveau de la loi de délai imposé (ex. SCULPTURE_C, un des levels, ou « ensemble ») : les niveaux plus fins (dont by, ex. le CAI) ne sont pas testés. S'il ne remplit pas lui-même les conditions, la cascade remonte au niveau du dessus (avertissement). Seul le taux de retours p reste propre à chaque groupe. Défaut (vide) : automatique, le niveau le plus fin qui remplit les conditions. |
 | `levels` | array / null | ['SCULPTURE_C', 'CLUSTER_RESULT'] | Niveaux supérieurs pour la loi de délai, du plus fin au plus large, après « by » et avant l'ensemble des données. Défaut : sculpture puis cluster (SCULPTURE_C, CLUSTER_RESULT) ; ex. ["SCULPTURE_C", "PCP"]. Un niveau absent des données est ignoré (avertissement). |
 | `unit` | string | Q | Unité des cohortes et des âges : trimestre (Q), mois (M) ou année (A : toutes les fabrications d'une année forment une cohorte ; année de référence entamée exclue). |
 | `horizon` | integer / string | 20 | Âge projeté, dans l'unité choisie, ou "auto" : âge de maturité (T90, âge auquel 90 % des retours sont arrivés) de la loi de délai retenue. |
@@ -3890,6 +3892,8 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
     "by": null,
     "target": null,
     "levels": null,
+    "law_level": null,
+    "exposure": "production",
     "unit": "Q",
     "horizon": 20,
     "method": "rapide",

@@ -3,6 +3,19 @@
 Format : une section par version, la plus récente en haut. Chaque ajout de fonction ou de KPI
 complète la section « Non publié » ; elle prend un numéro de version au moment de la fusion.
 
+## 0.15.1 — 2026-12-29
+
+### Ajouté
+- `tev_bayes` : paramètre `law_level`, niveau de la loi de délai imposé (ex. `law_level="SCULPTURE_C"`, un des
+  `levels`, ou `"ensemble"`). Les niveaux plus fins, `by` compris (le CAI), ne sont pas testés : `level_choice`
+  les note « écarté (niveau imposé) ». Si le niveau imposé ne remplit pas les conditions (recul, volume,
+  précision), la cascade remonte au niveau du dessus, avec un avertissement. Le taux de retours `p` reste propre
+  à chaque groupe. Vide ou `"auto"` : cascade automatique, comme avant.
+- `tev_bayes` : paramètre `exposure` (`"production"` par défaut, ou `"sales"`, comme la TEV). Avec les ventes, la
+  cohorte est le mois de vente et l'âge reste compté depuis la fabrication ; utile quand un filtre de pays ou de
+  zone ne s'applique qu'aux ventes (la production, sans pays, sous-estimerait le ppM). La production n'est plus
+  obligatoire : `tev_bayes` tourne avec les ventes seules.
+
 ## 0.15.0 — 2026-12-28
 
 ### Ajouté
