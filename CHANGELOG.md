@@ -3,6 +3,13 @@
 Format : une section par version, la plus récente en haut. Chaque ajout de fonction ou de KPI
 complète la section « Non publié » ; elle prend un numéro de version au moment de la fusion.
 
+## 0.17.3 — 2026-12-29
+
+### Corrigé
+- `tev_bayes`, graphe : une cohorte ou une année sans rien d'observé (cohorte à venir, année encore incomplète en
+  vue par année) n'avait pas d'entrée de légende, portée par la trace « observé » restée vide. L'entrée passe
+  alors sur la projection (tirets ou pointillés).
+
 ## 0.17.2 — 2026-12-29
 
 ### Modifié

@@ -477,12 +477,13 @@ def tev_bayes_courbes(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
         traces.append({"type": "scatter", "mode": "lines", "x": ages[hp:] + ages[hp:][::-1],
                        "y": hi[hp:] + lo[hp:][::-1], "fill": "toself", "fillcolor": _rgba(col, 0.13),
                        "line": {"width": 0}, "hoverinfo": "skip", "legendgroup": c["cohort"], "showlegend": False})
-        traces.append({"type": "scatter", "mode": "lines+markers", "x": ages[: h + 1], "y": med[: h + 1],
-                       "name": c["cohort"], "legendgroup": c["cohort"],
-                       "line": {"color": col, "width": 2.5}, "marker": {"size": 4, "color": col},
+        rien_vu = h < 0           # rien d'observé (année incomplète, cohorte à venir) : la légende va à la projection,
+        traces.append({"type": "scatter", "mode": "lines+markers", "x": ages[: h + 1], "y": med[: h + 1],   # une
+                       "name": c["cohort"], "legendgroup": c["cohort"], "showlegend": not rien_vu,  # trace vide
+                       "line": {"color": col, "width": 2.5}, "marker": {"size": 4, "color": col},  # n'en a pas
                        "hovertemplate": c["cohort"] + "<br>âge %{x}<br>%{y:.0f} ppM (observé)<extra></extra>"})
         traces.append({"type": "scatter", "mode": "lines", "x": ages[hp:], "y": med[hp:], "name": c["cohort"],
-                       "legendgroup": c["cohort"], "showlegend": False,
+                       "legendgroup": c["cohort"], "showlegend": rien_vu,
                        "line": {"color": col, "width": 2, "dash": tiret},
                        "customdata": [[a, b] for a, b in zip(lo[hp:], hi[hp:])],
                        "hovertemplate": c["cohort"] + "<br>âge %{x}<br>projeté %{y:.0f} ppM<br>intervalle " + str(pct)

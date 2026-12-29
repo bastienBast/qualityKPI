@@ -458,3 +458,17 @@ def test_rien_de_projete_message_clair(q_niv):
     assert res.meta["headline"].startswith("Aucune projection") and "ppM" not in res.meta["headline"]
     d = res.to_plotly_dict()
     assert not d["data"] and "Aucune projection" in d["layout"]["annotations"][0]["text"]
+
+
+@pytest.mark.parametrize("vue", [None, "year"])
+def test_legende_des_cohortes_projetees(q_niv, vue):
+    """Chaque cohorte mise en avant a son entrée de légende sur une trace qui a des points, même sans
+    observation (année incomplète, cohorte à venir)."""
+    res = q_niv.tev_bayes(by="reference", target="A1", ref_quarter="2026Q4", future_periods=4)
+    d = res.to_plotly_dict(**({"view": vue} if vue else {}))
+    legende = [t for t in d["data"] if t.get("showlegend", True) and t.get("legendgroup") not in ("contexte", None)
+               and t.get("name") not in ("niveau habituel",)]
+    groupes = {t["legendgroup"] for t in d["data"] if t.get("legendgroup") not in ("contexte", None)}
+    assert all(len(t["x"]) for t in legende)                       # pas d'entrée sur une trace vide
+    noms = {t["name"] for t in legende}
+    assert {g for g in groupes if g != "niveau habituel"} <= noms | {"niveau habituel"}
