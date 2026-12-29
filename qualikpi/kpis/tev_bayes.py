@@ -260,8 +260,10 @@ def _mcmc_cohorte(c: Cohorte, horizon, weib, prior, confidence, draws, tune, cha
                  "description": "Unité des cohortes et des âges : trimestre (Q), mois (M) ou année (A : toutes les "
                                 "fabrications d'une année forment une cohorte ; année de référence entamée exclue)."},
         "horizon": {"type": ["integer", "string"], "default": 20,
-                    "description": "Âge projeté, dans l'unité choisie, ou \"auto\" : âge de maturité (T90, âge "
-                                   "auquel 90 % des retours sont arrivés) de la loi de délai retenue."},
+                    "description": "Dernier âge compris dans la projection, dans l'unité choisie (comme la "
+                                   "maturité de la TEV : 20 = retours des âges 0 à 20), ou \"auto\" : âge de "
+                                   "maturité (T90, âge auquel 90 % des retours sont arrivés) de la loi de délai "
+                                   "retenue."},
         "future_periods": {"type": ["integer", "null"], "default": None,
                            "description": "Nombre de périodes à venir (dans l'unité) : retours attendus par période "
                                           "calendaire et, si renseigné, cohortes à fabriquer. Défaut : deux ans "
@@ -641,7 +643,7 @@ def tev_bayes(returns, production=None, by=None, target=None, levels=None, law_l
         for g in a_projeter:
             ret = choisir(g)[0]
             if ret is not None:
-                H_g = max(1, int(math.ceil(ret[2]["t90"]))) if auto else int(horizon)
+                H_g = max(1, int(math.ceil(ret[2]["t90"]))) if auto else int(horizon) + 1
                 total_suivi += sum(c.hindsight < H_g for c in groupes[g])
     else:
         total_suivi = sum(len(groupes[g]) for g in a_projeter)
@@ -668,7 +670,8 @@ def tev_bayes(returns, production=None, by=None, target=None, levels=None, law_l
             continue
         niv, val, a = retenu
         weib = a["weib"]
-        H = max(1, int(math.ceil(a["t90"]))) if auto else int(horizon)
+        # H : durée de vie en périodes (âges 0 à H − 1) ; horizon saisi = dernier âge compris, comme la TEV
+        H = max(1, int(math.ceil(a["t90"]))) if auto else int(horizon) + 1
         horizons[g] = H
         prior = prior_beta(cohortes, weib["shape"], weib["scale"], dispersion_min=dispersion_min)
         valeur_txt = "" if niv in (ENSEMBLE, "périmètre") else (
@@ -842,6 +845,19 @@ def tev_bayes(returns, production=None, by=None, target=None, levels=None, law_l
             annuel[f"projected_ppm{suf}"] = np.where(annuel["production"] > 0, annuel[f"projected_returns{suf}"]
                                                      / annuel["production"] * 1e6, np.nan)
 
+    # ---- convention d'âge de la TEV en sortie : le point à l'âge a compte les retours des âges 0 à a inclus,
+    #      l'horizon est le dernier âge compris (durée H ↔ horizon H − 1)
+    for d in lignes:
+        if d.get("horizon") is not None:
+            d["horizon"] = d["horizon"] - 1
+    for d in courbes + courbes_annee:
+        d["horizon"] = d["horizon"] - 1
+        for k in ("median", "lower", "upper"):
+            d[k] = d[k][1:]
+    horizons = {g: h - 1 for g, h in horizons.items()}
+    if len(annuel):
+        annuel["horizon"] = annuel["horizon"] - 1
+
     periodes = [ref_idx + k for k in range(1, n_futur + 1)]
     lignes_cal = []
     cles_cal = list(calendrier_g.items())
@@ -921,7 +937,7 @@ def tev_bayes(returns, production=None, by=None, target=None, levels=None, law_l
     niveaux_utilises = (projetes.drop_duplicates(by)["level"].value_counts().to_dict()
                         if by and len(projetes) else {})
     pct = int(round(confidence * 100))
-    h_txt = "à maturité (T90)" if auto else f"à {horizon} {nom_unite}"
+    h_txt = "à maturité (T90)" if auto else f"à l'âge {horizon} ({nom_unite})"
     if len(above):
         lst = ", ".join(f"{' / '.join(str(x) for x in row[:-2])} {row[-2]} ({fr(row[-1], 0)} ppM)".strip()
                         for row in above[by + ["cohort", "projected_ppm"]].head(4).itertuples(index=False))

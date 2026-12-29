@@ -199,7 +199,7 @@ délai de retour Weibull ; les pneus pas encore revenus sont censurés. Le KPI `
 `chain_ladder`, `maturity_projection` et `tev(projection=True)`, qui restent inchangés.
 
 ```python
-res = q.tev_bayes(by="CAI")                                   # rapide (défaut), sans PyMC, horizon 20 trimestres
+res = q.tev_bayes(by="CAI")                                   # rapide (défaut), sans PyMC, jusqu'à l'âge 20 trimestres (comme la TEV)
 res = q.tev_bayes(by="CAI", unit="M", horizon="auto")         # en mois, jusqu'à la maturité du dommage (T90)
 res = q.tev_bayes(by="CAI", levels=["SCULPTURE_C", "PCP"])    # 3e niveau PCP au lieu du cluster
 res = q.tev_bayes(by="CAI", method="mcmc")                    # MCMC : pip install qualikpi[bayes]

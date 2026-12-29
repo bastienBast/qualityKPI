@@ -14,9 +14,8 @@ projection bayésienne et un tableau cohorte par cohorte, pour juger les deux m�
 KPI pris en charge : ``tev`` (avec ``projection=True``, comparaison par année de fabrication), ``chain_ladder``
 et ``maturity_projection`` (par trimestre de fabrication).
 
-Conventions d'âge : ``tev_bayes`` projette à l'horizon H = retours des âges 0 à H − 1 (H trimestres de vie). La
-TEV projette jusqu'à l'âge h inclus : H = h + 1. ``chain_ladder`` (âges 0 à horizon − 1) et
-``maturity_projection`` (``maturity_quarters`` trimestres) : H = horizon.
+Conventions d'âge : ``tev_bayes`` et la TEV projettent jusqu'à l'âge ``horizon`` inclus. ``chain_ladder`` compte
+les âges 0 à ``horizon`` − 1 et ``maturity_projection`` ``maturity_quarters`` trimestres de vie : horizon − 1.
 
 Méthode rapide (Bayes empirique) seulement : quelques secondes. Par défaut, la loi de délai est apprise sur le
 périmètre de la projection actuelle (comparaison stricte). ``by`` / ``target`` / ``levels`` / ``law_level``
@@ -46,13 +45,13 @@ def _reglages(result: KPIResult) -> dict:
     """Paramètres de ``tev_bayes`` qui reproduisent les conditions de la projection actuelle."""
     p, m = result.params, result.meta
     if result.name == "tev":
-        horizon = int(m["maturity_quarters"]) + 1
+        horizon = int(m["maturity_quarters"])                # âge h inclus, même convention
         reglages = {"exposure": p.get("exposure", "sales"), "ref_quarter": p.get("ref_quarter")}
     elif result.name == "chain_ladder":
-        horizon = int(p.get("horizon", 12))
+        horizon = int(p.get("horizon", 12)) - 1               # âges 0 à horizon − 1
         reglages = {"exposure": p.get("exposure", "production"), "ref_quarter": p.get("ref_quarter")}
     else:                                                     # maturity_projection
-        horizon = int(m.get("maturity_quarters") or p.get("maturity_quarters") or 12)
+        horizon = int(m.get("maturity_quarters") or p.get("maturity_quarters") or 12) - 1   # trimestres de vie
         reglages = {"exposure": "production", "as_of": p.get("as_of")}
         if p.get("by"):
             reglages["by"] = p["by"]
@@ -151,8 +150,8 @@ def comparer_bayes(result: KPIResult, q, by=None, target=None, levels=None, law_
     lo_c, hi_c = table["current_lower"].astype(float), table["current_upper"].astype(float)
     table["disjoint"] = ((table["bayes_lower"] > hi_c) | (table["bayes_upper"] < lo_c)).fillna(False)
     table = table[[c for c in cles if c != "cohort"] + [c for c in COLONNES if c in table.columns]]
-    notes = [f"Mêmes données, même dénominateur ({reglages.get('exposure')}), horizon {reglages['horizon']} "
-             f"trimestres de vie, intervalles à {int(NIVEAU * 100)} %."]
+    notes = [f"Mêmes données, même dénominateur ({reglages.get('exposure')}), jusqu'à l'âge "
+             f"{reglages['horizon']} (trimestres), intervalles à {int(NIVEAU * 100)} %."]
     if result.name == "maturity_projection":
         notes.append("La projection actuelle (Weibull unique) n'a pas d'intervalle : seule la valeur centrale se "
                      "compare.")

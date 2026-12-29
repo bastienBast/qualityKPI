@@ -449,8 +449,10 @@ def tev_bayes_courbes(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
         if r is None:
             continue
         med, lo, hi = c["median"], c["lower"], c["upper"]
-        h = min(int(r.age_observed), len(med) - 1)
+        # dernier âge observé (age_observed = nombre d'âges vus) ; -1 : rien d'observé, tout est projeté
+        h = min(int(r.age_observed) - 1, len(med) - 1)
         ages = list(range(len(med)))
+        hp = max(h, 0)                                   # début de la projection
         if r.status not in en_cours or c["cohort"] not in noms_avant:   # contexte : trait fin gris
             projete = r.status in en_cours
             traces.append({"type": "scatter", "mode": "lines", "x": ages, "y": med, "name": c["cohort"],
@@ -461,17 +463,17 @@ def tev_bayes_courbes(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
             continue
         col = RED if bool(r.above_reference) else couleurs[c["cohort"]]
         tiret = "dash" if r.status == "à venir" else "dot"
-        traces.append({"type": "scatter", "mode": "lines", "x": ages[h:] + ages[h:][::-1],
-                       "y": hi[h:] + lo[h:][::-1], "fill": "toself", "fillcolor": _rgba(col, 0.13),
+        traces.append({"type": "scatter", "mode": "lines", "x": ages[hp:] + ages[hp:][::-1],
+                       "y": hi[hp:] + lo[hp:][::-1], "fill": "toself", "fillcolor": _rgba(col, 0.13),
                        "line": {"width": 0}, "hoverinfo": "skip", "legendgroup": c["cohort"], "showlegend": False})
         traces.append({"type": "scatter", "mode": "lines+markers", "x": ages[: h + 1], "y": med[: h + 1],
                        "name": c["cohort"], "legendgroup": c["cohort"],
                        "line": {"color": col, "width": 2.5}, "marker": {"size": 4, "color": col},
                        "hovertemplate": c["cohort"] + "<br>âge %{x}<br>%{y:.0f} ppM (observé)<extra></extra>"})
-        traces.append({"type": "scatter", "mode": "lines", "x": ages[h:], "y": med[h:], "name": c["cohort"],
+        traces.append({"type": "scatter", "mode": "lines", "x": ages[hp:], "y": med[hp:], "name": c["cohort"],
                        "legendgroup": c["cohort"], "showlegend": False,
                        "line": {"color": col, "width": 2, "dash": tiret},
-                       "customdata": [[a, b] for a, b in zip(lo[h:], hi[h:])],
+                       "customdata": [[a, b] for a, b in zip(lo[hp:], hi[hp:])],
                        "hovertemplate": c["cohort"] + "<br>âge %{x}<br>projeté %{y:.0f} ppM<br>intervalle " + str(pct)
                                         + " % : %{customdata[0]:.0f} – %{customdata[1]:.0f}<extra></extra>"})
         annotations.append({"x": ages[-1], "y": med[-1], "xref": "x", "yref": "y", "showarrow": False,
@@ -520,7 +522,7 @@ def tev_bayes_figure(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
     ref = spec.get("reference_ppm")
     horizon = spec.get("horizon", 20)
     unite = _UNITES_TEV.get(spec.get("unit", "Q"), "trimestres")
-    a_horizon = "à maturité (T90)" if horizon == "auto" else f"à {horizon} {unite}"
+    a_horizon = "à maturité (T90)" if horizon == "auto" else f"à l'âge {horizon} ({unite})"
     pct = int(round(float(spec.get("confidence", 0.95)) * 100))
     by = [c for c in (spec.get("by") or []) if c in df.columns]
     df = df[df["projected_ppm"].notna()]

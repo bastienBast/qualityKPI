@@ -3,6 +3,17 @@
 Format : une section par version, la plus récente en haut. Chaque ajout de fonction ou de KPI
 complète la section « Non publié » ; elle prend un numéro de version au moment de la fusion.
 
+## 0.17.0 — 2026-12-29
+
+### Modifié (à noter)
+- `tev_bayes` suit la **convention d'âge de la TEV** : le point à l'âge *a* compte les retours des âges 0 à *a*
+  inclus (avant : âges 0 à *a* − 1, la courbe partait de 0 et était décalée d'un trimestre vers la droite), et
+  `horizon` est le dernier âge compris, comme la maturité de la TEV. **Un même `horizon` projette donc un
+  trimestre de plus qu'avant** (20 = âges 0 à 20). `horizon="auto"` : dernier âge avant le T90 (même durée
+  qu'avant). Colonne `horizon`, courbes (`curves`, `year_curves`), résumé par année et libellés suivent.
+- `comparer_bayes` : horizons alignés sur la nouvelle convention ; les courbes bayésienne et TEV se superposent
+  (même valeur à l'âge 0 pour une année mûre).
+
 ## 0.16.0 — 2026-12-29
 
 ### Ajouté

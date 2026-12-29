@@ -25,7 +25,7 @@ def _commun(c, horizon):
 def test_tev(q):
     r = q.tev(projection=True)
     c = comparer_bayes(r, q)
-    t = _commun(c, r.meta["maturity_quarters"] + 1)                # TEV : jusqu'à l'âge h inclus
+    t = _commun(c, r.meta["maturity_quarters"])                    # même convention d'âge
     assert t["cohort"].tolist() == [str(d["cohort_year"]) for d in r.meta["projection"]]
     assert c["plot"] == {"view": "year"} and c["bayes"].params["exposure"] == r.params["exposure"]
     # même données, deux méthodes raisonnables : des écarts modérés sur ce jeu sans dérive
@@ -36,7 +36,7 @@ def test_tev(q):
 def test_chain_ladder(q):
     r = q.chain_ladder()
     c = comparer_bayes(r, q)
-    t = _commun(c, r.params["horizon"])
+    t = _commun(c, r.params["horizon"] - 1)                       # âges 0 à horizon − 1
     assert set(t["cohort"]) == set(r.table.loc[r.table["status"] != "mûre", "cohort"])
     recentes = t[t["status"] == "trop récente"]
     assert recentes["current_ppm"].isna().all()                  # la méthode actuelle ne projette pas…
@@ -47,7 +47,7 @@ def test_chain_ladder(q):
 def test_maturity_projection_par_groupe(q):
     r = q.maturity_projection(by="reference")
     c = comparer_bayes(r, q)
-    t = _commun(c, 12)
+    t = _commun(c, 11)                                            # 12 trimestres de vie
     assert "reference" in t.columns and t["current_lower"].isna().all()
     assert not np.isinf(t["gap_pct"].dropna()).any()             # projection actuelle à 0 : pas d'écart infini
     assert any("pas d'intervalle" in n for n in c["notes"])
@@ -57,3 +57,13 @@ def test_refus(q):
     assert not comparable(q.tev()) and comparable(q.tev(projection=True))
     with pytest.raises(ValueError):
         comparer_bayes(q.tev(), q)
+
+
+def test_courbes_superposables_a_la_tev(q):
+    """Même convention d'âge : à l'âge 0, la courbe bayésienne d'une année mûre vaut celle de la TEV."""
+    r = q.tev(projection=True)
+    c = comparer_bayes(r, q)
+    an = min(int(y) for y in r.table["cohort_year"].unique())
+    tev0 = r.table[(r.table["cohort_year"] == an) & (r.table["age"] == 0)]["cum_ppm"].iloc[0]
+    bay = next(d for d in c["bayes"].meta["year_curves"] if d["cohort"] == str(an))
+    assert bay["median"][0] == pytest.approx(tev0, rel=0.02)

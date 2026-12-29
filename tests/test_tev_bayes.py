@@ -235,7 +235,7 @@ def test_cai_recent_prend_la_loi_du_cluster(q_niv):
     # le niveau de retours reste celui du CAI : B1 (p = 0,8 %) au-dessus des A (0,4-0,5 %)
     assert b1["projected_ppm"].median() > 1.4 * t[t["reference"] != "B1"]["projected_ppm"].median()
     # et l'intervalle couvre la valeur vraie à 20 trimestres (0,8 % × F(20))
-    vrai = 0.008 * weibull_cdf(20, 10.0, 1.6) * 1e6
+    vrai = 0.008 * weibull_cdf(21, 10.0, 1.6) * 1e6                       # horizon 20 = âges 0 à 20
     assert ((b1["lower_ppm"] <= vrai * 1.15) & (b1["upper_ppm"] >= vrai * 0.85)).all()
 
 
@@ -255,7 +255,7 @@ def test_conditions_reglables(q_niv):
 def test_horizon_auto_et_texte(q_niv):
     res = q_niv.tev_bayes(by="reference", ref_quarter="2026Q4", horizon="auto")
     t = res.table
-    assert (t["horizon"] == np.ceil(t["t90"])).all() and "maturité" in res.label
+    assert (t["horizon"] == np.ceil(t["t90"]) - 1).all() and "maturité" in res.label   # dernier âge compris
     assert (q_niv.tev_bayes(by="reference", ref_quarter="2026Q4", horizon="12").table["horizon"] == 12).all()
     with pytest.raises(ValueError):
         q_niv.tev_bayes(horizon="bientôt")
@@ -419,3 +419,14 @@ def test_suivi_de_l_avancement(q_niv):
     signaler(1, 2, "hors suivi")                                  # sans suivi : sans effet
     with suivi(lambda *a: 1 / 0):                                  # une erreur du suivi ne casse pas le calcul
         q_niv.tev_bayes(by="reference", target="B1", ref_quarter="2026Q4")
+
+
+def test_convention_d_age_de_la_tev(q_niv):
+    """Comme la TEV : le point à l'âge a compte les retours des âges 0 à a ; horizon = dernier âge compris."""
+    res = q_niv.tev_bayes(by="reference", target="A1", ref_quarter="2026Q4", horizon=12)
+    t = res.table
+    assert (t["horizon"] == 12).all()
+    c = next(c for c in res.meta["curves"] if c["cohort"] == t.loc[t["status"] == "mûre", "cohort"].iloc[0])
+    assert len(c["median"]) >= 13 and c["median"][0] > 0          # âge 0 : ses propres retours, pas 0
+    m = t[t["status"] == "mûre"].iloc[0]
+    assert c["median"][12] == pytest.approx(m["projected_ppm"], rel=1e-6)   # valeur à l'horizon = point à l'âge 12

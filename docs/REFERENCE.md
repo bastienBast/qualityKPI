@@ -233,7 +233,7 @@ Exemple :
 | [`influential_strata`](#influential_strata) | returns | — | Dive-in — strates influentes de reference D004 (strates) |
 | [`criteria_correlation`](#criteria_correlation) | returns | — | Dive-in — corrélations entre critères (groupes) |
 | [`returns_flow`](#returns_flow) | returns | — | Dive-in — parcours des retours de reference D004 (%) |
-| [`tev_bayes`](#tev_bayes) | returns | production, sales | Cohortes en dérive — TEV bayésienne à 20 trimestres (cohorte(s) au-dessus du niveau habituel) |
+| [`tev_bayes`](#tev_bayes) | returns | production, sales | Cohortes en dérive — TEV bayésienne à l'âge 20 (trimestres) (cohorte(s) au-dessus du niveau habituel) |
 | [`cgl_completion`](#cgl_completion) | returns, cgl_production | — | Remplissage des codes CGL / MACRO (% exploitables) |
 | [`cgl_production_check`](#cgl_production_check) | cgl_production, production | — | PROD_CGL comparée à F_PRODUCTION (%) |
 | [`cgl_materials`](#cgl_materials) | returns, cgl_production, cgl_components | — | ppM par matière et composant — 12 mois à fin 2026Q3 (matières) |
@@ -3813,7 +3813,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 | `levels` | array / null | ['SCULPTURE_C', 'CLUSTER_RESULT'] | Niveaux supérieurs pour la loi de délai, du plus fin au plus large, après « by » et avant l'ensemble des données. Défaut : sculpture puis cluster (SCULPTURE_C, CLUSTER_RESULT) ; ex. ["SCULPTURE_C", "PCP"]. Un niveau absent des données est ignoré (avertissement). |
 | `law_level` | string / null | None | Niveau de la loi de délai imposé (ex. SCULPTURE_C, un des levels, ou « ensemble ») : la forme des délais est apprise sur tous les retours de ce niveau (CAI compris) ; les niveaux plus fins (dont by, le CAI seul) ne sont pas testés. S'il ne remplit pas lui-même les conditions, la cascade remonte au niveau du dessus (avertissement). Seul le taux de retours p reste propre à chaque groupe. Défaut (vide) : automatique, le niveau le plus fin qui remplit les conditions. |
 | `unit` | string | Q | Unité des cohortes et des âges : trimestre (Q), mois (M) ou année (A : toutes les fabrications d'une année forment une cohorte ; année de référence entamée exclue). |
-| `horizon` | integer / string | 20 | Âge projeté, dans l'unité choisie, ou "auto" : âge de maturité (T90, âge auquel 90 % des retours sont arrivés) de la loi de délai retenue. |
+| `horizon` | integer / string | 20 | Dernier âge compris dans la projection, dans l'unité choisie (comme la maturité de la TEV : 20 = retours des âges 0 à 20), ou "auto" : âge de maturité (T90, âge auquel 90 % des retours sont arrivés) de la loi de délai retenue. |
 | `future_periods` | integer / null | None | Nombre de périodes à venir (dans l'unité) : retours attendus par période calendaire et, si renseigné, cohortes à fabriquer. Défaut : deux ans (8 trimestres, 24 mois, 2 ans), étendu aux périodes saisies. |
 | `future_production` | object / null | None | Production à venir du périmètre : {période: quantité}, période = 2027, 2027Q1 (ou 2027T1) ou 2027-03. Une année (ou un trimestre en mois) est répartie à parts égales sur ses sous-périodes non saisies ; période non saisie = production moyenne de la dernière année. Avec by, répartie entre les groupes au prorata de leur production de la dernière année. Renseigner cette saisie, improvement ou future_periods ajoute les cohortes à venir. |
 | `improvement` | object / null | None | Amélioration attendue des cohortes à venir, en % de baisse du nombre de retours par rapport au niveau habituel : {période: %}, ex. {"2027": 20} = -20 % pour chaque période de 2027 (non cumulatif). Le délai de retour ne change pas. Négatif = dégradation. Défaut : 0. |
@@ -3884,7 +3884,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 ```json
 {
   "kpi": "tev_bayes",
-  "label": "Cohortes en dérive — TEV bayésienne à 20 trimestres",
+  "label": "Cohortes en dérive — TEV bayésienne à l'âge 20 (trimestres)",
   "value": 1.0,
   "unit": "cohorte(s) au-dessus du niveau habituel",
   "description": "",
@@ -3910,14 +3910,13 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
     "ref_quarter": "2026Q3"
   },
   "meta": {
-    "reference_ppm": 463.4663191132275,
+    "reference_ppm": 463.4665076826304,
     "curves": [
       {
         "_groupe": "",
         "cohort": "2023Q4",
         "horizon": 20,
         "median": [
-          0.0,
           0.0,
           56.262,
           154.72,
@@ -3937,10 +3936,10 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           483.881,
           483.89,
           483.892,
+          483.893,
           483.893
         ],
         "lower": [
-          0.0,
           0.0,
           56.262,
           154.72,
@@ -3960,10 +3959,10 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           482.944,
           482.947,
           482.948,
+          482.948,
           482.948
         ],
         "upper": [
-          0.0,
           0.0,
           56.262,
           154.72,
@@ -3983,7 +3982,8 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           485.228,
           485.253,
           485.262,
-          485.265
+          485.265,
+          485.266
         ]
       },
       {
@@ -3991,7 +3991,6 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
         "cohort": "2024Q1",
         "horizon": 20,
         "median": [
-          0.0,
           15.699,
           89.912,
           161.271,
@@ -4011,10 +4010,10 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           474.446,
           474.455,
           474.458,
+          474.459,
           474.459
         ],
         "lower": [
-          0.0,
           15.699,
           89.912,
           161.271,
@@ -4034,10 +4033,10 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           472.617,
           472.62,
           472.621,
+          472.621,
           472.621
         ],
         "upper": [
-          0.0,
           15.699,
           89.912,
           161.271,
@@ -4057,7 +4056,8 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           476.832,
           476.856,
           476.864,
-          476.867
+          476.867,
+          476.868
         ]
       },
       {
@@ -4065,7 +4065,6 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
         "cohort": "2024Q2",
         "horizon": 20,
         "median": [
-          0.0,
           21.759,
           79.42,
           158.84,
@@ -4085,10 +4084,10 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           502.922,
           502.932,
           502.936,
-          502.936
+          502.936,
+          502.937
         ],
         "lower": [
-          0.0,
           21.759,
           79.42,
           158.84,
@@ -4108,10 +4107,10 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           499.331,
           499.334,
           499.334,
+          499.334,
           499.334
         ],
         "upper": [
-          0.0,
           21.759,
           79.42,
           158.84,
@@ -4131,7 +4130,8 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           506.812,
           506.836,
           506.844,
-          506.847
+          506.847,
+          506.848
         ]
       },
       {
@@ -4139,7 +4139,6 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
         "cohort": "2024Q3",
         "horizon": 20,
         "median": [
-          0.0,
           12.06,
           59.094,
           136.277,
@@ -4159,10 +4158,10 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           473.51,
           473.52,
           473.523,
+          473.524,
           473.524
         ],
         "lower": [
-          0.0,
           12.06,
           59.094,
           136.277,
@@ -4182,10 +4181,10 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           468.103,
           468.106,
           468.107,
+          468.107,
           468.107
         ],
         "upper": [
-          0.0,
           12.06,
           59.094,
           136.277,
@@ -4205,7 +4204,8 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           479.87,
           479.89,
           479.896,
-          479.898
+          479.898,
+          479.899
         ]
       },
       {
@@ -4213,7 +4213,6 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
         "cohort": "2024Q4",
         "horizon": 20,
         "median": [
-          0.0,
           16.19,
           69.74,
           151.933,
@@ -4233,10 +4232,10 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           435.146,
           435.153,
           435.155,
+          435.156,
           435.156
         ],
         "lower": [
-          0.0,
           16.19,
           69.74,
           151.933,
@@ -4256,10 +4255,10 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           427.18,
           427.183,
           427.184,
+          427.184,
           427.184
         ],
         "upper": [
-          0.0,
           16.19,
           69.74,
           151.933,
@@ -4279,6 +4278,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           444.572,
           444.586,
           444.59,
+          444.592,
           444.592
         ]
       },
@@ -4287,7 +4287,6 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
         "cohort": "2025Q1",
         "horizon": 20,
         "median": [
-          0.0,
           12.437,
           76.692,
           145.093,
@@ -4307,10 +4306,10 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           441.813,
           441.82,
           441.822,
+          441.822,
           441.822
         ],
         "lower": [
-          0.0,
           12.437,
           76.692,
           145.093,
@@ -4330,10 +4329,10 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           429.544,
           429.547,
           429.548,
+          429.548,
           429.548
         ],
         "upper": [
-          0.0,
           12.437,
           76.692,
           145.093,
@@ -4353,7 +4352,8 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           454.026,
           454.052,
           454.061,
-          454.064
+          454.064,
+          454.065
         ]
       },
       {
@@ -4361,7 +4361,6 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
         "cohort": "2025Q2",
         "horizon": 20,
         "median": [
-          0.0,
           22.944,
           93.962,
           171.536,
@@ -4381,10 +4380,10 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           490.64,
           490.648,
           490.65,
+          490.651,
           490.651
         ],
         "lower": [
-          0.0,
           22.944,
           93.962,
           171.536,
@@ -4404,10 +4403,10 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           473.595,
           473.599,
           473.6,
+          473.6,
           473.6
         ],
         "upper": [
-          0.0,
           22.944,
           93.962,
           171.536,
@@ -4427,6 +4426,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           508.81,
           508.821,
           508.824,
+          508.825,
           508.825
         ]
       },
@@ -4435,7 +4435,6 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
         "cohort": "2025Q3",
         "horizon": 20,
         "median": [
-          0.0,
           16.017,
           71.543,
           139.883,
@@ -4455,10 +4454,10 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           421.096,
           421.106,
           421.109,
+          421.11,
           421.11
         ],
         "lower": [
-          0.0,
           16.017,
           71.543,
           139.883,
@@ -4478,10 +4477,10 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           398.211,
           398.218,
           398.221,
+          398.222,
           398.222
         ],
         "upper": [
-          0.0,
           16.017,
           71.543,
           139.883,
@@ -4501,6 +4500,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           444.688,
           444.704,
           444.709,
+          444.711,
           444.711
         ]
       },
@@ -4509,7 +4509,6 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
         "cohort": "2025Q4",
         "horizon": 20,
         "median": [
-          0.0,
           13.031,
           73.448,
           151.635,
@@ -4529,10 +4528,10 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           472.902,
           472.912,
           472.915,
+          472.916,
           472.916
         ],
         "lower": [
-          0.0,
           13.031,
           73.448,
           151.635,
@@ -4552,10 +4551,10 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           437.478,
           437.481,
           437.482,
+          437.482,
           437.482
         ],
         "upper": [
-          0.0,
           13.031,
           73.448,
           151.635,
@@ -4575,6 +4574,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           513.581,
           513.586,
           513.587,
+          513.587,
           513.587
         ]
       },
@@ -4583,7 +4583,6 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
         "cohort": "2026Q1",
         "horizon": 20,
         "median": [
-          0.0,
           21.411,
           93.533,
           210.731,
@@ -4603,10 +4602,10 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           663.838,
           663.843,
           663.844,
+          663.844,
           663.844
         ],
         "lower": [
-          0.0,
           21.411,
           93.533,
           210.731,
@@ -4626,10 +4625,10 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           599.615,
           599.623,
           599.625,
+          599.626,
           599.626
         ],
         "upper": [
-          0.0,
           21.411,
           93.533,
           210.731,
@@ -4649,6 +4648,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           732.778,
           732.787,
           732.789,
+          732.79,
           732.79
         ]
       },
@@ -4657,7 +4657,6 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
         "cohort": "2026Q2",
         "horizon": 20,
         "median": [
-          0.0,
           17.889,
           89.443,
           174.5,
@@ -4677,10 +4676,10 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           552.614,
           552.624,
           552.627,
-          552.628
+          552.628,
+          552.629
         ],
         "lower": [
-          0.0,
           17.889,
           89.443,
           157.942,
@@ -4700,10 +4699,10 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           460.966,
           460.97,
           460.971,
+          460.971,
           460.971
         ],
         "upper": [
-          0.0,
           17.889,
           89.443,
           193.704,
@@ -4723,6 +4722,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           656.577,
           656.582,
           656.584,
+          656.584,
           656.584
         ]
       },
@@ -4731,7 +4731,6 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
         "cohort": "2026Q3",
         "horizon": 20,
         "median": [
-          0.0,
           16.345,
           61.324,
           122.591,
@@ -4751,10 +4750,10 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           395.74,
           395.747,
           395.749,
+          395.749,
           395.749
         ],
         "lower": [
-          0.0,
           16.345,
           45.989,
           86.115,
@@ -4774,10 +4773,10 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           265.552,
           265.555,
           265.555,
+          265.556,
           265.556
         ],
         "upper": [
-          0.0,
           16.345,
           83.305,
           175.376,
@@ -4796,6 +4795,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           580.536,
           580.553,
           580.558,
+          580.559,
           580.559,
           580.559
         ]
@@ -4831,7 +4831,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
     "above": [
       "2026Q1"
     ],
-    "headline": "1 cohorte(s) en cours ont un taux de retour nettement au-dessus du niveau habituel (au-delà de la variabilité habituelle entre cohortes, intervalle 95 %) ; ppM projeté à 20 trimestres : 2026Q1 (664 ppM). Loi de délai apprise sur les cohortes du périmètre (T90 7,7 trimestres) ; préciser by (ex. CAI) pour la cascade CAI → sculpture → cluster. Retours attendus sur les 8 prochains trimestres (2026Q4 → 2028Q3) : 1 696 [1 508 – 1 903].",
+    "headline": "1 cohorte(s) en cours ont un taux de retour nettement au-dessus du niveau habituel (au-delà de la variabilité habituelle entre cohortes, intervalle 95 %) ; ppM projeté à l'âge 20 (trimestres) : 2026Q1 (664 ppM). Loi de délai apprise sur les cohortes du périmètre (T90 7,7 trimestres) ; préciser by (ex. CAI) pour la cascade CAI → sculpture → cluster. Retours attendus sur les 8 prochains trimestres (2026Q4 → 2028Q3) : 1 696 [1 508 – 1 903].",
     "future": {
       "active": false,
       "periods": [
@@ -4863,7 +4863,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
         "projected_returns_upper": 138.002,
         "projected_ppm": 483.893,
         "projected_ppm_lower": 482.948,
-        "projected_ppm_upper": 485.265
+        "projected_ppm_upper": 485.266
       },
       {
         "year": 2024,
@@ -4872,12 +4872,12 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
         "production": 3252028.0,
         "observed_returns": 1476.0,
         "horizon": 20,
-        "projected_returns": 1536.884,
+        "projected_returns": 1536.885,
         "projected_returns_lower": 1522.025,
-        "projected_returns_upper": 1553.314,
+        "projected_returns_upper": 1553.317,
         "projected_ppm": 472.593,
         "projected_ppm_lower": 468.023,
-        "projected_ppm_upper": 477.645
+        "projected_ppm_upper": 477.646
       },
       {
         "year": 2025,
@@ -4886,12 +4886,12 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
         "production": 3660789.0,
         "observed_returns": 1144.0,
         "horizon": 20,
-        "projected_returns": 1669.998,
-        "projected_returns_lower": 1606.976,
-        "projected_returns_upper": 1731.583,
+        "projected_returns": 1669.999,
+        "projected_returns_lower": 1606.977,
+        "projected_returns_upper": 1731.588,
         "projected_ppm": 456.185,
         "projected_ppm_lower": 438.97,
-        "projected_ppm_upper": 473.008
+        "projected_ppm_upper": 473.009
       },
       {
         "year": 2026,
@@ -4901,7 +4901,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
         "observed_returns": 281.0,
         "horizon": 20,
         "projected_returns": 1423.877,
-        "projected_returns_lower": 1265.894,
+        "projected_returns_lower": 1265.895,
         "projected_returns_upper": 1621.392,
         "projected_ppm": 539.684,
         "projected_ppm_lower": 479.805,
@@ -5016,7 +5016,6 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
         "t90": 7.711470910233994,
         "median": [
           0.0,
-          0.0,
           56.262,
           154.72,
           242.63,
@@ -5035,10 +5034,10 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           483.881,
           483.89,
           483.892,
+          483.893,
           483.893
         ],
         "lower": [
-          0.0,
           0.0,
           56.262,
           154.72,
@@ -5058,10 +5057,10 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           482.944,
           482.947,
           482.948,
+          482.948,
           482.948
         ],
         "upper": [
-          0.0,
           0.0,
           56.262,
           154.72,
@@ -5081,7 +5080,8 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           485.228,
           485.253,
           485.262,
-          485.265
+          485.265,
+          485.266
         ]
       },
       {
@@ -5095,7 +5095,6 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
         "level_value": "",
         "t90": 7.711470910233994,
         "median": [
-          0.0,
           16.605,
           74.108,
           151.905,
@@ -5115,10 +5114,10 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           472.583,
           472.59,
           472.592,
+          472.593,
           472.593
         ],
         "lower": [
-          0.0,
           16.605,
           74.108,
           151.905,
@@ -5138,10 +5137,10 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           468.019,
           468.022,
           468.023,
+          468.023,
           468.023
         ],
         "upper": [
-          0.0,
           16.605,
           74.108,
           151.905,
@@ -5161,7 +5160,8 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           477.607,
           477.632,
           477.641,
-          477.645
+          477.645,
+          477.646
         ]
       },
       {
@@ -5175,7 +5175,6 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
         "level_value": "",
         "t90": 7.711470910233994,
         "median": [
-          0.0,
           16.117,
           78.945,
           151.88,
@@ -5195,10 +5194,10 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           456.174,
           456.182,
           456.185,
+          456.185,
           456.185
         ],
         "lower": [
-          0.0,
           16.117,
           78.945,
           151.88,
@@ -5218,10 +5217,10 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           438.956,
           438.966,
           438.969,
+          438.97,
           438.97
         ],
         "upper": [
-          0.0,
           16.117,
           78.945,
           151.88,
@@ -5241,7 +5240,8 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           472.963,
           472.993,
           473.004,
-          473.008
+          473.008,
+          473.009
         ]
       },
       {
@@ -5255,7 +5255,6 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
         "level_value": "",
         "t90": 7.711470910233994,
         "median": [
-          0.0,
           18.572,
           81.69,
           170.024,
@@ -5275,10 +5274,10 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           539.676,
           539.682,
           539.684,
+          539.684,
           539.684
         ],
         "lower": [
-          0.0,
           18.572,
           76.711,
           157.244,
@@ -5298,10 +5297,10 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           479.795,
           479.802,
           479.805,
+          479.805,
           479.805
         ],
         "upper": [
-          0.0,
           18.572,
           88.826,
           187.094,
@@ -5320,6 +5319,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           614.517,
           614.539,
           614.545,
+          614.547,
           614.547,
           614.547
         ]
@@ -5373,27 +5373,27 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
       "observed_returns": 137.0,
       "observed_ppm": 481.743,
       "horizon": 20,
-      "projected_ppm": 483.8931,
+      "projected_ppm": 483.8933,
       "lower_ppm": 482.9482,
-      "upper_ppm": 485.2652,
-      "projected_returns": 137.6114,
-      "projected_returns_lower": 137.3427,
-      "projected_returns_upper": 138.0017,
-      "maturity_pct": 99.5557,
+      "upper_ppm": 485.2662,
+      "projected_returns": 137.6115,
+      "projected_returns_lower": 137.3428,
+      "projected_returns_upper": 138.0019,
+      "maturity_pct": 99.5556,
       "return_probability": 0.0005,
       "return_probability_lower": 0.0004,
       "return_probability_upper": 0.0006,
-      "rate_ppm": 480.8802,
-      "rate_lower_ppm": 411.22,
-      "rate_upper_ppm": 561.0521,
+      "rate_ppm": 480.8804,
+      "rate_lower_ppm": 411.2202,
+      "rate_upper_ppm": 561.0523,
       "shape": 1.9266,
       "scale": 5.0,
       "t90": 7.7115,
       "level": "périmètre",
       "level_value": "",
       "level_choice": "périmètre : retenu (T90 7.7 trimestres à ± 4 %, recul 12, 3038 retours)",
-      "reference_ppm": 463.4663,
-      "reference_upper_ppm": 554.304,
+      "reference_ppm": 463.4665,
+      "reference_upper_ppm": 554.3043,
       "method": "bayes empirique",
       "convergence": "sans échantillonnage",
       "status": "projetée",
@@ -5409,27 +5409,27 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
       "observed_returns": 329.0,
       "observed_ppm": 469.5412,
       "horizon": 20,
-      "projected_ppm": 474.4588,
-      "lower_ppm": 472.6212,
-      "upper_ppm": 476.8672,
-      "projected_returns": 332.4457,
-      "projected_returns_lower": 331.1581,
-      "projected_returns_upper": 334.1332,
+      "projected_ppm": 474.459,
+      "lower_ppm": 472.6213,
+      "upper_ppm": 476.868,
+      "projected_returns": 332.4459,
+      "projected_returns_lower": 331.1582,
+      "projected_returns_upper": 334.1338,
       "maturity_pct": 98.9635,
       "return_probability": 0.0005,
       "return_probability_lower": 0.0004,
       "return_probability_upper": 0.0005,
-      "rate_ppm": 474.9551,
-      "rate_lower_ppm": 427.6143,
-      "rate_upper_ppm": 523.8016,
+      "rate_ppm": 474.9553,
+      "rate_lower_ppm": 427.6145,
+      "rate_upper_ppm": 523.8018,
       "shape": 1.9266,
       "scale": 5.0,
       "t90": 7.7115,
       "level": "périmètre",
       "level_value": "",
       "level_choice": "périmètre : retenu (T90 7.7 trimestres à ± 4 %, recul 12, 3038 retours)",
-      "reference_ppm": 463.4663,
-      "reference_upper_ppm": 554.304,
+      "reference_ppm": 463.4665,
+      "reference_upper_ppm": 554.3043,
       "method": "bayes empirique",
       "convergence": "sans échantillonnage",
       "status": "projetée",
