@@ -477,7 +477,11 @@ au même âge, IQLE face à celui de la sculpture, part des retours par modalit�
 retours (et son évolution), attributs fixes du périmètre. `ajouter_etiquette` accepte des actions à n'importe
 quelle maille (une sculpture vaut pour tous ses CAI) et laisse vides les mois pas encore étiquetables.
 `pouvoir_predictif` donne aussi l'AUC à date égale, qui écarte les variables qui ne font que suivre le calendrier.
-Script complet : `python sandbox/exploration_ml.py` (recette) ou `--exemple` (données inventées avec une dérive).
+Premier modèle : `entrainer(obs, "action", maille)` (découpé dans le temps, importance par permutation, SHAP) et
+`rapport_html(...)` (une page HTML avec tous les graphiques). Sans base d'actions, `cible_hausse_iqle` donne une
+cible provisoire (IQLE + 50 % dans 6 mois).
+Script complet : `python sandbox/exploration_ml.py` (recette ou datasets Dataiku) ou `--exemple` (données inventées
+avec des dérives et leurs actions).
 
 ## Alerting (run hebdomadaire)
 

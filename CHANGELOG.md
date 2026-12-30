@@ -3,6 +3,24 @@
 Format : une section par version, la plus récente en haut. Chaque ajout de fonction ou de KPI
 complète la section « Non publié » ; elle prend un numéro de version au moment de la fusion.
 
+## 0.22.0
+
+### Apprendre des actions passées : premier modèle, SHAP et rapport HTML
+- `cible_hausse_iqle` : cible provisoire en attendant la base d'actions (l'IQLE du périmètre aura augmenté d'au moins
+  50 % dans 6 mois ; vide sous 10 retours sur 12 mois et pour les mois dont l'avenir n'est pas connu).
+- `entrainer` : classifieur découpé dans le temps (test sur les derniers mois, écart de la durée de l'étiquette),
+  scikit-learn HistGradientBoosting par défaut ou LightGBM ; AUC, PR-AUC, précision et rappel des 5 / 10 % les plus
+  probables, AUC par mois ; importance par permutation ; SHAP (contributions natives de LightGBM, ou paquet `shap`) ;
+  `exclure` pour écarter des variables (volumes absolus, attributs fixes : le modèle reconnaîtrait le périmètre).
+- `rapport_html` : une page autonome (Plotly inclus, sans Internet) — synthèse, volume d'observations, remplissage et
+  stabilité des variables, corrélations, mesures du modèle, importance, SHAP (nuage par variable et effet selon la
+  valeur), pouvoir prédictif variable par variable.
+- `ajouter_etiquette(exclure_apres=12)` : pas d'étiquette pendant 12 mois après le début d'une action sur le
+  périmètre (sinon une dérive forte et déjà traitée apprendrait « pas d'action »).
+- `exemple(derives_en_plus=…, action_sculpture=…)` : plusieurs dérives inventées, chacune suivie d'une action.
+- Script `exploration_ml.py` : cellules cible, pouvoir prédictif, modèle, rapport ; tout va dans le dossier géré
+  Dataiku s'il est déclaré (`DOSSIER_DATAIKU`).
+
 ## 0.21.0
 
 ### Apprendre des actions passées : jeu d'observations et exploration (P0, étape 2)

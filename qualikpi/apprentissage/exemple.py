@@ -19,8 +19,13 @@ def _date(i, jour):
     return pd.to_datetime(dict(year=i // 12, month=i % 12 + 1, day=np.clip(np.asarray(jour, int), 1, 28)))
 
 
-def exemple(seed: int = 0, n_cai: int = 24, debut="2014-01", fin="2026-11", derive_depuis="2024-03") -> dict:
-    """``{"retours", "ventes", "production", "actions", "derive"}`` (noms Oracle des requêtes de sandbox/sql)."""
+def exemple(seed: int = 0, n_cai: int = 24, debut="2014-01", fin="2026-11", derive_depuis="2024-03",
+            derives_en_plus: int = 0, action_sculpture: bool = True) -> dict:
+    """``{"retours", "ventes", "production", "actions", "derive", "derives"}`` (noms Oracle des requêtes de
+    sandbox/sql). ``derives_en_plus`` : autres dérives tirées au hasard (CAI × zone × RD, date, intensité), chacune
+    suivie d'une action 5 à 10 mois après son début, pour qu'un modèle ait quelque chose à apprendre.
+    ``action_sculpture`` : une action sur toute une sculpture, sans dérive (cas réel : des positifs que rien
+    n'annonce dans les retours)."""
     rng = np.random.default_rng(seed)
     m0 = int(debut[:4]) * 12 + int(debut[5:7]) - 1
     m1 = int(fin[:4]) * 12 + int(fin[5:7]) - 1
@@ -61,17 +66,24 @@ def exemple(seed: int = 0, n_cai: int = 24, debut="2014-01", fin="2026-11", deri
     r = pd.concat(lignes, ignore_index=True)
     # dérive : pneus du CAI cible, fabriqués depuis md, zone EUR, RD A2 : 4 fois plus de retours
     pr = pd.concat(prod)
-    pr_c = pr[pr["CAI"] == cible[0]].groupby("YEAR_MONTH")["RUNNING_PROD_QT"].sum()
+    pays_zone = {z: [p for p, zz in zones.items() if zz == z] for z in set(zones.values())}
+    derives = [(cible, md, 2500e-6, md + 8)]
+    for _ in range(derives_en_plus):
+        c_d = (str(rng.choice(cais)), str(rng.choice(sorted(pays_zone))), str(rng.choice(list(rds))))
+        debut_d = int(rng.integers(m0 + 48, m1 - 18))
+        derives.append((c_d, debut_d, float(rng.uniform(800e-6, 3000e-6)), debut_d + int(rng.integers(5, 11))))
     extra = []
-    for ym_, q in pr_c.items():
-        i = int(ym_ // 100 * 12 + ym_ % 100 - 1)
-        if i < md:
-            continue
-        n = rng.poisson(q * 2500e-6)
-        age = rng.geometric(1 / 6, n) - 1
-        extra.append(pd.DataFrame({"CAI": cible[0], "_fab": i, "_ret": i + age,
-                                   "COUNTRY_C": rng.choice(["FR", "DE"], n), "RD": cible[2],
-                                   "MANUFACT_PLANT_C": "P1", "_derive": True}))
+    for (c_d, debut_d, intensite, _) in derives:
+        pr_c = pr[pr["CAI"] == c_d[0]].groupby("YEAR_MONTH")["RUNNING_PROD_QT"].sum()
+        for ym_, q in pr_c.items():
+            i = int(ym_ // 100 * 12 + ym_ % 100 - 1)
+            if i < debut_d:
+                continue
+            n = rng.poisson(q * intensite)
+            age = rng.geometric(1 / 6, n) - 1
+            extra.append(pd.DataFrame({"CAI": c_d[0], "_fab": i, "_ret": i + age,
+                                       "COUNTRY_C": rng.choice(pays_zone[c_d[1]], n), "RD": c_d[2],
+                                       "MANUFACT_PLANT_C": "P1", "_derive": True}))
     r = pd.concat([r, *extra], ignore_index=True)
     r["_derive"] = r.get("_derive", False)
     r["_derive"] = r["_derive"].fillna(False).astype(bool)
@@ -97,8 +109,9 @@ def exemple(seed: int = 0, n_cai: int = 24, debut="2014-01", fin="2026-11", deri
     r = r.drop(columns=[c for c in r.columns if c.startswith("_")]).sample(frac=1, random_state=seed) \
         .reset_index(drop=True)
 
-    action = pd.DataFrame([{"CAI": cible[0], "GEOGRAPHIC_AREA_C": cible[1], "RD_DAMAGE_GROUP_C": cible[2],
-                            "SCULPTURE_C": None, "START_DT": _date([md + 8], [15])[0], "ORIGINE": "dérive"}])
+    action = pd.DataFrame([{"CAI": c_d[0], "GEOGRAPHIC_AREA_C": c_d[1], "RD_DAMAGE_GROUP_C": c_d[2],
+                            "SCULPTURE_C": None, "START_DT": _date([m_a], [15])[0], "ORIGINE": "dérive"}
+                           for (c_d, _, _, m_a) in derives if m_a <= m1])
     bruit = pd.DataFrame({"CAI": rng.choice(cais, 6), "GEOGRAPHIC_AREA_C": rng.choice(list(set(zones.values())), 6),
                           "RD_DAMAGE_GROUP_C": None, "SCULPTURE_C": None,
                           "START_DT": _date(rng.integers(m0 + 48, m1 - 6, 6), rng.integers(1, 28, 6)),
@@ -106,7 +119,9 @@ def exemple(seed: int = 0, n_cai: int = 24, debut="2014-01", fin="2026-11", deri
     # une action à la sculpture (toute la sculpture, toutes zones)
     sculpture = pd.DataFrame([{"CAI": None, "GEOGRAPHIC_AREA_C": None, "RD_DAMAGE_GROUP_C": None,
                                "SCULPTURE_C": "S5", "START_DT": _date([m1 - 30], [10])[0], "ORIGINE": "sculpture"}])
-    actions = pd.concat([action, bruit, sculpture], ignore_index=True)
+    actions = pd.concat([action, bruit] + ([sculpture] if action_sculpture else []), ignore_index=True)
     return {"retours": r, "ventes": pd.concat(ventes, ignore_index=True), "production": pr.reset_index(drop=True),
             "actions": actions, "derive": {"maille": cible, "depuis": derive_depuis,
-                                           "action": str(action["START_DT"].iloc[0].date())}}
+                                           "action": str(action["START_DT"].iloc[0].date())},
+            "derives": [{"maille": c_d, "depuis": f"{d_ // 12}-{d_ % 12 + 1:02d}", "action": f"{a_ // 12}-"
+                         f"{a_ % 12 + 1:02d}"} for (c_d, d_, _, a_) in derives]}

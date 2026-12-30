@@ -65,6 +65,8 @@ Détail dans « Apprendre des actions passées (ML) » et « Rejeu historique et
    tous les attributs des retours, attributs fixes), `ajouter_etiquette` (actions à n'importe quelle maille,
    censure), `profil_variables`, `paires_correlees`, `pouvoir_predictif` (AUC à date égale) ; script
    `sandbox/exploration_ml.py`. Pandas avec agrégation préalable : ≈ 30 s pour 1,5 million de retours sur 8 ans.
+   0.22.0 : cible provisoire (hausse de l'IQLE), premier modèle découpé dans le temps, importance, SHAP, rapport
+   HTML ; observations exclues pendant une action en cours.
    Reste : drapeaux exacts Delta N / CUSUM (étape 3), CGL et matières, kilométrage, projection (chain-ladder,
    bayésien) comme variables, repli à la sculpture quand le CAI est trop fin.
    *Dépend de* : 1 (pour l'étiquette).

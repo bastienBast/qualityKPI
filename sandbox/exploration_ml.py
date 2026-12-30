@@ -27,8 +27,9 @@ ICI = pathlib.Path(__file__).resolve().parent if "__file__" in globals() else pa
 sys.path.insert(0, str(ICI.parent))
 sys.path.insert(0, str(ICI))
 
-from qualikpi.apprentissage import (Colonnes, ajouter_etiquette, construire_observations, delais_de_saisie,
-                                    paires_correlees, pouvoir_predictif, profil_variables)
+from qualikpi.apprentissage import (Colonnes, ajouter_etiquette, cible_hausse_iqle, construire_observations,
+                                    delais_de_saisie, entrainer, paires_correlees, pouvoir_predictif,
+                                    profil_variables, rapport_html)
 
 #: Périmètre d'une observation. Trop fin (peu de retours par CAI) : remplacer CAI par SCULPTURE_C.
 MAILLE = ["CAI", "GEOGRAPHIC_AREA_C", "RD_DAMAGE_GROUP_C"]
@@ -64,6 +65,18 @@ ACTIONS_CSV = None
 DATE_ACTION = "START_DT"
 HORIZON_MOIS = 6
 
+#: Sans base d'actions : cible provisoire « l'IQLE aura augmenté de HAUSSE dans HORIZON_MOIS mois », sur les
+#: périmètres d'au moins MIN_RETOURS_CIBLE retours sur 12 mois (en dessous, le taux est trop instable)
+HAUSSE, MIN_RETOURS_CIBLE = 0.5, 10
+
+#: Modèle : "sklearn" (toujours disponible) ou "lightgbm" (s'il est dans le code env). None : pas de modèle
+MOTEUR = "sklearn"
+
+#: Variables écartées du modèle (noms ou préfixes avec *). Volumes absolus et attributs fixes laissent le modèle
+#: reconnaître un périmètre (« ce CAI a déjà eu des actions ») au lieu d'apprendre ce qui annonce une dérive.
+#: [] pour tout garder et comparer.
+VARIABLES_EXCLUES = ["vol_12m", "vol_36m", "fix_*"]
+
 #: Dataiku : noms des datasets (None : pas dans Dataiku, requêtes de sql/) et dossier géré des résultats
 DATASETS_DATAIKU = None        # ex. {"retours": "QTB_RETOURS", "ventes": "QTB_VENTES", "production": "QTB_PROD"}
 DOSSIER_DATAIKU = None         # ex. "exploration_ml" (nom ou identifiant du dossier géré)
@@ -76,7 +89,8 @@ EXEMPLE = "--exemple" in sys.argv
 if EXEMPLE:
     from qualikpi.apprentissage.exemple import exemple
 
-    e = exemple()
+    e = exemple(n_cai=150, derives_en_plus=40, action_sculpture=False)
+    MIN_RETOURS_CIBLE = 5
     retours, ventes, production, actions = e["retours"], e["ventes"], e["production"], e["actions"]
     print(f"Données inventées. Dérive : {e['derive']}")
 elif DATASETS_DATAIKU:
@@ -162,16 +176,52 @@ paires = paires_correlees(obs, MAILLE)
 enregistrer(paires, "paires_correlees.csv")
 print(paires.head(30).to_string(index=False))
 
-# %% Avec la base d'actions : étiquette et pouvoir prédictif de chaque variable
+# %% Cible : les actions si la base est là, sinon la cible provisoire (hausse de l'IQLE)
 if actions is not None:
     etiq, notes_e = ajouter_etiquette(obs, actions, horizon=HORIZON_MOIS, date_debut=DATE_ACTION)
-    for n in notes_e:
-        print("·", n)
-    apprentissage = etiq[etiq["action"].notna()]
-    pp = pouvoir_predictif(apprentissage, "action", MAILLE)
-    enregistrer(pp, "pouvoir_predictif.csv")
-    print("Variables les plus liées aux actions (AUC à date égale) :")
-    print(pp.head(25)[["variable", "auc", "auc_meme_mois", "sens", "renseignee"]].to_string(index=False))
-    enregistrer(etiq, "observations_etiquetees.parquet")
+    CIBLE = "action"
 else:
-    print("Pas encore de base d'actions (ACTIONS_CSV) : étiquette et pouvoir prédictif plus tard.")
+    etiq, notes_e = cible_hausse_iqle(obs, MAILLE, horizon=HORIZON_MOIS, hausse=HAUSSE,
+                                      min_retours=MIN_RETOURS_CIBLE)
+    CIBLE = "hausse_iqle"
+notes += notes_e
+for n in notes_e:
+    print("·", n)
+etiquetees = etiq[etiq[CIBLE].notna()]
+
+# %% Pouvoir prédictif de chaque variable seule
+pp = pouvoir_predictif(etiquetees, CIBLE, MAILLE)
+enregistrer(pp, "pouvoir_predictif.csv")
+print(pp.head(25)[["variable", "auc", "auc_meme_mois", "sens", "renseignee"]].to_string(index=False))
+
+# %% Modèle : découpé dans le temps, importance par permutation, SHAP
+modele = None
+if MOTEUR:
+    t0 = time.time()
+    try:
+        modele = entrainer(etiq, CIBLE, MAILLE, moteur=MOTEUR, ecart=HORIZON_MOIS, exclure=VARIABLES_EXCLUES)
+    except (ValueError, ImportError) as exc:
+        print(f"Modèle non entraîné : {exc}")
+if modele is not None:
+    for n in modele["notes"]:
+        print("·", n)
+    mm = modele["mesures"]
+    print(f"AUC test {mm['auc']:.3f} · PR-AUC {mm['pr_auc']:.3f} (hasard {mm['taux_positifs_test']:.3f}) · "
+          f"précision des 5 % les plus probables {mm['precision_top_5pct']:.0%} · {time.time() - t0:.0f} s")
+    enregistrer(modele["importance"], "importance_variables.csv")
+    enregistrer(modele["test"], "predictions_test.csv")
+    if modele["shap"] is not None:
+        enregistrer(modele["shap"]["moyenne_abs"].rename("shap_moyen_abs").reset_index()
+                    .rename(columns={"index": "variable"}), "shap_moyen.csv")
+    print(modele["importance"].head(15).to_string(index=False))
+
+# %% Rapport HTML : tous les graphiques dans un fichier
+page = rapport_html(obs, MAILLE, profil, paires, modele=modele, predictif=pp, notes=notes)
+(SORTIE / "rapport_exploration.html").write_text(page, encoding="utf-8")
+if DOSSIER_DATAIKU:
+    import dataiku
+
+    dataiku.Folder(DOSSIER_DATAIKU).upload_file("rapport_exploration.html", str(SORTIE / "rapport_exploration.html"))
+print("→ rapport_exploration.html : à ouvrir dans le navigateur")
+if actions is not None:
+    enregistrer(etiq, "observations_etiquetees.parquet")

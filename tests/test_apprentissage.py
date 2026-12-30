@@ -151,3 +151,54 @@ def test_delais_de_saisie(e):
     t = delais_de_saisie(e["retours"])
     assert {"annee_retour", "mediane", "p90", "part_plus_3_mois"} <= set(t.columns)
     assert t["part_plus_3_mois"].between(0.03, 0.2).all()                        # 10 % saisis 2 à 6 mois après
+
+
+@pytest.fixture(scope="module")
+def plusieurs_derives():
+    e = exemple(seed=3, n_cai=60, derives_en_plus=25, action_sculpture=False)
+    obs, _ = construire_observations(e["retours"], e["ventes"], e["production"], attributs=ATTRIBUTS,
+                                     debut="2019-01")
+    etiq, _ = ajouter_etiquette(obs, e["actions"], horizon=6)
+    return e, etiq
+
+
+def test_action_en_cours_ecartee(plusieurs_derives):
+    """Après le début d'une action, le périmètre n'a pas d'étiquette pendant 12 mois (dérive déjà traitée)."""
+    e, etiq = plusieurs_derives
+    d = e["derives"][0]
+    m_a = mois_de(d["action"])
+    x = etiq[(etiq["CAI"] == d["maille"][0]) & (etiq["GEOGRAPHIC_AREA_C"] == d["maille"][1])
+             & (etiq["RD_DAMAGE_GROUP_C"] == d["maille"][2])]
+    assert x.loc[(x["mois"] >= m_a) & (x["mois"] < m_a + 12), "action"].isna().all()
+
+
+def test_modele_et_rapport(plusieurs_derives):
+    from qualikpi.apprentissage import entrainer, rapport_html
+
+    e, etiq = plusieurs_derives
+    r = entrainer(etiq, "action", M, exclure=["vol_12m", "vol_36m", "fix_*"])
+    assert not any(v.startswith("fix_") or v in ("vol_12m", "vol_36m") for v in r["variables"])
+    assert r["mesures"]["auc"] > 0.6                        # les dérives inventées s'apprennent
+    assert r["test"]["mois"].min() > etiq.loc[etiq["action"].notna(), "mois"].max() - 40
+    assert r["shap"] is not None and r["shap"]["valeurs"].shape[1] == len(r["variables"])
+    imp = r["importance"]
+    assert set(imp["variable"]) == set(r["variables"])
+    page = rapport_html(etiq, M, profil_variables(etiq, M), paires_correlees(etiq, M), modele=r,
+                        predictif=pouvoir_predictif(etiq[etiq["action"].notna()], "action", M), notes=["essai"])
+    for titre in ("Synthèse", "Qualité des variables", "Variables redondantes", "Modèle", "SHAP",
+                  "Variable par variable"):
+        assert titre in page
+    assert page.count("plotly.js v") <= 2                    # bibliothèque incluse une seule fois
+
+
+def test_cible_provisoire(obs):
+    from qualikpi.apprentissage import cible_hausse_iqle
+
+    o, _ = obs
+    c, notes = cible_hausse_iqle(o, M, horizon=6, hausse=0.5, min_retours=5)
+    assert c["hausse_iqle"].dropna().isin([0, 1]).all()
+    assert c.loc[c["mois"] > o["mois"].max() - 6, "hausse_iqle"].isna().all()       # avenir inconnu
+    assert c.loc[c["ret_12m"] < 5, "hausse_iqle"].isna().all()
+    ligne = c[c["hausse_iqle"] == 1].iloc[0]
+    futur = o[(o[M] == ligne[M]).all(axis=1) & (o["mois"] == ligne["mois"] + 6)]
+    assert float(futur["iqle"].iloc[0]) >= 1.5 * float(ligne["iqle"])
