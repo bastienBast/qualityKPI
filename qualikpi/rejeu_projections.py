@@ -164,8 +164,9 @@ def _prev_bayes(qc, c, horizon, exposure, options):
                          "prevu": t["projected_ppm"], "bas": t["lower_ppm"], "haut": t["upper_ppm"]})
 
 
-def _prev_annees(qc, c, horizon, exposure, options):
-    """TEV (projection) et bayésien sommé par année, sur la même coupure."""
+def _prev_annees(qc, c, horizon, exposure, options, qc_bayes=None):
+    """TEV (projection) et bayésien sommé par année, sur la même coupure. ``qc_bayes`` : données du bayésien
+    (le groupe et ses niveaux du dessus avec ``bayes_levels``), comme pour les trimestres."""
     from .comparaison_bayes import comparer_bayes
 
     r = qc.compute("tev", projection=True, maturity_quarters=horizon - 1, ref_quarter=str(c), exposure=exposure)
@@ -176,7 +177,7 @@ def _prev_annees(qc, c, horizon, exposure, options):
                         "bas": [d.get("low_ppm") for d in proj], "haut": [d.get("high_ppm") for d in proj]})
     bay = pd.DataFrame(columns=tev.columns)
     if len(tev):
-        t = comparer_bayes(r, qc, **options)["table"]
+        t = comparer_bayes(r, qc_bayes if qc_bayes is not None else qc, **options)["table"]
         for col in ("bayes_ppm", "bayes_lower", "bayes_upper"):
             if col not in t.columns:                       # rien de projeté en bayésien à cette coupure
                 t[col] = np.nan
@@ -291,7 +292,8 @@ def rejouer_projections(q, coupures=None, horizon: int = 12, exposure: str = "pr
             if {"tev", "bayes (année)"} & set(methodes):
                 try:
                     tev, bay = _prev_annees(qc_g, c, horizon, exposure,
-                                            {k: v for k, v in opt_bayes.items()} if opt_bayes else {})
+                                            {k: v for k, v in opt_bayes.items()} if opt_bayes else {},
+                                            qc_bayes=qc_bayes)
                     if "tev" in methodes:
                         prev["tev"] = ("année", tev)
                     if "bayes (année)" in methodes:
@@ -325,8 +327,8 @@ def rejouer_projections(q, coupures=None, horizon: int = 12, exposure: str = "pr
     reel = detail["reel_ppm"].where(detail["reel_ppm"] > 0)
     detail["erreur_pct"] = (detail["prevu_ppm"] / reel - 1) * 100
     detail["dans_intervalle"] = np.where(detail["bas_ppm"].notna() & detail["haut_ppm"].notna(),
-                                         (detail["bas_ppm"] <= detail["reel_ppm"])
-                                         & (detail["reel_ppm"] <= detail["haut_ppm"]), np.nan)
+                                         dans_intervalle(detail["reel_ppm"], detail["bas_ppm"],
+                                                         detail["haut_ppm"]), np.nan)
     detail["largeur_pct"] = (detail["haut_ppm"] - detail["bas_ppm"]) / reel * 100
     detail["tranche_recul"] = [_tranche(r, _TRANCHES_T if m == "trimestre" else _TRANCHES_A) if pd.notna(r) else "?"
                                for r, m in zip(detail["recul"], detail["maille"])]
@@ -386,6 +388,16 @@ __all__ = ["rejouer_projections", "synthese_rejeu", "METHODES", "METHODES_OPTION
 SEUILS_ECART = (20.0, 30.0)
 PAS_PAR_AN = 5.0
 _PAR_AN = {"Q": 4, "M": 12, "A": 1}
+
+
+#: tolérance (ppM) des bornes : les résumés bayésiens sont arrondis au millième, une réalité égale à une borne
+#: (cohorte déjà mûre : intervalle réduit à l'observé) ne doit pas compter comme ratée
+TOLERANCE_PPM = 0.01
+
+
+def dans_intervalle(reel, bas, haut, tolerance: float = TOLERANCE_PPM):
+    """Réalité dans [bas, haut], à ``tolerance`` ppM près (arrondis)."""
+    return (bas - tolerance <= reel) & (reel <= haut + tolerance)
 
 
 def niveau_ecart(ecart_pct, annees: int, seuils=SEUILS_ECART, pas: float = PAS_PAR_AN) -> str | None:
@@ -489,7 +501,7 @@ def confronter_au_reel(res, q, seuils=SEUILS_ECART, pas: float = PAS_PAR_AN) -> 
         if t.empty:
             return t
         t["ecart_pct"] = (t["prevu_ppm"] / t["reel_ppm"].where(t["reel_ppm"] > 0) - 1) * 100
-        t["dans_intervalle"] = (t["bas_ppm"] <= t["reel_ppm"]) & (t["reel_ppm"] <= t["haut_ppm"])
+        t["dans_intervalle"] = dans_intervalle(t["reel_ppm"], t["bas_ppm"], t["haut_ppm"])
         # années écoulées entre la référence et l'âge jugé : 1 à 4 trimestres de plus = 1re année, etc.
         t["annees_apres"] = np.ceil((t["age_reel"] - t["age_reference"]).clip(lower=1) / par_an).astype(int)
         t["niveau"] = [niveau_ecart(e, a, seuils, pas) for e, a in zip(t["ecart_pct"], t["annees_apres"])]

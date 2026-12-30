@@ -175,3 +175,26 @@ def test_bayes_levels_ne_charge_que_les_niveaux_du_groupe():
     a = rejouer_projections(q, horizon=8, by="reference", groupes=["A1"], methodes=("bayes",),
                             bayes_levels=["SCULPTURE_C"])["detail"]
     assert a["prevu_ppm"].notna().any()
+
+
+def test_couverture_tolere_les_arrondis():
+    """Une réalité égale à une borne arrondie au millième (cohorte déjà mûre) est dans l'intervalle."""
+    from qualikpi.rejeu_projections import dans_intervalle
+    reel = pd.Series([774.060377, 1479.099678, 900.0])
+    bas = pd.Series([774.060, 1479.100, 800.0])
+    haut = pd.Series([774.060, 1500.5, 850.0])
+    assert dans_intervalle(reel, bas, haut).tolist() == [True, True, False]
+
+
+def test_annees_bayes_avec_niveaux():
+    """Avec bayes_levels, le bayésien par année voit les mêmes données que par trimestre (le groupe et sa
+    sculpture). Avant la correction, il ne voyait que le groupe : à cette coupure, aucune année projetée."""
+    from qualikpi.rejeu_projections import _filtrer, _niveaux_du_groupe, _prev_annees, _tronquer
+    q = _jeu_niveaux()
+    qg = _filtrer(q, "reference", "A3")
+    qn = _niveaux_du_groupe(q, qg, ["SCULPTURE_C"])
+    c = pd.Period("2025Q2", "Q")
+    options = {"by": "reference", "target": "A3", "levels": ["SCULPTURE_C"]}
+    seul = _prev_annees(_tronquer(qg, c), c, 8, "production", options)[1]
+    avec = _prev_annees(_tronquer(qg, c), c, 8, "production", options, qc_bayes=_tronquer(qn, c))[1]
+    assert seul["prevu"].notna().sum() == 0 and avec["prevu"].notna().sum() == len(avec) > 0

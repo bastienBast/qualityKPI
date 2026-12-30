@@ -3,6 +3,16 @@
 Format : une section par version, la plus récente en haut. Chaque ajout de fonction ou de KPI
 complète la section « Non publié » ; elle prend un numéro de version au moment de la fusion.
 
+## 0.22.2
+
+### Rejeu des projections : bayésien par année corrigé
+- Avec `bayes_levels`, le bayésien **par année** ne voyait que le groupe rejoué, pas sa sculpture (contrairement au
+  bayésien par trimestre) : un CAI sans assez de recul n'était pas projeté. D'où les 29 % d'années projetées du
+  rejeu sur la recette. Il voit maintenant les mêmes données que par trimestre.
+- Couverture : une réalité égale à une borne arrondie au millième (année déjà mûre, intervalle réduit à l'observé)
+  comptait comme ratée. Tolérance de 0,01 ppM (`dans_intervalle`), aussi dans `confronter_au_reel`. Sur un jeu
+  fictif de 8 ans, couverture du bayésien par année : 74 % → 88 % (années presque mûres : 51 % → 84 %).
+
 ## 0.22.1
 
 - Dépendances en option `pip install qualikpi[ml]` (scikit-learn, shap) pour `qualikpi.apprentissage.entrainer` ;
