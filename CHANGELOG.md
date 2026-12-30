@@ -3,6 +3,15 @@
 Format : une section par version, la plus récente en haut. Chaque ajout de fonction ou de KPI
 complète la section « Non publié » ; elle prend un numéro de version au moment de la fusion.
 
+## 0.18.4 — 2026-12-30
+
+### Corrigé
+- `rejouer_projections(by=…)` : les groupes sont choisis parmi ceux qui ont des volumes (production ou ventes
+  selon `exposure`). Avant, les `max_groupes` CAI qui avaient le plus de retours pouvaient n'avoir aucun volume
+  (cas de la recette : 496 CAI sur 7 815 couverts par la production), et rien ne se calculait. Une note compte les
+  groupes écartés ; `groupes` sans volume sont ignorés avec une note. `sandbox/rejeu_projections.py` explique une
+  synthèse vide.
+
 ## 0.18.3 — 2026-12-30
 
 ### Ajouté

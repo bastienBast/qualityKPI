@@ -125,3 +125,16 @@ def test_code_couleur_de_l_ecart(stable):
     # 2025Q1 → réalité jusqu'en 2026Q3 : au plus 6 trimestres de plus, donc 1re ou 2e année
     assert t["annees_apres"].max() <= 2
     assert sum(c["resume"][f"n_{n}"] for n in ("vert", "orange", "rouge")) == len(t)
+
+
+
+def test_groupes_sans_volume_ecartes(stable):
+    """Un CAI qui a des retours mais aucune production n'est pas choisi (sinon rien ne se calcule)."""
+    r = stable.tables["returns"]
+    fantome = r[r["reference"] == "A1"].assign(reference="SANS_VOLUME")
+    q = QualityKPI(returns=pd.concat([r, fantome, fantome]), production=stable.tables["production"])
+    rj = rejouer_projections(q, horizon=8, by="reference", max_groupes=2, methodes=("chain_ladder",))
+    assert "SANS_VOLUME" not in set(rj["detail"]["groupe"]) and not rj["detail"].empty
+    assert any("sans volume" in n for n in rj["notes"])
+    rj2 = rejouer_projections(q, horizon=8, by="reference", groupes=["SANS_VOLUME", "A2"], methodes=("chain_ladder",))
+    assert set(rj2["detail"]["groupe"]) == {"A2"} and any("demandé(s) sans volume" in n for n in rj2["notes"])

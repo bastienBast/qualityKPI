@@ -196,8 +196,28 @@ def rejouer_projections(q, coupures=None, horizon: int = 12, exposure: str = "pr
     if canon:
         if canon not in q.tables["returns"].columns:
             raise KeyError(f"rejouer_projections : colonne '{by}' absente des retours.")
-        valeurs = list(groupes) if groupes is not None else \
-            q.tables["returns"][canon].value_counts().head(int(max_groupes)).index.tolist()
+        vol = q.tables.get("production" if exposure == "production" else "sales")
+        if vol is None or canon not in vol.columns:
+            raise KeyError(f"rejouer_projections : colonne '{by}' absente des volumes ({exposure}).")
+        avec_volume = set(vol.loc[vol["quantity"] > 0, canon])
+        if groupes is not None:
+            valeurs = list(groupes)
+            sans = [v for v in valeurs if v not in avec_volume]
+            if sans:
+                notes.append(f"{len(sans)} groupe(s) demandé(s) sans volume ({exposure}) : ignoré(s) "
+                             f"({', '.join(map(str, sans[:10]))}{'…' if len(sans) > 10 else ''}).")
+            valeurs = [v for v in valeurs if v in avec_volume]
+        else:
+            # les groupes qui ont le plus de retours, parmi ceux qui ont des volumes (sans volume, aucune
+            # projection ni réalité ne se calcule)
+            comptes = q.tables["returns"][canon].value_counts()
+            ignores = int((~comptes.index.isin(list(avec_volume))).sum())
+            valeurs = comptes[comptes.index.isin(list(avec_volume))].head(int(max_groupes)).index.tolist()
+            if ignores:
+                notes.append(f"{ignores} {by} des retours sans volume ({exposure}) écartés du choix des groupes.")
+        if not valeurs:
+            raise ValueError(f"rejouer_projections : aucun {by} n'a à la fois des retours et des volumes "
+                             f"({exposure}).")
         perimetres = [(v, _filtrer(q, canon, v)) for v in valeurs]
     else:
         perimetres = [(None, q)]

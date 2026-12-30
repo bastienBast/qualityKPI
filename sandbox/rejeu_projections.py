@@ -82,8 +82,13 @@ def main(argv=None) -> dict:
         print("•", n)
     if len(rj["notes"]) > 15:
         print(f"• … {len(rj['notes']) - 15} autre(s) note(s) dans notes.txt")
-    with pd.option_context("display.width", 200, "display.max_columns", 20, "display.max_rows", 200):
-        print(rj["synthese"].to_string(index=False))
+    if rj["synthese"].empty:
+        print("Aucune cohorte jugée : il faut, pour au moins un groupe, des volumes et assez d'historique "
+              f"(au moins {a.horizon} trimestres après la coupure la plus ancienne). Voir les notes ; essayer "
+              "--horizon 8, ou --coupures plus anciennes.")
+    else:
+        with pd.option_context("display.width", 200, "display.max_columns", 20, "display.max_rows", 200):
+            print(rj["synthese"].to_string(index=False))
 
     SORTIE.mkdir(exist_ok=True)
     marque = time.strftime("%Y%m%d_%H%M")
