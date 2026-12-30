@@ -3,6 +3,25 @@
 Format : une section par version, la plus récente en haut. Chaque ajout de fonction ou de KPI
 complète la section « Non publié » ; elle prend un numéro de version au moment de la fusion.
 
+## 0.20.0
+
+### IQLE à maturité face au bayésien
+- `comparer_bayes` accepte l'IQLE avec `projection="maturity"` : une ligne par groupe (+ TOTAL) et année glissante,
+  IQLE observé, IQLE à maturité actuel [bas – haut] et bayésien [bas – haut], écart. `meme_vue` : le graphe de
+  l'IQLE à maturité avec les losanges bayésiens (titre « (bayésien) »).
+- Nouveau paramètre `tev_bayes(rolling_windows=n)` : `meta["rolling_summary"]`, par année glissante, les cohortes
+  des 3 années qui finissent à la référence (moins k ans), leurs retours à l'horizon et leur ppM (+ bornes), part
+  encore à venir. Même définition que l'IQLE à maturité.
+- Sur des données conformes au modèle, les deux méthodes sont à quelques % l'une de l'autre.
+- Cohortes arrivées à maturité : plus de fausse « divergence » due aux arrondis (tolérance de 0,01 ppM).
+
+### Graphiques
+- Chain-ladder : la note sous le graphe ne chevauche plus le titre de l'axe ; au-delà de 14 trimestres, libellés
+  inclinés et note plus bas.
+- TEV bayésienne : étiquettes de fin de courbe espacées d'une ligne de texte quelle que soit la hauteur des
+  courbes (l'écart était trop petit sur un graphe bas), décalées au-delà du tiret du niveau habituel ; hauteur du
+  graphe fixée à 560 px ; axe vertical agrandi si des étiquettes remontent au-dessus des courbes.
+
 ## 0.19.1
 
 ### Rejeu des projections : bayésien beaucoup plus rapide avec `bayes_levels`

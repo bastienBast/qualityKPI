@@ -107,3 +107,46 @@ def test_meme_vue_bayesienne(q, nom):
     else:
         assert np.allclose(v.table.set_index("cohort").loc[t["cohort"], "projected_ppm"], t["bayes_ppm"])
     v.to_plotly_dict()
+
+
+def test_iqle_a_maturite(q):
+    """IQLE à maturité face au bayésien : même horizon, mêmes années glissantes, mêmes groupes (+ TOTAL)."""
+    assert not comparable(q.compute("iqle")) and not comparable(q.compute("iqle", projection="next_year"))
+    r = q.compute("iqle", projection="maturity", by="family")
+    assert comparable(r)
+    c = comparer_bayes(r, q)
+    t = _commun(c, r.meta["projection"]["maturity_quarters"])
+    assert c["bayes"].params["rolling_windows"] == r.params["n_windows"]
+    attendu = r.table[r.table["ppm_proj"].notna()]
+    assert sorted(zip(t["family"], t["cohort"])) == sorted(zip(attendu["family"], attendu["label"]))
+    assert "TOTAL" in set(t["family"]) and t["bayes_ppm"].notna().all()
+    # cohortes toutes arrivées à maturité : les deux méthodes donnent l'observé, sans « divergence »
+    mures = t[t["status"] == "mûre"]
+    assert len(mures) and np.allclose(mures["bayes_ppm"], mures["current_ppm"], rtol=1e-4)
+    assert not mures["disjoint"].any()
+    # deux méthodes proches sur des données conformes au modèle
+    assert t["gap_pct"].abs().median() < 10
+
+
+def test_iqle_meme_vue(q):
+    r = q.compute("iqle", projection="maturity")
+    c = comparer_bayes(r, q)
+    v = c["meme_vue"]
+    t = c["table"]
+    x = v.table.set_index("label").loc[t["cohort"]]
+    assert np.allclose(x["ppm_proj"], t["bayes_ppm"]) and np.allclose(x["ppm_proj_low"], t["bayes_lower"])
+    assert v.table["ppm"].equals(r.table["ppm"])                       # l'observé ne change pas
+    assert "bayésien" in v.plot_defaults["title"] and "bayésien" not in r.plot_defaults["title"]
+    v.to_plotly_dict()
+
+
+def test_tev_bayes_annees_glissantes(q):
+    b = q.compute("tev_bayes", exposure="sales", horizon=8, rolling_windows=3, levels=[], by="family")
+    g = __import__("pandas").DataFrame(b.meta["rolling_summary"])
+    assert set(g["window"]) <= {0, 1, 2} and "TOTAL" in set(g["family"])
+    assert (g.loc[g["family"] != "TOTAL", "cohorts"] <= 12).all()          # 3 ans de trimestres au plus
+    tot = g[g["family"] == "TOTAL"].set_index("window")
+    corps = g[g["family"] != "TOTAL"].groupby("window")
+    assert np.allclose(tot["production"], corps["production"].sum().loc[tot.index])
+    assert (g["projected_ppm_lower"] <= g["projected_ppm"] + 1e-6).all()
+    assert not q.compute("tev_bayes", exposure="sales", horizon=8, levels=[]).meta["rolling_summary"]

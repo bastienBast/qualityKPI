@@ -220,6 +220,44 @@ def _ordonner_niveaux(niveaux: list, correspondances: dict, warnings: list) -> l
     return niveaux
 
 
+def _annees_glissantes(fins_g: dict, n_fenetres, ref_idx: int, unit: str, by: list, quantiles,
+                       total: bool) -> pd.DataFrame:
+    """Années glissantes « à maturité », comme l'IQLE projeté : pour la fenêtre k (0 = la plus récente), les
+    cohortes des 3 années qui finissent à la référence moins k ans, la somme de leurs retours à l'horizon
+    (observés + projetés, tirage par tirage) rapportée à la somme de leur production (ou de leurs ventes)."""
+    if not n_fenetres:
+        return pd.DataFrame()
+    par_an = PAR_AN[unit]
+    lignes, cumul = [], {}
+
+    def ligne(cle, k, ret, n, obs, nb):
+        med, lo, hi = quantiles(ret)
+        fin = ref_idx - par_an * k
+        lignes.append({**cle, "window": k, "period_end": _libelle(fin, unit),
+                       "first_cohort": _libelle(fin - 3 * par_an + 1, unit), "cohorts": nb, "production": n,
+                       "observed_returns": obs, "projected_returns": med, "projected_returns_lower": lo,
+                       "projected_returns_upper": hi, "projected_ppm": med / n * 1e6,
+                       "projected_ppm_lower": lo / n * 1e6, "projected_ppm_upper": hi / n * 1e6,
+                       "share_projected": float(1 - obs / med) if med > 0 else 0.0})
+
+    for g, fins in fins_g.items():
+        for k in range(int(n_fenetres)):
+            fin = ref_idx - par_an * k
+            cs = [i for i in fins if fin - 3 * par_an + 1 <= i <= fin]
+            n = sum(fins[i][1] for i in cs)
+            if not cs or n <= 0:
+                continue
+            ret = sum(fins[i][0] for i in cs)
+            obs = sum(fins[i][2] for i in cs)
+            ligne(dict(zip(by, g)), k, ret, n, obs, len(cs))
+            t = cumul.setdefault(k, [0.0, 0.0, 0.0, 0])
+            t[0], t[1], t[2], t[3] = t[0] + ret, t[1] + n, t[2] + obs, t[3] + len(cs)
+    if total:
+        for k, (ret, n, obs, nb) in sorted(cumul.items()):
+            ligne({b: TOTAL for b in by}, k, ret, n, obs, nb)
+    return pd.DataFrame(lignes)
+
+
 def _mcmc_cohorte(c: Cohorte, horizon, weib, prior, confidence, draws, tune, chains, seed, seule=True,
                   niveau_loi="groupe", rappel=None):
     """MCMC d'une cohorte (TEVModel), puis repli : forme / échelle du niveau retenu, puis Bayes empirique (None).
@@ -284,6 +322,11 @@ def _mcmc_cohorte(c: Cohorte, horizon, weib, prior, confidence, draws, tune, cha
                                     "l'intervalle qui se compare à la réalité ; « moyenne » = ancien intervalle, "
                                     "sur la seule espérance (plus étroit, trop confiant face aux retours "
                                     "constatés)."},
+        "rolling_windows": {"type": ["integer", "null"], "default": None,
+                            "description": "Nombre d'années glissantes à résumer comme l'IQLE à maturité : pour "
+                                           "chacune, les cohortes des 3 années qui finissent à la référence "
+                                           "(moins k ans), leurs retours à l'horizon et leur ppM (meta "
+                                           "rolling_summary). Sert à comparer l'IQLE projeté au bayésien."},
         "levels": {"type": ["array", "null"], "default": NIVEAUX_DEFAUT,
                    "description": "Niveaux supérieurs pour la loi de délai, du plus fin au plus large, après "
                                   "« by » et avant l'ensemble des données. Défaut : sculpture puis cluster "
@@ -358,7 +401,7 @@ def _mcmc_cohorte(c: Cohorte, horizon, weib, prior, confidence, draws, tune, cha
     },
 )
 def tev_bayes(returns, production=None, by=None, target=None, levels=None, law_level=None, unit="Q", horizon=20, future_periods=None,
-              future_production=None, improvement=None, exposure="production", sales=None, interval="prediction",
+              future_production=None, improvement=None, exposure="production", sales=None, interval="prediction", rolling_windows=None,
               method="rapide", confidence=0.95, min_returns=10, recul_min=0.5, precision_max=0.2, dispersion_min=0.3, band_min=0.1,
               mcmc_maturity_min=0.5, draws=1000, tune=1000, chains=4, seed=0, ref_quarter=None,
               as_of=None) -> KPIResult:
@@ -439,6 +482,9 @@ def tev_bayes(returns, production=None, by=None, target=None, levels=None, law_l
     Vues additionnées (tirages de la méthode rapide, intervalles par somme des simulations)
         - ``meta["year_summary"]`` : par année de fabrication (et groupe, + ``TOTAL`` avec ``by``) : production,
           retours observés, retours et ppM projetés à l'horizon (+ bornes) ;
+        - ``meta["rolling_summary"]`` (avec ``rolling_windows``) : par année glissante ``window`` (0 = celle qui finit
+          à la référence) et groupe (+ ``TOTAL``) : cohortes des 3 années de la fenêtre, production, retours
+          observés, retours et ppM à l'horizon (+ bornes), ``share_projected`` — l'IQLE à maturité, en bayésien ;
         - ``meta["calendar"]`` : retours attendus par période calendaire à venir (``future_periods`` périodes),
           venant des cohortes existantes et des cohortes à venir ; ``meta["calendar_year"]`` : la même chose par
           année (colonne ``periods`` : périodes couvertes) ;
@@ -683,6 +729,7 @@ def tev_bayes(returns, production=None, by=None, target=None, levels=None, law_l
     # ------------------------------------------------------------------ projection
     lignes, courbes = [], []
     annees_g, calendrier_g, courbes_annee = {}, {}, []
+    fins_g, sans_loi = {}, []                       # retours à l'horizon par cohorte (années glissantes)
     infos_weib, infos_prior, references, cv_groupes, niveaux_ref, fh_groupes, horizons = {}, {}, {}, {}, {}, {}, {}
     a_projeter = [g for g in groupes if cibles is None or g in cibles]
     if method == "mcmc":                                     # suivi : seules les cohortes échantillonnées comptent
@@ -705,6 +752,7 @@ def tev_bayes(returns, production=None, by=None, target=None, levels=None, law_l
             warnings.append(f"{etiquette} : niveau imposé {law_level} refusé (conditions non remplies), loi de "
                             f"délai prise au niveau du dessus ({retenu[0]}). Détail dans level_choice.")
         if retenu is None:
+            sans_loi.append(g)
             warnings.append(f"{etiquette} : projection impossible (aucun niveau n'a assez de retours et de "
                             f"précision pour la loi de délai).")
             for c in cohortes:
@@ -802,6 +850,7 @@ def tev_bayes(returns, production=None, by=None, target=None, levels=None, law_l
             acc["n"] += c.n
             acc["obs"] += float(passe[min(h, H)])
             acc["h"].append(h)
+            fins_g.setdefault(g, {})[int(c.extra["c"])] = (cum[:, -1], float(c.n), float(passe[min(h, H)]))
             for k in range(1, n_futur + 1):
                 attendu = c.n * p_c * (FF[h + k] - FF[h + k - 1])
                 cal_obs[:, k - 1] += rng_aleas.poisson(np.clip(attendu, 0, None)) if aleas else attendu
@@ -893,6 +942,8 @@ def tev_bayes(returns, production=None, by=None, target=None, levels=None, law_l
                               "horizon": next(iter(t_acc["H"])) if len(t_acc["H"]) == 1 else np.nan,
                               "projected_returns": med, "projected_returns_lower": lo, "projected_returns_upper": hi})
     annuel = pd.DataFrame(lignes_an)
+    glissant = _annees_glissantes(fins_g, rolling_windows, ref_idx, unit, by, quantiles,
+                                  total=bool(by) and len(fins_g) > 1 and cibles is None and not sans_loi)
     if len(annuel):
         for suf in ("", "_lower", "_upper"):
             annuel[f"projected_ppm{suf}"] = np.where(annuel["production"] > 0, annuel[f"projected_returns{suf}"]
@@ -1044,7 +1095,7 @@ def tev_bayes(returns, production=None, by=None, target=None, levels=None, law_l
     return KPIResult(
         "tev_bayes", t, float(len(above)), "cohorte(s) au-dessus du niveau habituel",
         f"Cohortes en dérive — TEV bayésienne {h_txt}", "",
-        dict(by=by or None, target=target, levels=niveaux_actifs or None, law_level=law_level, exposure=exposure, interval=interval, unit=unit, horizon=horizon, method=method,
+        dict(by=by or None, target=target, levels=niveaux_actifs or None, law_level=law_level, exposure=exposure, interval=interval, rolling_windows=rolling_windows, unit=unit, horizon=horizon, method=method,
              confidence=confidence, min_returns=min_returns, recul_min=recul_min, precision_max=precision_max,
              dispersion_min=dispersion_min, band_min=band_min, mcmc_maturity_min=mcmc_maturity_min,
              future_periods=future_periods, future_production=future_production, improvement=improvement,
@@ -1053,7 +1104,8 @@ def tev_bayes(returns, production=None, by=None, target=None, levels=None, law_l
               "weibull": infos_weib, "prior": infos_prior, "methods": methodes, "levels_used": niveaux_utilises,
               "unit": unit, "confidence": confidence, "above": above["cohort"].tolist(), "headline": head,
               "future": infos_futur, "year_summary": enregistrements(annuel), "calendar": enregistrements(calendrier),
-              "calendar_year": enregistrements(calendrier_an), "year_curves": courbes_annee},
+              "calendar_year": enregistrements(calendrier_an), "year_curves": courbes_annee,
+              "rolling_summary": enregistrements(glissant)},
         plot_defaults={"kind": "tev_bayes", "reference_ppm": reference, "horizon": h_unique or "auto",
                        "unit": unit, "confidence": confidence, "by": by, "curves": courbes,
                        "year_curves": courbes_annee},

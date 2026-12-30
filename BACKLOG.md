@@ -84,8 +84,8 @@ En parallèle (déjà en cours) :
    toutes les manières de projeter (chain-ladder, Bornhuetter-Ferguson, Weibull, bayésien) et choisir celle qu'on
    veut selon l'analyse (paramètre de méthode de projection dans chaque KPI), plutôt que d'en imposer une. En
    attendant le verdict du rejeu, la comparaison bayésienne reste dans la page Analyse KPI (retirée de la gestion
-   des alertes), avec le même graphique en version bayésienne ; à faire : l'IQLE (projection bayésienne et son
-   graphique jumeau). Le contrat « score » est fait en 5 ;
+   des alertes), avec le même graphique en version bayésienne, IQLE à maturité compris (0.20.0). Le contrat
+   « score » est fait en 5 ;
    reste le contrat « projection », le registre et le banc commun, avec les méthodes existantes sans changer
    leurs résultats. *Prérequis de* : 8, 10, 11.
 8. Moteur bayésien : Delta N `BAYES` d'abord (Bayes empirique), rejeu de la recette FIXE / STAT / BAYES — M.
@@ -102,7 +102,7 @@ En parallèle (déjà en cours) :
     données conformes au modèle) car il ne portait que sur l'espérance ; **corrigé en 0.19.0** (intervalle de
     prédiction, aléa des retours à venir compris : ≈ 85 %), ancien intervalle en option. À vérifier sur vraies
     données (test 7, `--comparer-intervalles`) ; s'il reste un peu court, piste : incertitude du niveau habituel
-    (prior) et variation du taux dans le temps. Reste : verdict du rejeu (test 7), projection de l'IQLE en bayésien,
+    (prior) et variation du taux dans le temps. Reste : verdict du rejeu (test 7),
     bascule par défaut si le rejeu la justifie.
     Inclut « prédire avant les retours » à partir de la fabrication. *Dépend de* : 4, 7.
 

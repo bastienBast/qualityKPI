@@ -285,7 +285,7 @@ vraies données avec un long historique (au moins `horizon` trimestres après la
 ### Comparer avec la projection actuelle (`comparer_bayes`)
 
 Pour juger le bayésien face aux méthodes actuelles (chain-ladder et Bornhuetter-Ferguson de la TEV et de
-`chain_ladder`, Weibull unique de `maturity_projection`), `comparer_bayes` refait la projection en bayésien dans
+`chain_ladder`, Weibull unique de `maturity_projection`, IQLE à maturité), `comparer_bayes` refait la projection en bayésien dans
 les **mêmes conditions** (périmètre, dénominateur, trimestre de référence, horizon, maille, intervalle à 90 %) :
 
 ```python
@@ -297,7 +297,10 @@ cmp["table"]                      # cohorte : observé, actuelle [bas – haut],
 cmp["bayes"].plot(**cmp["plot"])  # même graphe que tev_bayes (vue par année pour une TEV)
 ```
 
-`disjoint` signale les cohortes dont les deux intervalles ne se recouvrent pas. Par défaut, la loi de délai est
+`cmp["meme_vue"].plot()` : le même graphique que la projection actuelle, avec les valeurs bayésiennes (ex. barres
+chain-ladder, losanges de l'IQLE à maturité). IQLE (`projection="maturity"`) : une ligne par groupe et année
+glissante, avec `tev_bayes(rolling_windows=n)` qui somme les cohortes des 3 années du dénominateur, tirage par
+tirage. `disjoint` signale les cohortes dont les deux intervalles ne se recouvrent pas. Par défaut, la loi de délai est
 apprise sur le même périmètre ; `by="CAI", target="753125", levels=[...]` avec des données plus larges (sculpture)
 la fait emprunter au niveau du dessus. La webapp ATB affiche ce bloc sous chaque projection.
 

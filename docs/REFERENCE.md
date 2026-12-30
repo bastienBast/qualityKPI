@@ -3811,6 +3811,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
 | `by` | string / array / null | None | Groupe projeté (niveau le plus fin), ex. CAI. Défaut : tout le périmètre d'un bloc. |
 | `target` | string / number / array / null | None | Groupe(s) de by à projeter, ex. un CAI. Les autres groupes chargés ne sont pas projetés (calcul plus court) mais servent aux niveaux du dessus (sculpture, cluster) : charger le périmètre de la sculpture ou du cluster, pas seulement le CAI. Plusieurs colonnes dans by : « valeur1 / valeur2 ». |
 | `interval` | string | prediction | Méthode rapide : « prediction » (défaut) = incertitude sur le taux de retours et la loi de délai, plus l'aléa des retours à venir (Poisson) — l'intervalle qui se compare à la réalité ; « moyenne » = ancien intervalle, sur la seule espérance (plus étroit, trop confiant face aux retours constatés). |
+| `rolling_windows` | integer / null | None | Nombre d'années glissantes à résumer comme l'IQLE à maturité : pour chacune, les cohortes des 3 années qui finissent à la référence (moins k ans), leurs retours à l'horizon et leur ppM (meta rolling_summary). Sert à comparer l'IQLE projeté au bayésien. |
 | `levels` | array / null | ['SCULPTURE_C', 'CLUSTER_RESULT'] | Niveaux supérieurs pour la loi de délai, du plus fin au plus large, après « by » et avant l'ensemble des données. Défaut : sculpture puis cluster (SCULPTURE_C, CLUSTER_RESULT) ; ex. ["SCULPTURE_C", "PCP"]. Un niveau absent des données est ignoré (avertissement). L'ordre compte (lu du plus fin au plus large) : un avertissement signale un ordre qui paraît inversé ou deux niveaux qui ne s'emboîtent pas. Ces niveaux ne contiennent que les données fournies : pour emprunter à toute la sculpture, la fournir (ex. webapp : « Données utilisées pour la loi de délai »). |
 | `law_level` | string / null | None | Niveau de la loi de délai imposé (ex. SCULPTURE_C, un des levels, ou « ensemble ») : la forme des délais est apprise sur tous les retours de ce niveau (CAI compris) ; les niveaux plus fins (dont by, le CAI seul) ne sont pas testés. S'il ne remplit pas lui-même les conditions, la cascade remonte au niveau du dessus (avertissement). Seul le taux de retours p reste propre à chaque groupe. Défaut (vide) : automatique, le niveau le plus fin qui remplit les conditions. |
 | `unit` | string | Q | Unité des cohortes et des âges : trimestre (Q), mois (M) ou année (A : toutes les fabrications d'une année forment une cohorte ; année de référence entamée exclue). |
@@ -3896,6 +3897,7 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
     "law_level": null,
     "exposure": "production",
     "interval": "prediction",
+    "rolling_windows": null,
     "unit": "Q",
     "horizon": 20,
     "method": "rapide",
@@ -5326,7 +5328,8 @@ Extrait de `res.to_dict(max_rows=2)` (format renvoyé aux agents) :
           621.61
         ]
       }
-    ]
+    ],
+    "rolling_summary": []
   },
   "warnings": [],
   "n_rows": 12,

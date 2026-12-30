@@ -12,10 +12,12 @@ projection bayésienne et un tableau cohorte par cohorte, pour juger les deux m�
     cmp["bayes"].plot(**cmp["plot"])
 
 KPI pris en charge : ``tev`` (avec ``projection=True``, comparaison par année de fabrication), ``chain_ladder``
-et ``maturity_projection`` (par trimestre de fabrication).
+et ``maturity_projection`` (par trimestre de fabrication), ``iqle`` avec ``projection="maturity"`` (par année
+glissante : l'IQLE une fois arrivés tous les retours des ventes, ou de la production, du dénominateur).
 
 Conventions d'âge : ``tev_bayes`` et la TEV projettent jusqu'à l'âge ``horizon`` inclus. ``chain_ladder`` compte
 les âges 0 à ``horizon`` − 1 et ``maturity_projection`` ``maturity_quarters`` trimestres de vie : horizon − 1.
+L'IQLE à maturité suit la convention de la TEV (âge de maturité inclus).
 
 Méthode rapide (Bayes empirique) seulement : quelques secondes. Par défaut, la loi de délai est apprise sur le
 périmètre de la projection actuelle (comparaison stricte). ``by`` / ``target`` / ``levels`` / ``law_level``
@@ -28,7 +30,7 @@ import pandas as pd
 
 from .result import KPIResult
 
-KPI_COMPARABLES = ("tev", "chain_ladder", "maturity_projection")
+KPI_COMPARABLES = ("tev", "chain_ladder", "maturity_projection", "iqle")
 NIVEAU = 0.9
 COLONNES = ["cohort", "status", "current_method", "age_observed", "observed_ppm", "current_ppm", "current_lower",
             "current_upper", "bayes_ppm", "bayes_lower", "bayes_upper", "gap_pct", "disjoint", "bayes_level"]
@@ -38,7 +40,15 @@ def comparable(result) -> bool:
     """Le résultat porte-t-il une projection que :func:`comparer_bayes` sait refaire en bayésien ?"""
     if not isinstance(result, KPIResult) or result.name not in KPI_COMPARABLES:
         return False
+    if result.name == "iqle":
+        proj = result.meta.get("projection") or {}
+        return (result.params.get("projection") == "maturity" and proj.get("maturity_quarters") is not None
+                and "ppm_proj" in result.table.columns)
     return result.name != "tev" or bool(result.params.get("projection")) and bool(result.meta.get("projection"))
+
+
+def _cles_iqle(result: KPIResult) -> list:
+    return [c for c in (result.params.get("by") or []) if c in result.table.columns]
 
 
 def _reglages(result: KPIResult) -> dict:
@@ -47,6 +57,12 @@ def _reglages(result: KPIResult) -> dict:
     if result.name == "tev":
         horizon = int(m["maturity_quarters"])                # âge h inclus, même convention
         reglages = {"exposure": p.get("exposure", "sales"), "ref_quarter": p.get("ref_quarter")}
+    elif result.name == "iqle":                                # même convention que la TEV
+        horizon = int(m["projection"]["maturity_quarters"])
+        reglages = {"exposure": p.get("exposure", "sales"), "ref_quarter": p.get("ref_quarter"),
+                    "rolling_windows": int(p.get("n_windows", 4))}
+        if p.get("by"):
+            reglages["by"] = list(p["by"])
     elif result.name == "chain_ladder":
         horizon = int(p.get("horizon", 12)) - 1               # âges 0 à horizon − 1
         reglages = {"exposure": p.get("exposure", "production"), "ref_quarter": p.get("ref_quarter")}
@@ -70,6 +86,16 @@ def _actuelle(result: KPIResult) -> pd.DataFrame:
                              "age_observed": t["observed_age"], "observed_ppm": t["observed_ppm"],
                              "current_ppm": t["projected_ppm"], "current_lower": t.get("low_ppm"),
                              "current_upper": t.get("high_ppm")})
+    if result.name == "iqle":                                  # une ligne par groupe et année glissante
+        t = result.table
+        t = t[(t["window"] >= 0) & t["ppm_proj"].notna()]
+        by = _cles_iqle(result)
+        out = t[by + ["label"]].rename(columns={"label": "cohort"}).assign(
+            status=np.where(t["share_projected"].fillna(1) <= 0, "mûre", "projetée"),
+            current_method="IQLE à maturité (chain-ladder)", age_observed=np.nan,
+            observed_ppm=t["ppm"], current_ppm=t["ppm_proj"], current_lower=t["ppm_proj_low"],
+            current_upper=t["ppm_proj_high"])
+        return out.astype({"cohort": str}).reset_index(drop=True)
     t = result.table.copy()
     by = [c for c in (result.params.get("by") or []) if c in t.columns]
     if result.name == "chain_ladder":
@@ -99,6 +125,24 @@ def _bayesienne(result: KPIResult, bayes: KPIResult) -> pd.DataFrame:
         return pd.DataFrame({"cohort": a["year"].astype(int).astype(str), "bayes_ppm": a["projected_ppm"],
                              "bayes_lower": a["projected_ppm_lower"], "bayes_upper": a["projected_ppm_upper"],
                              "bayes_level": niv})
+    if result.name == "iqle":                                  # années glissantes, tirage par tirage
+        a = pd.DataFrame(bayes.meta.get("rolling_summary") or [])
+        if a.empty:
+            return pd.DataFrame(columns=["cohort"])
+        libelles = result.table.drop_duplicates("window").set_index("window")["label"]
+        by = [c for c in _cles_iqle(result) if c in a.columns]
+        a = a[a["window"].isin(libelles.index)]
+        t = bayes.table
+        niv = {}
+        if len(t) and "level" in t.columns:
+            for _, r in t.drop_duplicates(by or None).iterrows() if by else [(0, t.iloc[0])]:
+                niv[tuple(str(r[c]) for c in by)] = f"{r['level']} {r['level_value']}".strip()
+        return a[by].astype(str).assign(
+            cohort=a["window"].map(libelles).astype(str).to_numpy(), bayes_ppm=a["projected_ppm"].to_numpy(),
+            bayes_lower=a["projected_ppm_lower"].to_numpy(), bayes_upper=a["projected_ppm_upper"].to_numpy(),
+            bayes_share=a["share_projected"].to_numpy(),
+            bayes_level=[niv.get(tuple(str(r[c]) for c in by), "ensemble des groupes" if by else
+                                 next(iter(niv.values()), "")) for _, r in a.iterrows()])
     t = bayes.table
     t = t[t["status"] != "à venir"]
     by = [c for c in (result.params.get("by") or []) if c in t.columns]
@@ -154,6 +198,23 @@ def vue_bayes(result: KPIResult, cmp: dict) -> KPIResult:
         with np.errstate(divide="ignore", invalid="ignore"):
             t.loc[ok, "factor"] = (t.loc[ok, "projected_ppm"] / t.loc[ok, "obs_ppm"]).to_numpy()
         out.table = t
+    elif result.name == "iqle":
+        t = out.table.copy()
+        by = _cles_iqle(result)
+        cles = by + ["label"]
+        cmp_t = t_cmp.rename(columns={"cohort": "label"})
+        m = t[cles].astype(str).merge(cmp_t[cles + ["bayes_ppm", "bayes_lower", "bayes_upper"]
+                                            + (["bayes_share"] if "bayes_share" in cmp_t.columns else [])]
+                                      .astype({c: str for c in cles}), on=cles, how="left")
+        ok = m["bayes_ppm"].notna().to_numpy() & t["ppm_proj"].notna().to_numpy()
+        t.loc[ok, "ppm_proj"] = m.loc[ok, "bayes_ppm"].to_numpy()
+        t.loc[ok, "ppm_proj_low"] = m.loc[ok, "bayes_lower"].to_numpy()
+        t.loc[ok, "ppm_proj_high"] = m.loc[ok, "bayes_upper"].to_numpy()
+        if "bayes_share" in m.columns:
+            t.loc[ok, "share_projected"] = m.loc[ok, "bayes_share"].to_numpy()
+        out.table = t
+        if out.plot_defaults.get("title"):
+            out.plot_defaults = {**out.plot_defaults, "title": f"{out.plot_defaults['title']} (bayésien)"}
     elif result.name == "tev":
         courbes = {str(d["cohort"]): d for d in cmp["bayes"].meta.get("year_curves") or []}
         t = out.table.copy()
@@ -210,10 +271,17 @@ def comparer_bayes(result: KPIResult, q, by=None, target=None, levels=None, law_
         reglages["levels"] = reglages.get("levels", [])          # tout le périmètre d'un bloc, pas de cascade
     elif "levels" not in reglages and by is None:
         reglages["levels"] = []                                  # groupes de la projection actuelle → ensemble
+    if result.name == "iqle" and "by" in reglages and target is None and by is None:
+        reglages["levels"] = []                                  # groupes de l'IQLE, puis l'ensemble
     bayes = q.compute("tev_bayes", method="rapide", unit="Q", confidence=NIVEAU, **{**reglages, **kwargs})
     actuelle, bay = _actuelle(result), _bayesienne(result, bayes)
     cles = [c for c in actuelle.columns if c in bay.columns]          # cohorte (+ colonnes de by)
-    if target is not None and result.name != "tev":            # seule la cible est projetée en bayésien
+    if result.name == "iqle":
+        actuelle = actuelle.astype({c: str for c in cles})
+        if target is not None:                                   # seule la cible est projetée en bayésien
+            gr = [c for c in cles if c != "cohort"]
+            actuelle = actuelle.merge(bay[gr].drop_duplicates(), on=gr) if gr else actuelle
+    elif target is not None and result.name != "tev":          # seule la cible est projetée en bayésien
         actuelle = actuelle[actuelle["cohort"].isin(bay["cohort"])]
     table = actuelle.merge(bay, on=cles, how="left")
     for col in ("bayes_ppm", "bayes_lower", "bayes_upper", "bayes_level"):
@@ -224,13 +292,19 @@ def comparer_bayes(result: KPIResult, q, by=None, target=None, levels=None, law_
     with np.errstate(divide="ignore", invalid="ignore"):
         table["gap_pct"] = (table["bayes_ppm"] / table["current_ppm"].where(table["current_ppm"] > 0) - 1) * 100
     lo_c, hi_c = table["current_lower"].astype(float), table["current_upper"].astype(float)
-    table["disjoint"] = ((table["bayes_lower"] > hi_c) | (table["bayes_upper"] < lo_c)).fillna(False)
+    tol = 0.01                                              # ppM : arrondis des résumés bayésiens
+    table["disjoint"] = ((table["bayes_lower"] - hi_c > tol) | (lo_c - table["bayes_upper"] > tol)).fillna(False)
     table = table[[c for c in cles if c != "cohort"] + [c for c in COLONNES if c in table.columns]]
     notes = [f"Mêmes données, même dénominateur ({reglages.get('exposure')}), jusqu'à l'âge "
              f"{reglages['horizon']} (trimestres), intervalles à {int(NIVEAU * 100)} %."]
     if result.name == "maturity_projection":
         notes.append("La projection actuelle (Weibull unique) n'a pas d'intervalle : seule la valeur centrale se "
                      "compare.")
+    if result.name == "iqle":
+        notes.append("IQLE à maturité : par année glissante, les ventes (ou la production) des 3 années du "
+                     "dénominateur et tous leurs retours jusqu'à l'âge de maturité ; somme des cohortes, tirage par "
+                     "tirage. La projection actuelle mesure la loi de délai sur tout le périmètre ; le bayésien "
+                     "la prend au niveau le plus fin qui le permet.")
     if result.name == "tev":
         notes.append("TEV : années de fabrication, somme des trimestres de l'année (projection bayésienne "
                      "trimestrielle).")

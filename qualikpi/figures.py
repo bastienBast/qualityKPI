@@ -352,9 +352,15 @@ def chain_ladder_figure(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
         "Le profil de développement des cohortes anciennes est appliqué aux récentes (sans hypothèse de loi).<br>"
         "Rouge : cohorte en cours qui finira nettement au-dessus du niveau habituel (bas de l'intervalle au-dessus "
         "de la ligne).<br>Orange : cohorte terminée au-dessus (même règle) ; gris : trop récente pour projeter.",
-        -0.2)]
+        0)]
+    # note sous le titre de l'axe, en pixels : elle ne chevauche ni les trimestres ni le titre, quelle que soit la
+    # hauteur du graphe ; beaucoup de trimestres : libellés inclinés, note plus bas
+    incline = len(x) > 14
+    if incline:
+        layout["xaxis"]["tickangle"] = -45
+    layout["annotations"][-1].update({"yanchor": "top", "yshift": -95 if incline else -58})
     layout["legend"] = {"orientation": "h", "y": 1.1}
-    layout["margin"].update({"b": 140, "t": 80})
+    layout["margin"].update({"b": 190 if incline else 150, "t": 80})
     return {"data": traces, "layout": layout}
 
 
@@ -491,11 +497,21 @@ def tev_bayes_courbes(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
         annotations.append({"x": ages[-1], "y": med[-1], "xref": "x", "yref": "y", "showarrow": False,
                             "xanchor": "left", "xshift": 6, "font": {"size": 11, "color": col}, "_groupe": c["cohort"],
                             "text": f"<b>{c['cohort']}</b> ≈ {_fr(med[-1], 0)} [{_fr(lo[-1], 0)} – {_fr(hi[-1], 0)}]"})
+    hauteur, marge_h, marge_b = 560, 90, 190
+    zone_px = hauteur - marge_h - marge_b                 # hauteur de la zone de tracé, en pixels
+    y_haut = max([v for tr in traces for v in (tr.get("y") or []) if isinstance(v, (int, float)) and np.isfinite(v)]
+                 + [1.0])
     if annotations:                                       # liées à leur courbe, décalées si trop proches
-        haut = max((max(c["upper"]) for c in mises_en_avant), default=1) or 1
         x_max = max(float(a["x"]) for a in annotations)
-        traces, annotations = etiquettes_liees(traces, annotations, ecart=0.05 * haut)
-        layout.setdefault("xaxis", {})["range"] = [-0.5, x_max * 1.45 + 1]     # place des étiquettes dans le graphe
+        x_fin = x_max * 1.45 + 1
+        # écart vertical : une ligne de texte (16 px) à l'échelle de l'axe, quelle que soit la hauteur des courbes
+        ecart = 16 / zone_px * y_haut * 1.08
+        # écart horizontal : au-delà du tiret du niveau habituel (26 px de large, centré sur l'horizon)
+        traces, annotations = etiquettes_liees(traces, annotations, ecart=ecart, decalage=0.035 * (x_fin + 0.5))
+        layout.setdefault("xaxis", {})["range"] = [-0.5, x_fin]     # place des étiquettes dans le graphe
+        y_etiq = max([tr["y"][0] for tr in traces if tr.get("mode") == "text" and tr.get("y")] + [0.0])
+        if y_etiq + ecart > y_haut * 1.05:                # étiquettes remontées au-dessus des courbes : on les garde
+            layout.setdefault("yaxis", {})["range"] = [0, y_etiq + ecart]
     ref = df["reference_ppm"].dropna().iloc[0] if "reference_ppm" in df.columns and df["reference_ppm"].notna().any() \
         else None
     h_proj = int(df["horizon"].dropna().iloc[0]) if "horizon" in df.columns and df["horizon"].notna().any() else None
@@ -524,7 +540,8 @@ def tev_bayes_courbes(df: pd.DataFrame, spec: dict, layout: dict) -> dict:
     layout["annotations"][-1].update({"yanchor": "top", "yshift": -58})
     layout["legend"] = {"title": {"text": "Année de fabrication" if par_annee else ("Cohorte" if mures_visibles else "Cohorte (en cours / à venir)")},
                         "orientation": "v", "x": 1.02, "y": 1}
-    layout["margin"].update({"r": 260, "b": 190, "t": 90})
+    layout["margin"].update({"r": 260, "b": marge_b, "t": marge_h})
+    layout["height"] = hauteur                            # assez de place pour les étiquettes de fin de courbe
     return {"data": traces, "layout": layout}
 
 

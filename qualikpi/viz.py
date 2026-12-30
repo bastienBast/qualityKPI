@@ -71,13 +71,13 @@ def highlight_items(highlights: list[dict], color_of) -> tuple[list[dict], dict 
 CUSTOM_FIGURES: dict = {}
 
 
-def etiquettes_liees(traces: list[dict], annotations: list[dict], ecart: float | None = None
-                     ) -> tuple[list[dict], list[dict]]:
+def etiquettes_liees(traces: list[dict], annotations: list[dict], ecart: float | None = None,
+                     decalage: float = 0.0) -> tuple[list[dict], list[dict]]:
     """Étiquettes de fin de courbe liées à leur courbe : chaque annotation qui porte ``_groupe`` (le legendgroup
     de la courbe) devient une trace texte du même groupe. Masquer la courbe dans la légende masque alors aussi son
     étiquette (une annotation Plotly, elle, reste affichée). ``ecart`` : écart vertical minimal entre deux
-    étiquettes (unités de l'axe y) ; les étiquettes trop proches sont remontées. Renvoie (traces, annotations
-    restantes)."""
+    étiquettes (unités de l'axe y) ; les étiquettes trop proches sont remontées. ``decalage`` : écart horizontal
+    entre le bout de la courbe et l'étiquette (unités de l'axe x). Renvoie (traces, annotations restantes)."""
     liees = [a for a in annotations if "_groupe" in a]
     autres = [a for a in annotations if "_groupe" not in a]
     precedente = None
@@ -87,7 +87,7 @@ def etiquettes_liees(traces: list[dict], annotations: list[dict], ecart: float |
             y = precedente + ecart
         precedente = y
         police = a.get("font", {})
-        traces.append({"type": "scatter", "mode": "text", "x": [a["x"]], "y": [y], "text": ["  " + a["text"]],
+        traces.append({"type": "scatter", "mode": "text", "x": [float(a["x"]) + decalage], "y": [y], "text": ["  " + a["text"]],
                        "textposition": "middle right", "textfont": {"size": police.get("size", 11),
                                                                     "color": police.get("color", "#111827")},
                        "legendgroup": a["_groupe"], "showlegend": False, "hoverinfo": "skip", "cliponaxis": False,
