@@ -9,10 +9,12 @@
 #     python exploration_ml.py              # tables de la recette (requêtes de sql/, cache)
 #     python exploration_ml.py --exemple    # données inventées, avec une dérive et des actions connues
 #
-# Dans Dataiku : copier les cellules dans un notebook, remplacer la cellule « Données » par la lecture des
-# datasets (mêmes noms de colonnes Oracle).
+# Dans Dataiku : notebook Python (code env avec qualikpi ≥ 0.21.0 et pyarrow), copier tout le fichier, remplir
+# DATASETS_DATAIKU (noms des datasets retours, ventes, production : mêmes colonnes Oracle que sql/, CREATION_DT
+# comprise) et DOSSIER_DATAIKU (dossier géré qui reçoit les résultats). Le script lit alors les datasets au lieu
+# des requêtes de sql/.
 #
-# Résultats dans `sandbox/exploration_ml/` (ignoré par git : données internes).
+# Résultats dans `sandbox/exploration_ml/` (ignoré par git : données internes), ou dans le dossier géré.
 
 # %% Réglages
 import pathlib
@@ -62,6 +64,11 @@ ACTIONS_CSV = None
 DATE_ACTION = "START_DT"
 HORIZON_MOIS = 6
 
+#: Dataiku : noms des datasets (None : pas dans Dataiku, requêtes de sql/) et dossier géré des résultats
+DATASETS_DATAIKU = None        # ex. {"retours": "QTB_RETOURS", "ventes": "QTB_VENTES", "production": "QTB_PROD"}
+DOSSIER_DATAIKU = None         # ex. "exploration_ml" (nom ou identifiant du dossier géré)
+ACTIONS_DATAIKU = None         # dataset de la base d'actions, quand elle sera là
+
 SORTIE = ICI / "exploration_ml"
 EXEMPLE = "--exemple" in sys.argv
 
@@ -72,6 +79,17 @@ if EXEMPLE:
     e = exemple()
     retours, ventes, production, actions = e["retours"], e["ventes"], e["production"], e["actions"]
     print(f"Données inventées. Dérive : {e['derive']}")
+elif DATASETS_DATAIKU:
+    import dataiku
+
+    def lire(nom):
+        return dataiku.Dataset(nom).get_dataframe() if nom else None
+
+    retours = lire(DATASETS_DATAIKU["retours"])
+    ventes, production = lire(DATASETS_DATAIKU.get("ventes")), lire(DATASETS_DATAIKU.get("production"))
+    actions = lire(ACTIONS_DATAIKU)
+    if actions is not None:
+        actions[DATE_ACTION] = pd.to_datetime(actions[DATE_ACTION], errors="coerce")
 else:
     import donnees_sql
 
@@ -81,6 +99,20 @@ else:
 print(f"Retours : {len(retours):,} · ventes : {0 if ventes is None else len(ventes):,} · production : "
       f"{0 if production is None else len(production):,}".replace(",", " "))
 SORTIE.mkdir(exist_ok=True)
+
+
+def enregistrer(df: pd.DataFrame, nom: str) -> None:
+    """Résultat dans sandbox/exploration_ml/ et, dans Dataiku, dans le dossier géré."""
+    chemin = SORTIE / nom
+    if nom.endswith(".parquet"):
+        df.to_parquet(chemin, index=False)
+    else:
+        df.to_csv(chemin, index=False, sep=";", decimal=",", encoding="utf-8-sig")
+    if DOSSIER_DATAIKU:
+        import dataiku
+
+        dataiku.Folder(DOSSIER_DATAIKU).upload_file(nom, str(chemin))
+    print(f"→ {nom}")
 
 # %% Délais de saisie : un retour est-il saisi longtemps après sa date de retour ?
 delais = delais_de_saisie(retours)
@@ -95,8 +127,12 @@ t0 = time.time()
 
 
 def avancement(fait, total):
-    if fait % 12 == 0 or fait == total:
-        print(f"  {fait}/{total} mois · {time.time() - t0:.0f} s")
+    """Une ligne par trimestre calculé : mois faits, temps écoulé, temps restant estimé."""
+    if fait % 3 == 0 or fait == total:
+        ecoule = time.time() - t0
+        reste = ecoule / fait * (total - fait)
+        barre = "█" * int(30 * fait / total) + "·" * (30 - int(30 * fait / total))
+        print(f"  {barre} {fait}/{total} mois · {ecoule:.0f} s écoulées · reste ≈ {reste:.0f} s", flush=True)
 
 
 obs, notes = construire_observations(retours, ventes, production, maille=MAILLE, debut=DEBUT, fin=FIN,
@@ -105,8 +141,8 @@ obs, notes = construire_observations(retours, ventes, production, maille=MAILLE,
                                      niveaux_relatifs=NIVEAUX_RELATIFS, cols=cols, progression=avancement)
 for n in notes:
     print("·", n)
-obs.to_parquet(SORTIE / "observations.parquet", index=False)
-print(f"{obs.shape[0]:,} lignes × {obs.shape[1]} colonnes → {SORTIE / 'observations.parquet'}".replace(",", " "))
+print(f"{obs.shape[0]:,} lignes × {obs.shape[1]} colonnes".replace(",", " "))
+enregistrer(obs, "observations.parquet")
 
 # %% Combien de périmètres par date ? (trop peu : maille trop fine, passer à la sculpture)
 par_mois = obs.groupby("date_observation").size()
@@ -114,7 +150,7 @@ print(par_mois.describe().round(0).to_string())
 
 # %% Profil des variables : remplissage, stabilité dans le temps
 profil = profil_variables(obs, MAILLE)
-profil.to_csv(SORTIE / "profil_variables.csv", index=False, sep=";", decimal=",")
+enregistrer(profil, "profil_variables.csv")
 print(profil.groupby("famille").agg(variables=("variable", "size"), remplissage=("remplissage", "median"))
       .to_string())
 print("\nÀ regarder :")
@@ -123,7 +159,7 @@ print(profil[profil["avis"] != ""][["variable", "remplissage", "distinctes", "ps
 
 # %% Variables redondantes (|corrélation de Spearman| ≥ 0,95)
 paires = paires_correlees(obs, MAILLE)
-paires.to_csv(SORTIE / "paires_correlees.csv", index=False, sep=";", decimal=",")
+enregistrer(paires, "paires_correlees.csv")
 print(paires.head(30).to_string(index=False))
 
 # %% Avec la base d'actions : étiquette et pouvoir prédictif de chaque variable
@@ -133,9 +169,9 @@ if actions is not None:
         print("·", n)
     apprentissage = etiq[etiq["action"].notna()]
     pp = pouvoir_predictif(apprentissage, "action", MAILLE)
-    pp.to_csv(SORTIE / "pouvoir_predictif.csv", index=False, sep=";", decimal=",")
+    enregistrer(pp, "pouvoir_predictif.csv")
     print("Variables les plus liées aux actions (AUC à date égale) :")
     print(pp.head(25)[["variable", "auc", "auc_meme_mois", "sens", "renseignee"]].to_string(index=False))
-    etiq.to_parquet(SORTIE / "observations_etiquetees.parquet", index=False)
+    enregistrer(etiq, "observations_etiquetees.parquet")
 else:
     print("Pas encore de base d'actions (ACTIONS_CSV) : étiquette et pouvoir prédictif plus tard.")

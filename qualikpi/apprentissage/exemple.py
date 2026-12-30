@@ -82,6 +82,7 @@ def exemple(seed: int = 0, n_cai: int = 24, debut="2014-01", fin="2026-11", deri
     # saisie : quelques jours, parfois plusieurs mois après le retour
     r["CREATION_DT"] = r["RETURN_DT"] + pd.to_timedelta(np.where(rng.random(n) < 0.1, rng.integers(60, 200, n),
                                                                  rng.integers(0, 20, n)), unit="D")
+    r["CREATION_DT"] = r["CREATION_DT"].clip(upper=_date([m1], [28])[0])          # rien saisi après la fin
     r["MANUFACT_YEAR_MONTH"] = np.where(rng.random(n) < 0.02, 999912, _ym(r["_fab"]))
     r["ITEM_NB"] = 1
     r["GEOGRAPHIC_AREA_C"] = r["COUNTRY_C"].map(zones)

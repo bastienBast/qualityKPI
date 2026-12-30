@@ -13,6 +13,9 @@ complète la section « Non publié » ; elle prend un numéro de version au mom
 - Script `sandbox/exploration_ml.py` en cellules (VS Code, notebook Dataiku), résultats dans
   `sandbox/exploration_ml/` (ignoré par git).
 - `sandbox/sql/retours.sql` : ajout de `CREATION_DT`.
+- Le script lit directement les datasets Dataiku (`DATASETS_DATAIKU`) et dépose les résultats dans un dossier géré
+  (`DOSSIER_DATAIKU`) ; avancement mois par mois avec le temps restant estimé.
+- Dernière date d'observation par défaut : le dernier mois de retour chargé.
 
 ## 0.20.0
 

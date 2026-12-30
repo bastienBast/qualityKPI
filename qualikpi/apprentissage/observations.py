@@ -336,13 +336,13 @@ def construire_observations(retours: pd.DataFrame, ventes: pd.DataFrame | None =
     """Une ligne par périmètre ``maille`` et fin de mois de ``debut`` à ``fin`` (``'2018-01'``, ``'202401'``…),
     avec ``min_retours`` retours connus sur les 12 derniers mois au moins.
 
-    ``debut`` par défaut : 8 ans avant ``fin`` ; ``fin`` : le dernier mois saisi. Les 3 ans avant ``debut`` doivent
+    ``debut`` par défaut : 8 ans avant ``fin`` ; ``fin`` : le dernier mois de retour chargé. Les 3 ans avant ``debut`` doivent
     être chargés (IQLE : moyenne des ventes de 3 années glissantes ; évolutions sur un an).
 
     Renvoie (observations, notes). ``progression(fait, total)`` : rappel après chaque mois.
     """
     d = preparer(retours, ventes, production, maille, attributs, top_modalites, niveaux_relatifs, cols)
-    fin_m = mois_de(fin) if fin is not None else int(d.retours["_m_conn"].max())
+    fin_m = mois_de(fin) if fin is not None else int(d.retours["_m_ret"].max())   # dernier mois de retours
     debut_m = mois_de(debut) if debut is not None else fin_m - 95
     premier = int(d.retours["_m_ret"].min())
     if debut_m - premier < 36:
