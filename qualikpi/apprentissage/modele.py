@@ -94,6 +94,10 @@ def entrainer(obs: pd.DataFrame, cible: str, maille, moteur: str = "sklearn", pa
     Xt, _ = _matrice(test, cols, codes, moteur)
     ya, yt = app[cible].to_numpy(int), test[cible].to_numpy(int)
 
+    try:
+        import sklearn  # noqa: F401 - métriques et importance, quel que soit le moteur
+    except ImportError as exc:
+        raise ImportError("entrainer : scikit-learn est nécessaire (pip install qualikpi[ml]).") from exc
     if moteur == "lightgbm":
         import lightgbm as lgb
 

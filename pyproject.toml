@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "qualikpi"
-version = "0.22.0"
+version = "0.22.1"
 description = "KPI de suivi des retours clients pour un service qualité industriel (pandas, Plotly, agents Dataiku)."
 readme = "README.md"
 requires-python = ">=3.9"
@@ -19,6 +19,8 @@ azure = ["azure-identity>=1.15", "azure-storage-file-datalake>=12.14"]
 alerting = ["oracledb>=2", "python-dateutil>=2.8"]
 # projection TEV bayésienne en MCMC (tev_bayes(method="mcmc"), qualikpi.bayes.TEVModel)
 bayes = ["pymc>=5", "arviz>=0.15"]
+# apprentissage sur les actions (qualikpi.apprentissage : modèle, SHAP) ; LightGBM en plus si disponible
+ml = ["scikit-learn>=1.2", "shap>=0.42"]
 
 [project.scripts]
 qualikpi-gallery = "qualikpi.gallery:main"

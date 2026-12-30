@@ -173,6 +173,7 @@ def test_action_en_cours_ecartee(plusieurs_derives):
 
 
 def test_modele_et_rapport(plusieurs_derives):
+    pytest.importorskip("sklearn")                       # pip install qualikpi[ml]
     from qualikpi.apprentissage import entrainer, rapport_html
 
     e, etiq = plusieurs_derives

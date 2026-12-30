@@ -3,6 +3,12 @@
 Format : une section par version, la plus récente en haut. Chaque ajout de fonction ou de KPI
 complète la section « Non publié » ; elle prend un numéro de version au moment de la fusion.
 
+## 0.22.1
+
+- Dépendances en option `pip install qualikpi[ml]` (scikit-learn, shap) pour `qualikpi.apprentissage.entrainer` ;
+  message clair si scikit-learn manque ; tests d'intégration continue avec ces dépendances (le test du modèle
+  échouait faute de scikit-learn).
+
 ## 0.22.0
 
 ### Apprendre des actions passées : premier modèle, SHAP et rapport HTML
