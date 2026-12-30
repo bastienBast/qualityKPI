@@ -13,7 +13,8 @@ observée depuis : le ppM réellement atteint par chaque cohorte à l'horizon.
 Méthodes comparées (même dénominateur, même horizon, intervalles au même niveau) :
 
 - par trimestre de fabrication : ``chain_ladder``, ``maturity_projection`` (Weibull unique, sans intervalle,
-  production seulement) et ``bayes`` (``tev_bayes``, méthode rapide) ;
+  production seulement) et ``bayes`` (``tev_bayes``, méthode rapide, intervalle de prédiction) ; sur demande,
+  ``bayes (intervalle moyenne)`` (ancien intervalle, pour comparer) ;
 - par année de fabrication : ``tev`` (projection de la TEV : chain-ladder + Bornhuetter-Ferguson) et
   ``bayes (année)`` (``tev_bayes`` sommé par année, comme :func:`qualikpi.comparer_bayes`).
 
@@ -46,6 +47,8 @@ from .suivi import signaler
 
 NIVEAU = 0.9
 METHODES = ("chain_ladder", "maturity_projection", "bayes", "tev", "bayes (année)")
+#: méthodes en plus, sur demande (``methodes=``) : bayésien avec l'ancien intervalle, sur la seule espérance
+METHODES_OPTION = ("bayes (intervalle moyenne)",)
 #: colonne de date de chaque table : on garde ce qui était connu à la coupure
 _DATES = {"returns": ("return_date", "prod_date"), "production": ("prod_date",), "sales": ("period",)}
 _TRANCHES_T = [(1, 2, "1-2"), (3, 4, "3-4"), (5, 8, "5-8"), (9, 10**6, "9+")]
@@ -178,7 +181,7 @@ def rejouer_projections(q, coupures=None, horizon: int = 12, exposure: str = "pr
     """
     from .noms import vers_canonique
 
-    methodes = [m for m in methodes if m in METHODES]
+    methodes = [m for m in methodes if m in METHODES + METHODES_OPTION]
     notes = []
     if exposure != "production" and "maturity_projection" in methodes:
         methodes.remove("maturity_projection")
@@ -249,7 +252,9 @@ def rejouer_projections(q, coupures=None, horizon: int = 12, exposure: str = "pr
             prev = {}
             for m, f in (("chain_ladder", lambda: _prev_chain_ladder(qc_g, c, horizon, exposure)),
                          ("maturity_projection", lambda: _prev_maturity(qc_g, c, horizon, exposure)),
-                         ("bayes", lambda: _prev_bayes(qc_bayes, c, horizon, exposure, opt_bayes))):
+                         ("bayes", lambda: _prev_bayes(qc_bayes, c, horizon, exposure, opt_bayes)),
+                         ("bayes (intervalle moyenne)",
+                          lambda: _prev_bayes(qc_bayes, c, horizon, exposure, {**opt_bayes, "interval": "moyenne"}))):
                 if m in methodes:
                     try:
                         prev[m] = ("trimestre", f())
@@ -344,7 +349,7 @@ def synthese_rejeu(detail: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(lignes, columns=cols)
 
 
-__all__ = ["rejouer_projections", "synthese_rejeu", "METHODES"]
+__all__ = ["rejouer_projections", "synthese_rejeu", "METHODES", "METHODES_OPTION"]
 
 
 # --------------------------------------------------------------------- une projection face à la réalité

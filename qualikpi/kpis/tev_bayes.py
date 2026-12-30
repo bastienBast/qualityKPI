@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 
 from .._utils import as_list, qty
-from ..bayes.rapide import (Cohorte, age_quantile, ajuster_weibull_commun, incertitude_t90, prior_beta,
+from ..bayes.rapide import (avec_aleas, Cohorte, age_quantile, ajuster_weibull_commun, incertitude_t90, prior_beta,
                             projeter_rapide)
 from ..bayes.tev_model import weibull_cdf
 from ..registry import AS_OF, kpi
@@ -278,6 +278,12 @@ def _mcmc_cohorte(c: Cohorte, horizon, weib, prior, confidence, draws, tune, cha
                                   "projetés (calcul plus court) mais servent aux niveaux du dessus (sculpture, "
                                   "cluster) : charger le périmètre de la sculpture ou du cluster, pas seulement le "
                                   "CAI. Plusieurs colonnes dans by : « valeur1 / valeur2 »."},
+        "interval": {"type": "string", "enum": ["prediction", "moyenne"], "default": "prediction",
+                     "description": "Méthode rapide : « prediction » (défaut) = incertitude sur le taux de "
+                                    "retours et la loi de délai, plus l'aléa des retours à venir (Poisson) — "
+                                    "l'intervalle qui se compare à la réalité ; « moyenne » = ancien intervalle, "
+                                    "sur la seule espérance (plus étroit, trop confiant face aux retours "
+                                    "constatés)."},
         "levels": {"type": ["array", "null"], "default": NIVEAUX_DEFAUT,
                    "description": "Niveaux supérieurs pour la loi de délai, du plus fin au plus large, après "
                                   "« by » et avant l'ensemble des données. Défaut : sculpture puis cluster "
@@ -352,7 +358,8 @@ def _mcmc_cohorte(c: Cohorte, horizon, weib, prior, confidence, draws, tune, cha
     },
 )
 def tev_bayes(returns, production=None, by=None, target=None, levels=None, law_level=None, unit="Q", horizon=20, future_periods=None,
-              future_production=None, improvement=None, exposure="production", sales=None, method="rapide", confidence=0.95, min_returns=10, recul_min=0.5, precision_max=0.2, dispersion_min=0.3, band_min=0.1,
+              future_production=None, improvement=None, exposure="production", sales=None, interval="prediction",
+              method="rapide", confidence=0.95, min_returns=10, recul_min=0.5, precision_max=0.2, dispersion_min=0.3, band_min=0.1,
               mcmc_maturity_min=0.5, draws=1000, tune=1000, chains=4, seed=0, ref_quarter=None,
               as_of=None) -> KPIResult:
     """Projection TEV bayésienne : quel ppM chaque cohorte de fabrication atteindra-t-elle à ``horizon`` ?
@@ -724,7 +731,12 @@ def tev_bayes(returns, production=None, by=None, target=None, levels=None, law_l
         cv_groupes[g] = max(cv if cv is not None else dispersion_min, band_min)
         fh_groupes[g] = float(weibull_cdf(float(H), weib["scale"], weib["shape"]))
         niveaux_ref[g] = prior["mean"] * fh_groupes[g] * 1e6
-        rapides, tir = projeter_rapide(cohortes, H, weib, prior, confidence, seed=seed + i_g, retour_tirages=True)
+        if interval not in ("prediction", "moyenne"):
+            raise ValueError("tev_bayes : interval doit valoir 'prediction' ou 'moyenne'.")
+        aleas = interval == "prediction"
+        rapides, tir = projeter_rapide(cohortes, H, weib, prior, confidence, seed=seed + i_g, retour_tirages=True,
+                                       aleas=aleas)
+        rng_aleas = np.random.default_rng([int(seed), i_g, 11])
         for c, s in zip(cohortes, rapides):
             mure = c.hindsight >= H
             methode, conv = "bayes empirique", ("sans échantillonnage" if weib["cov"] is not None
@@ -780,21 +792,19 @@ def tev_bayes(returns, production=None, by=None, target=None, levels=None, law_l
                                                               "h": [], "futures": 0})
             return acc
 
-        for c, p_c in zip(cohortes, tir["p"]):
+        for c, p_c, cum_c in zip(cohortes, tir["p"], tir["courbes"]):
             h = int(c.hindsight)
             r_c = np.asarray(c.counts, float)[:h]
-            R = float(r_c.sum())
             passe = np.concatenate([[0.0], np.cumsum(r_c)])
-            cum = np.empty((nt, H + 1))
-            for age in range(H + 1):
-                cum[:, age] = passe[age] if age <= h else R + c.n * p_c * (FF[age] - FF[h])
+            cum = cum_c                                    # mêmes tirages que la cohorte (aléa compris)
             acc = annee_de(c.extra["c"])
             acc["cumul"] += cum
             acc["n"] += c.n
             acc["obs"] += float(passe[min(h, H)])
             acc["h"].append(h)
             for k in range(1, n_futur + 1):
-                cal_obs[:, k - 1] += c.n * p_c * (FF[h + k] - FF[h + k - 1])
+                attendu = c.n * p_c * (FF[h + k] - FF[h + k - 1])
+                cal_obs[:, k - 1] += rng_aleas.poisson(np.clip(attendu, 0, None)) if aleas else attendu
         if futur:
             # cohorte à venir = cohorte typique du groupe : niveau habituel, écart entre cohortes observé (au moins
             # band_min ; dispersion_min si trop peu de cohortes avancées pour le mesurer)
@@ -807,14 +817,17 @@ def tev_bayes(returns, production=None, by=None, target=None, levels=None, law_l
                 n_c = float(n_tot) * parts.get(g, 0.0)
                 p_f = rng_f.beta(a_f, b_f, nt) * (1 - imp / 100)
                 cum = n_c * p_f[:, None] * FF[: H + 1].T
+                if aleas:
+                    cum = avec_aleas(cum, 0, rng_f)
                 acc = annee_de(i_c)
                 acc["cumul"] += cum
                 acc["n"] += n_c
                 acc["h"].append(0)
                 acc["futures"] += 1
                 for k in range(j, n_futur + 1):
-                    cal_fut[:, k - 1] += n_c * p_f * (FF[k - j + 1] - FF[k - j])
-                ppm = p_f * FF[H] * 1e6
+                    attendu = n_c * p_f * (FF[k - j + 1] - FF[k - j])
+                    cal_fut[:, k - 1] += rng_f.poisson(np.clip(attendu, 0, None)) if aleas else attendu
+                ppm = cum[:, -1] / n_c * 1e6 if n_c > 0 else p_f * FF[H] * 1e6
                 lo_f, med_f, hi_f = np.quantile(ppm, [q_a, 0.5, 1 - q_a])
                 lignes.append({
                     **dict(zip(by, g)), "cohort": _libelle(i_c, unit), "production": n_c, "age_observed": 0,
@@ -1031,7 +1044,7 @@ def tev_bayes(returns, production=None, by=None, target=None, levels=None, law_l
     return KPIResult(
         "tev_bayes", t, float(len(above)), "cohorte(s) au-dessus du niveau habituel",
         f"Cohortes en dérive — TEV bayésienne {h_txt}", "",
-        dict(by=by or None, target=target, levels=niveaux_actifs or None, law_level=law_level, exposure=exposure, unit=unit, horizon=horizon, method=method,
+        dict(by=by or None, target=target, levels=niveaux_actifs or None, law_level=law_level, exposure=exposure, interval=interval, unit=unit, horizon=horizon, method=method,
              confidence=confidence, min_returns=min_returns, recul_min=recul_min, precision_max=precision_max,
              dispersion_min=dispersion_min, band_min=band_min, mcmc_maturity_min=mcmc_maturity_min,
              future_periods=future_periods, future_production=future_production, improvement=improvement,

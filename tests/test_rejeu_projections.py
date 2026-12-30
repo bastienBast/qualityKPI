@@ -151,3 +151,15 @@ def test_cohortes_communes(rejeu):
     t = s[(s["base"] == "toutes") & (s["tranche_recul"] == "toutes")]
     assert (c.set_index(["maille", "methode"])["cohortes"]
             <= t.set_index(["maille", "methode"])["cohortes"]).all()
+
+
+
+def test_intervalle_de_prediction_couvre_mieux(stable):
+    """Données conformes au modèle : l'intervalle de prédiction (aléa des retours à venir compris) couvre la
+    réalité nettement mieux que l'ancien, sur la seule espérance."""
+    rj = rejouer_projections(stable, horizon=8, by="reference",
+                             methodes=("bayes", "bayes (intervalle moyenne)"))
+    s = rj["synthese"].query("base == 'communes' and tranche_recul == 'toutes'").set_index("methode")
+    assert s.loc["bayes", "couverture_pct"] >= 75
+    assert s.loc["bayes", "couverture_pct"] > s.loc["bayes (intervalle moyenne)", "couverture_pct"] + 10
+    assert s.loc["bayes", "largeur_mediane_pct"] > s.loc["bayes (intervalle moyenne)", "largeur_mediane_pct"]

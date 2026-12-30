@@ -37,7 +37,8 @@ Les données de recette sont générées : aucun verdict sur les méthodes ne se
    recul : erreur, biais, **couverture** (face à 90 %), largeur, part projetée — **sur la base « communes »**
    (mêmes cohortes pour toutes les méthodes) pour comparer, la base « toutes » pour voir ce que chaque méthode
    sait projeter. Décide la bascule du moteur de
-   projection (point 10) et la suite de l'intervalle rapide (point 10, « premier signal »).
+   projection (point 10) ; ajouter `--comparer-intervalles` pour juger l'intervalle de prédiction (0.19.0)
+   face à l'ancien.
 8. **MCMC** : `import pytensor; print(repr(pytensor.config.cxx))` doit donner un chemin (compilateur) ; script
    de test 1 puis 4 chaînes ; puis `tev_bayes(method="mcmc")` sur un CAI, barre de progression comprise.
 9. **Alerting v2 en parallèle de la v1** (point 6) : comparaison semaine par semaine.
@@ -97,10 +98,11 @@ En parallèle (déjà en cours) :
     d'âge de la TEV, ordre des niveaux vérifié, guide de réglage, déploiement webapp) ; **comparaison à la
     projection actuelle** `comparer_bayes` (0.16.0), affichée sous chaque projection de la webapp ; **rejeu dans
     le temps** `rejouer_projections` (0.18.0) et **projection passée face à la réalité** `confronter_au_reel`
-    (0.18.1, webapp). **Premier signal** (données de test, à confirmer par le rejeu sur vraies données) :
-    l'intervalle de la méthode rapide est trop serré (couverture ≈ 65-75 % pour 90-95 % annoncés), car la loi de
-    délai y est traitée comme connue ; piste si confirmé : propager son incertitude (bootstrap ou approximation
-    de Laplace) dans la méthode rapide. Reste : verdict du rejeu (test 7), projection de l'IQLE en bayésien,
+    (0.18.1, webapp). **Intervalle de la méthode rapide** : trop serré (couverture ≈ 62 % pour 95 % sur des
+    données conformes au modèle) car il ne portait que sur l'espérance ; **corrigé en 0.19.0** (intervalle de
+    prédiction, aléa des retours à venir compris : ≈ 85 %), ancien intervalle en option. À vérifier sur vraies
+    données (test 7, `--comparer-intervalles`) ; s'il reste un peu court, piste : incertitude du niveau habituel
+    (prior) et variation du taux dans le temps. Reste : verdict du rejeu (test 7), projection de l'IQLE en bayésien,
     bascule par défaut si le rejeu la justifie.
     Inclut « prédire avant les retours » à partir de la fabrication. *Dépend de* : 4, 7.
 

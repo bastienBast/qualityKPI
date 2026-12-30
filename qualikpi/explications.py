@@ -496,6 +496,9 @@ mûres (dont le recul dépasse l'âge final).
 - **Méthode** (`method`) : **rapide** (secondes, intervalle sur le taux de retours) ; **mcmc** (PyMC, long,
   intervalle qui inclut l'incertitude de la loi de délai, repli automatique s'il ne converge pas).
 - **Niveau de confiance** (`confidence`) : largeur de l'intervalle (95 % par défaut).
+- **Intervalle** (`interval`, méthode rapide) : **prediction** (défaut) = incertitude sur le taux et la loi de
+  délai, plus l'aléa des retours à venir — c'est ce qui se compare à la réalité ; **moyenne** = ancien
+  intervalle, sur la seule espérance, plus étroit et trop confiant face aux retours constatés.
 - **Production à venir** et **% d'amélioration** : projettent les cohortes à fabriquer et les retours par période.
 
 #### 8. Quand rien n'est projeté

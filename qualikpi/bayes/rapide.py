@@ -208,12 +208,29 @@ def _tirer_p(R, n, Fh, alpha, beta, rng):
     return np.minimum(grille[i] * np.exp(rng.uniform(-pas / 2, pas / 2, i.size)), 0.999)
 
 
+def avec_aleas(courbe: np.ndarray, h: int, rng) -> np.ndarray:
+    """Ajoute l'aléa des retours à venir à des courbes de retours **attendus** cumulés (tirages × âges, en
+    nombre de retours) : au-delà de l'âge ``h`` (déjà observé), chaque accroissement attendu devient un tirage
+    de Poisson. La médiane bouge à peine ; l'intervalle couvre alors le nombre de retours réellement constaté,
+    pas seulement leur espérance."""
+    if courbe.shape[1] <= h + 1:
+        return courbe
+    inc = np.clip(np.diff(courbe[:, h:], axis=1), 0, None)
+    out = courbe.copy()
+    out[:, h + 1:] = courbe[:, [h]] + np.cumsum(rng.poisson(inc), axis=1)
+    return out
+
+
 def projeter_rapide(cohortes: list[Cohorte], horizon: int, weib: dict, prior: dict, confidence: float = 0.95,
-                    n_tirages: int = 1000, seed: int = 0, retour_tirages: bool = False):
+                    n_tirages: int = 1000, seed: int = 0, retour_tirages: bool = False, aleas: bool = True):
     """PPM cumulé à ``horizon`` de chaque cohorte (médiane et intervalle) et courbe par âge.
 
-    ``retour_tirages=True`` : renvoie aussi les tirages (``shapes``, ``scales`` communs, ``p`` par cohorte) pour
-    additionner des cohortes tirage par tirage (vue par année, retours par période calendaire)."""
+    ``aleas`` (défaut) : intervalle **de prédiction** — incertitude sur le taux de retours et la loi de délai,
+    plus l'aléa des retours à venir (Poisson) ; c'est ce qui se compare à la réalité. ``aleas=False`` : ancien
+    intervalle, sur la seule espérance (plus étroit, trop confiant face aux retours réellement constatés).
+
+    ``retour_tirages=True`` : renvoie aussi les tirages (``shapes``, ``scales`` communs, ``p`` et ``courbes`` en
+    nombre de retours, par cohorte) pour additionner des cohortes tirage par tirage (vue par année)."""
     rng = np.random.default_rng(seed)
     if weib.get("cov") is not None:
         th = rng.multivariate_normal(weib["theta"], weib["cov"], size=n_tirages)
@@ -223,7 +240,7 @@ def projeter_rapide(cohortes: list[Cohorte], horizon: int, weib: dict, prior: di
         scales = np.full(n_tirages, weib["scale"])
     a = (1 - confidence) / 2
     ages = np.arange(horizon + 1, dtype=float)
-    sorties, tirages_p = [], []
+    sorties, tirages_p, tirages_c = [], [], []
     for c in cohortes:
         r = np.asarray(c.counts, float)[: c.hindsight]
         R = float(r.sum())
@@ -238,6 +255,9 @@ def projeter_rapide(cohortes: list[Cohorte], horizon: int, weib: dict, prior: di
                 courbe[:, j] = passe[int(age)]
             else:
                 courbe[:, j] = R + c.n * p * (weibull_cdf(age, scales, shapes) - Fh)
+        if aleas and c.n > 0:
+            courbe = avec_aleas(courbe, min(h, ages.size - 1), rng)
+        tirages_c.append(courbe)
         courbe = courbe / c.n * 1e6 if c.n > 0 else np.full_like(courbe, np.nan)
         lo, med, hi = np.quantile(courbe, [a, 0.5, 1 - a], axis=0)
         sorties.append({
@@ -249,7 +269,7 @@ def projeter_rapide(cohortes: list[Cohorte], horizon: int, weib: dict, prior: di
                        "upper": hi.round(3).tolist()},
         })
     if retour_tirages:
-        return sorties, {"shapes": shapes, "scales": scales, "p": tirages_p}
+        return sorties, {"shapes": shapes, "scales": scales, "p": tirages_p, "courbes": tirages_c}
     return sorties
 
 

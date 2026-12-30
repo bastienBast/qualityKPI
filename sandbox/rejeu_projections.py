@@ -6,6 +6,7 @@ Depuis le dossier sandbox (mêmes requêtes et même cache que le banc d'essai, 
     python rejeu_projections.py --by CAI --max-groupes 30         # CAI par CAI (les 30 qui ont le plus de retours)
     python rejeu_projections.py --by CAI --bayes-levels SCULPTURE_L,CLUSTER_CODE   # bayésien avec cascade
     python rejeu_projections.py --coupures 2022Q4,2023Q2,2023Q4 --horizon 8
+    python rejeu_projections.py --by CAI --comparer-intervalles      # intervalle bayésien actuel et ancien
     python rejeu_projections.py --exemple                         # données de test (vérifie que ça tourne)
 
 Lecture seule : rien n'est écrit en base. Résultats (synthèse, détail, notes) dans sandbox/rejeu_projections/,
@@ -34,7 +35,7 @@ sys.path.insert(0, str(ICI.parent))
 sys.path.insert(0, str(ICI))
 
 from qualikpi import QualityKPI  # noqa: E402
-from qualikpi.rejeu_projections import METHODES, rejouer_projections  # noqa: E402
+from qualikpi.rejeu_projections import METHODES, METHODES_OPTION, rejouer_projections  # noqa: E402
 from qualikpi.suivi import suivi  # noqa: E402
 
 SORTIE = ICI / "rejeu_projections"
@@ -52,7 +53,10 @@ def main(argv=None) -> dict:
     p.add_argument("--max-groupes", type=int, default=30)
     p.add_argument("--groupes", help="groupes à rejouer, ex. 753125,780123 (défaut : ceux qui ont le plus de retours)")
     p.add_argument("--exposure", default="production", choices=["production", "sales"])
-    p.add_argument("--methodes", help=f"sous-ensemble de {', '.join(METHODES)}")
+    p.add_argument("--methodes", help=f"parmi {', '.join(METHODES + METHODES_OPTION)} (défaut : "
+                                      f"{', '.join(METHODES)}) ; guillemets autour des noms avec espaces")
+    p.add_argument("--comparer-intervalles", action="store_true",
+                   help="ajoute « bayes (intervalle moyenne) » : l'ancien intervalle bayésien, pour comparer")
     p.add_argument("--bayes-levels", help="avec --by : cascade du bayésien sur toutes les données, ex. SCULPTURE_L")
     p.add_argument("--exemple", action="store_true", help="données de test de qualikpi au lieu de la base")
     a = p.parse_args(argv)
@@ -75,7 +79,8 @@ def main(argv=None) -> dict:
     with suivi(avancement):
         rj = rejouer_projections(q, coupures=_liste(a.coupures), horizon=a.horizon, exposure=a.exposure,
                                  by=a.by, groupes=_liste(a.groupes), max_groupes=a.max_groupes,
-                                 methodes=tuple(_liste(a.methodes) or METHODES),
+                                 methodes=tuple((_liste(a.methodes) or list(METHODES))
+                                                + (list(METHODES_OPTION) if a.comparer_intervalles else [])),
                                  bayes_levels=_liste(a.bayes_levels))
     print()
     for n in rj["notes"][:15]:

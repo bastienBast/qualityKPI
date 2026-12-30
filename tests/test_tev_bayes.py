@@ -488,3 +488,17 @@ def test_legende_des_cohortes_projetees(q_niv, vue):
     assert all(len(t["x"]) for t in legende)                       # pas d'entrée sur une trace vide
     noms = {t["name"] for t in legende}
     assert {g for g in groupes if g != "niveau habituel"} <= noms | {"niveau habituel"}
+
+
+
+def test_intervalle_moyenne_en_option(q_niv):
+    """interval="moyenne" : l'ancien intervalle (plus étroit), même médiane à peu près."""
+    a = q_niv.tev_bayes(by="reference", target="A1", ref_quarter="2026Q4").table
+    b = q_niv.tev_bayes(by="reference", target="A1", ref_quarter="2026Q4", interval="moyenne").table
+    p = a["status"] == "projetée"
+    larg_a = (a.loc[p, "upper_ppm"] - a.loc[p, "lower_ppm"]).median()
+    larg_b = (b.loc[p, "upper_ppm"] - b.loc[p, "lower_ppm"]).median()
+    assert larg_a > larg_b
+    assert np.allclose(a.loc[p, "projected_ppm"], b.loc[p, "projected_ppm"], rtol=0.05)
+    with pytest.raises(ValueError):
+        q_niv.tev_bayes(by="reference", target="A1", ref_quarter="2026Q4", interval="autre")

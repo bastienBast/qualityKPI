@@ -3,6 +3,20 @@
 Format : une section par version, la plus récente en haut. Chaque ajout de fonction ou de KPI
 complète la section « Non publié » ; elle prend un numéro de version au moment de la fusion.
 
+## 0.19.0 — 2026-12-30
+
+### Modifié (à noter)
+- `tev_bayes`, méthode rapide : **intervalle de prédiction par défaut** (`interval="prediction"`). En plus de
+  l'incertitude sur le taux de retours et la loi de délai (déjà là), chaque tirage ajoute l'aléa des retours à
+  venir (Poisson sur chaque accroissement) : l'intervalle couvre alors le nombre de retours réellement constaté,
+  pas seulement son espérance. Sur des données conformes au modèle, la couverture du rejeu passe d'environ 62 %
+  à 85 % (pour 95 % annoncés), la médiane bouge à peine, l'intervalle s'élargit. Appliqué aux cohortes, aux
+  années (mêmes tirages), aux cohortes à venir et aux retours par période. **Les intervalles bayésiens sont donc
+  plus larges qu'avant.** L'ancien intervalle reste disponible : `interval="moyenne"`.
+- `rejouer_projections` : méthode en option `bayes (intervalle moyenne)` pour comparer les deux intervalles
+  (`sandbox/rejeu_projections.py --comparer-intervalles`).
+- `qualikpi.bayes.rapide.avec_aleas` ; `projeter_rapide(aleas=True)` renvoie aussi les tirages des courbes.
+
 ## 0.18.5 — 2026-12-30
 
 ### Ajouté
