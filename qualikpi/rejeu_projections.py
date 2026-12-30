@@ -21,7 +21,9 @@ Horizon : ``horizon`` trimestres de vie (âges 0 à horizon − 1, convention de
 cohorte n'existe que si elle a atteint cet âge à la fin des données : les cohortes trop récentes n'entrent pas
 dans le rejeu.
 
-Indicateurs de la synthèse, par méthode et tranche de recul (âges déjà vus à la coupure) :
+Indicateurs de la synthèse, par méthode et tranche de recul (âges déjà vus à la coupure), sur deux bases :
+``toutes`` (chaque méthode sur les cohortes qu'elle a projetées) et ``communes`` (seulement les cohortes
+projetées par toutes les méthodes de la même maille : la comparaison équitable) :
 
 - ``erreur_abs_mediane_pct`` : écart typique entre projection et réalité, en % de la réalité ;
 - ``biais_median_pct`` : signe de l'écart (positif : la méthode surestime) ;
@@ -304,7 +306,14 @@ def rejouer_projections(q, coupures=None, horizon: int = 12, exposure: str = "pr
 
 
 def synthese_rejeu(detail: pd.DataFrame) -> pd.DataFrame:
-    """Synthèse du détail : une ligne par maille, méthode et tranche de recul, plus une ligne « toutes »."""
+    """Synthèse du détail : une ligne par base, maille, méthode et tranche de recul (plus « toutes »).
+
+    ``base`` :
+
+    - ``toutes`` : chaque méthode jugée sur les cohortes qu'elle a projetées (``projetees_pct`` dit lesquelles) ;
+    - ``communes`` : seulement les cohortes projetées par **toutes** les méthodes de la même maille — la seule
+      comparaison équitable quand une méthode refuse des cohortes (souvent les plus difficiles).
+    """
     def resume(g: pd.DataFrame) -> dict:
         e = g["erreur_pct"].dropna()
         cov = g["dans_intervalle"].dropna().astype(float)
@@ -315,12 +324,22 @@ def synthese_rejeu(detail: pd.DataFrame) -> pd.DataFrame:
                 "largeur_mediane_pct": round(float(g["largeur_pct"].median()), 1) if g["largeur_pct"].notna().any()
                 else np.nan}
 
+    cle = ["coupure", "groupe", "cohort"]
+    communes = []
+    for maille, g in detail.groupby("maille", sort=False):
+        n_methodes = g["methode"].nunique()
+        vues = g[g["prevu_ppm"].notna()].groupby(cle)["methode"].nunique()
+        garder = vues[vues == n_methodes].index
+        communes.append(g.set_index(cle).loc[lambda d: d.index.isin(garder)].reset_index())
+    communes = pd.concat(communes, ignore_index=True) if communes else detail.iloc[0:0]
+
     lignes = []
-    for (maille, m), g in detail.groupby(["maille", "methode"], sort=False):
-        lignes.append({"maille": maille, "methode": m, "tranche_recul": "toutes", **resume(g)})
-        for t, gt in g.groupby("tranche_recul", sort=True):
-            lignes.append({"maille": maille, "methode": m, "tranche_recul": t, **resume(gt)})
-    cols = ["maille", "methode", "tranche_recul", "cohortes", "projetees_pct", "erreur_abs_mediane_pct",
+    for base, d in (("toutes", detail), ("communes", communes)):
+        for (maille, m), g in d.groupby(["maille", "methode"], sort=False):
+            lignes.append({"base": base, "maille": maille, "methode": m, "tranche_recul": "toutes", **resume(g)})
+            for t, gt in g.groupby("tranche_recul", sort=True):
+                lignes.append({"base": base, "maille": maille, "methode": m, "tranche_recul": t, **resume(gt)})
+    cols = ["base", "maille", "methode", "tranche_recul", "cohortes", "projetees_pct", "erreur_abs_mediane_pct",
             "biais_median_pct", "couverture_pct", "largeur_mediane_pct"]
     return pd.DataFrame(lignes, columns=cols)
 

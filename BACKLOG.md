@@ -34,7 +34,9 @@ Les données de recette sont générées : aucun verdict sur les méthodes ne se
 7. **Rejeu des projections — le vrai verdict.** Recette Python (code dans l'en-tête de
    `sandbox/rejeu_projections.py`) : `by="CAI", max_groupes=30`, horizon 12, d'abord strict (mêmes données
    pour toutes les méthodes), puis avec `bayes_levels` (sculpture, cluster). Regarder par méthode et tranche de
-   recul : erreur, biais, **couverture** (face à 90 %), largeur, part projetée. Décide la bascule du moteur de
+   recul : erreur, biais, **couverture** (face à 90 %), largeur, part projetée — **sur la base « communes »**
+   (mêmes cohortes pour toutes les méthodes) pour comparer, la base « toutes » pour voir ce que chaque méthode
+   sait projeter. Décide la bascule du moteur de
    projection (point 10) et la suite de l'intervalle rapide (point 10, « premier signal »).
 8. **MCMC** : `import pytensor; print(repr(pytensor.config.cxx))` doit donner un chemin (compilateur) ; script
    de test 1 puis 4 chaînes ; puis `tev_bayes(method="mcmc")` sur un CAI, barre de progression comprise.

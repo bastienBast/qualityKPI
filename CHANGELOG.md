@@ -3,6 +3,14 @@
 Format : une section par version, la plus récente en haut. Chaque ajout de fonction ou de KPI
 complète la section « Non publié » ; elle prend un numéro de version au moment de la fusion.
 
+## 0.18.5 — 2026-12-30
+
+### Ajouté
+- `rejouer_projections` : synthèse sur deux bases (colonne `base`) — `toutes` (chaque méthode sur les cohortes
+  qu'elle a projetées) et `communes` (seulement les cohortes projetées par toutes les méthodes de la même maille).
+  Une méthode qui refuse des cohortes (souvent les plus difficiles) n'a plus l'air meilleure qu'elle n'est :
+  `communes` est la comparaison équitable. Le script sandbox affiche les deux.
+
 ## 0.18.4 — 2026-12-30
 
 ### Corrigé

@@ -30,7 +30,8 @@ def test_structure(rejeu):
     assert {"chain_ladder", "bayes", "tev", "bayes (année)"} <= set(d["methode"])
     assert {"erreur_abs_mediane_pct", "biais_median_pct", "couverture_pct", "largeur_mediane_pct",
             "projetees_pct"} <= set(s.columns)
-    assert (s["tranche_recul"] == "toutes").sum() == 4
+    assert ((s["tranche_recul"] == "toutes") & (s["base"] == "toutes")).sum() == 4
+    assert set(s["base"]) == {"toutes", "communes"}
     # une cohorte jugée est jeune à la coupure (recul < horizon) et mûre à la fin des données
     t = d[d["maille"] == "trimestre"]
     assert t["recul"].between(1, 8).all()
@@ -54,7 +55,7 @@ def test_realite_juste(stable, rejeu):
 
 def test_bayes_sur_un_processus_stable(rejeu):
     """Données conformes au modèle : le bayésien projette, se trompe peu et son intervalle couvre."""
-    s = rejeu["synthese"].set_index(["methode", "tranche_recul"])
+    s = rejeu["synthese"].query("base == 'toutes'").set_index(["methode", "tranche_recul"])
     b = s.loc[("bayes", "toutes")]
     assert b["projetees_pct"] >= 80 and b["erreur_abs_mediane_pct"] < 15 and b["couverture_pct"] >= 60
 
@@ -138,3 +139,15 @@ def test_groupes_sans_volume_ecartes(stable):
     assert any("sans volume" in n for n in rj["notes"])
     rj2 = rejouer_projections(q, horizon=8, by="reference", groupes=["SANS_VOLUME", "A2"], methodes=("chain_ladder",))
     assert set(rj2["detail"]["groupe"]) == {"A2"} and any("demandé(s) sans volume" in n for n in rj2["notes"])
+
+
+
+def test_cohortes_communes(rejeu):
+    """Base « communes » : les mêmes cohortes pour toutes les méthodes d'une maille, toutes projetées."""
+    s = rejeu["synthese"]
+    c = s[(s["base"] == "communes") & (s["tranche_recul"] == "toutes")]
+    for maille, g in c.groupby("maille"):
+        assert g["cohortes"].nunique() == 1 and (g["projetees_pct"] == 100).all()
+    t = s[(s["base"] == "toutes") & (s["tranche_recul"] == "toutes")]
+    assert (c.set_index(["maille", "methode"])["cohortes"]
+            <= t.set_index(["maille", "methode"])["cohortes"]).all()

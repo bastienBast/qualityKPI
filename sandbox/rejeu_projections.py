@@ -88,7 +88,12 @@ def main(argv=None) -> dict:
               "--horizon 8, ou --coupures plus anciennes.")
     else:
         with pd.option_context("display.width", 200, "display.max_columns", 20, "display.max_rows", 200):
-            print(rj["synthese"].to_string(index=False))
+            for base, titre in (("toutes", "Chaque méthode sur les cohortes qu'elle a projetées"),
+                                ("communes", "Cohortes communes (projetées par toutes les méthodes de la maille) : "
+                                             "la comparaison équitable")):
+                t = rj["synthese"][rj["synthese"]["base"] == base].drop(columns="base")
+                print(f"\n== {titre} ==")
+                print(t.to_string(index=False) if len(t) else "(aucune)")
 
     SORTIE.mkdir(exist_ok=True)
     marque = time.strftime("%Y%m%d_%H%M")
