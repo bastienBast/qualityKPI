@@ -150,3 +150,16 @@ def test_tev_bayes_annees_glissantes(q):
     assert np.allclose(tot["production"], corps["production"].sum().loc[tot.index])
     assert (g["projected_ppm_lower"] <= g["projected_ppm"] + 1e-6).all()
     assert not q.compute("tev_bayes", exposure="sales", horizon=8, levels=[]).meta["rolling_summary"]
+
+
+def test_iqle_avec_noms_de_colonnes_utilisateur():
+    """Colonnes sous les noms de l'utilisateur (mapping, comme la webapp) : les résumés de tev_bayes et la
+    comparaison IQLE les reprennent."""
+    d = make_synthetic(seed=0)
+    for t in ("returns", "sales"):
+        d[t] = d[t].rename(columns={"family": "FAM"})
+    q = QualityKPI(**d, mapping={"returns": {"family": "FAM"}, "sales": {"family": "FAM"}})
+    b = q.compute("tev_bayes", exposure="sales", horizon=8, rolling_windows=2, levels=[], by="FAM")
+    assert "FAM" in b.meta["rolling_summary"][0] and "FAM" in b.meta["year_summary"][0]
+    c = comparer_bayes(q.compute("iqle", projection="maturity", by="FAM"), q)
+    assert "FAM" in c["table"].columns and c["table"]["bayes_ppm"].notna().all()

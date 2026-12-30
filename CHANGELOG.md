@@ -14,6 +14,8 @@ complète la section « Non publié » ; elle prend un numéro de version au mom
   encore à venir. Même définition que l'IQLE à maturité.
 - Sur des données conformes au modèle, les deux méthodes sont à quelques % l'une de l'autre.
 - Cohortes arrivées à maturité : plus de fausse « divergence » due aux arrondis (tolérance de 0,01 ppM).
+- Résumés en lignes de `tev_bayes` (`year_summary`, `calendar`, `calendar_year`, `rolling_summary`) : colonnes de
+  groupe aux noms de l'utilisateur (mapping), comme le tableau du résultat.
 
 ### Graphiques
 - Chain-ladder : la note sous le graphe ne chevauche plus le titre de l'axe ; au-delà de 14 trimestres, libellés

@@ -69,6 +69,10 @@ def noms_affiches(canon_vers_user: dict) -> dict:
     return {c: u for c, u in canon_vers_user.items() if c not in DATE_COLUMNS and c != "quantity"}
 
 
+#: ``meta`` en lignes de tableau (une colonne par clé) : leurs colonnes de groupe sont retraduites
+TABLES_META = ("year_summary", "calendar", "calendar_year", "rolling_summary")
+
+
 def traduire_resultat(res, canon_vers_user: dict):
     """Copie du résultat avec les noms de l'utilisateur partout (tableau, paramètres, graphe, textes)."""
     noms = noms_affiches(canon_vers_user)
@@ -84,12 +88,17 @@ def traduire_resultat(res, canon_vers_user: dict):
             isinstance(s.dtype, pd.CategoricalDtype)
         if texte and s.astype(object).map(lambda v: isinstance(v, str) and v in noms).any():
             table[col] = s.astype(object).map(lambda v: noms.get(v, v) if isinstance(v, str) else v)
+    meta = _traduire_objet(dict(res.meta), noms, motif)
+    for cle in TABLES_META:                     # résumés en lignes (tev_bayes) : colonnes aux noms de l'utilisateur
+        if isinstance(meta.get(cle), list):
+            meta[cle] = [{(noms[k] if k in noms and noms[k] not in d else k): v for k, v in d.items()}
+                         if isinstance(d, dict) else d for d in meta[cle]]
     out = replace(
         res, table=table,
         label=_traduire_texte(res.label or "", noms, motif),
         description=_traduire_texte(res.description or "", noms, motif),
         params=_traduire_objet(dict(res.params), noms, motif),
-        meta=_traduire_objet(dict(res.meta), noms, motif),
+        meta=meta,
         plot_defaults=_traduire_objet(dict(res.plot_defaults), noms, motif),
         warnings=[_traduire_texte(w, noms, motif) for w in res.warnings],
     )
