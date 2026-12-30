@@ -109,3 +109,19 @@ def test_confronter_au_reel(stable):
     assert c["table_annee"]["dans_intervalle"].notna().all()
     # référence à la fin des données : rien à comparer
     assert confronter_au_reel(plein, stable) is None
+
+
+
+def test_code_couleur_de_l_ecart(stable):
+    from qualikpi.rejeu_projections import confronter_au_reel, niveau_ecart
+    # 1re année : 20 / 30 % ; 2e : 25 / 35 % ; 3e : 30 / 40 %
+    assert [niveau_ecart(e, 1) for e in (19, -20, 25, -30, 31)] == ["vert", "vert", "orange", "orange", "rouge"]
+    assert [niveau_ecart(e, 2) for e in (24, 26, 35, 36)] == ["vert", "orange", "orange", "rouge"]
+    assert [niveau_ecart(e, 3) for e in (30, 39, 41)] == ["vert", "orange", "rouge"]
+    assert niveau_ecart(float("nan"), 1) is None
+    c = confronter_au_reel(stable.tev_bayes(by="reference", target="A1", ref_quarter="2025Q1", horizon=8), stable)
+    t = c["table"]
+    assert set(t["niveau"]) <= {"vert", "orange", "rouge"} and t["annees_apres"].min() >= 1
+    # 2025Q1 → réalité jusqu'en 2026Q3 : au plus 6 trimestres de plus, donc 1re ou 2e année
+    assert t["annees_apres"].max() <= 2
+    assert sum(c["resume"][f"n_{n}"] for n in ("vert", "orange", "rouge")) == len(t)

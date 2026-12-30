@@ -309,7 +309,24 @@ __all__ = ["rejouer_projections", "synthese_rejeu", "METHODES"]
 
 
 # --------------------------------------------------------------------- une projection face à la réalité
-def confronter_au_reel(res, q) -> dict | None:
+#: Code couleur de l'écart à la réalité : |écart| ≤ 20 % vert, ≤ 30 % orange, au-delà rouge, la 1re année après
+#: la référence ; chaque année de plus élargit les deux seuils de 5 points (2e année : 25 / 35 %, puis 30 / 40 %…)
+SEUILS_ECART = (20.0, 30.0)
+PAS_PAR_AN = 5.0
+_PAR_AN = {"Q": 4, "M": 12, "A": 1}
+
+
+def niveau_ecart(ecart_pct, annees: int, seuils=SEUILS_ECART, pas: float = PAS_PAR_AN) -> str | None:
+    """« vert », « orange » ou « rouge » pour un écart (en %) constaté ``annees`` années après la référence
+    (1 = dans l'année qui suit) ; ``None`` sans écart calculable."""
+    if ecart_pct is None or not np.isfinite(ecart_pct):
+        return None
+    marge = pas * max(int(annees) - 1, 0)
+    e = abs(float(ecart_pct))
+    return "vert" if e <= seuils[0] + marge else "orange" if e <= seuils[1] + marge else "rouge"
+
+
+def confronter_au_reel(res, q, seuils=SEUILS_ECART, pas: float = PAS_PAR_AN) -> dict | None:
     """Projection ``tev_bayes`` faite à un trimestre de référence passé, face à ce qui s'est passé depuis.
 
     ``res`` : résultat de ``tev_bayes`` ; ``q`` : les mêmes données, **sans coupure** (elles vont au-delà du
@@ -320,6 +337,10 @@ def confronter_au_reel(res, q) -> dict | None:
     Chaque cohorte vue plus loin depuis la référence est jugée au dernier âge réellement observé (ou à
     l'horizon) : ``prevu_ppm`` [``bas_ppm`` – ``haut_ppm``] à cet âge face à ``reel_ppm``, ``ecart_pct``,
     ``dans_intervalle``. Les cohortes « à venir » à la référence comptent aussi, une fois fabriquées.
+
+    Code couleur (``niveau`` : vert / orange / rouge) selon l'écart et le temps écoulé depuis la référence
+    (``annees_apres`` : 1 = dans l'année qui suit, en âges de la cohorte) : seuils ``seuils`` (20 / 30 %) la 1re
+    année, élargis de ``pas`` points (5) par année de plus.
 
     Renvoie ``None`` si le trimestre de référence n'est pas avant la fin des données, sinon
     ``{"table", "table_annee", "courbes", "courbes_annee", "fin", "reference", "resume"}`` (``courbes`` : partie
@@ -389,19 +410,25 @@ def confronter_au_reel(res, q) -> dict | None:
                          "bas_ppm": c["lower"][a_reel], "haut_ppm": c["upper"][a_reel],
                          "reel_ppm": reel["median"][a_reel]})
 
+    par_an = _PAR_AN.get(str(res.params.get("unit", "Q")), 4)
+
     def finir(lig):
         t = pd.DataFrame(lig)
         if t.empty:
             return t
         t["ecart_pct"] = (t["prevu_ppm"] / t["reel_ppm"].where(t["reel_ppm"] > 0) - 1) * 100
         t["dans_intervalle"] = (t["bas_ppm"] <= t["reel_ppm"]) & (t["reel_ppm"] <= t["haut_ppm"])
+        # années écoulées entre la référence et l'âge jugé : 1 à 4 trimestres de plus = 1re année, etc.
+        t["annees_apres"] = np.ceil((t["age_reel"] - t["age_reference"]).clip(lower=1) / par_an).astype(int)
+        t["niveau"] = [niveau_ecart(e, a, seuils, pas) for e, a in zip(t["ecart_pct"], t["annees_apres"])]
         return t
 
     table, table_a = finir(lignes), finir(lignes_a)
     resume = {"cohortes": int(len(table)),
               "couverture_pct": round(100 * float(table["dans_intervalle"].mean()), 0) if len(table) else None,
               "ecart_median_pct": round(float(table["ecart_pct"].median()), 1) if len(table) else None,
-              "niveau_pct": int(round(100 * float(res.params.get("confidence", 0.95))))}
+              "niveau_pct": int(round(100 * float(res.params.get("confidence", 0.95)))),
+              **{f"n_{n}": int((table["niveau"] == n).sum()) if len(table) else 0 for n in ("vert", "orange", "rouge")}}
     return {"table": table, "table_annee": table_a, "courbes": courbes, "courbes_annee": courbes_a, "fin": str(fin),
             "reference": str(ref), "resume": resume}
 
@@ -434,4 +461,4 @@ def ajouter_reel(figure: dict, reel: dict, annee: bool = False) -> dict:
     return figure
 
 
-__all__ += ["confronter_au_reel", "ajouter_reel"]
+__all__ += ["confronter_au_reel", "ajouter_reel", "niveau_ecart", "SEUILS_ECART", "PAS_PAR_AN"]

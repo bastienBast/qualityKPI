@@ -3,6 +3,14 @@
 Format : une section par version, la plus récente en haut. Chaque ajout de fonction ou de KPI
 complète la section « Non publié » ; elle prend un numéro de version au moment de la fusion.
 
+## 0.18.3 — 2026-12-30
+
+### Ajouté
+- `confronter_au_reel` : code couleur de l'écart à la réalité (`niveau` : vert / orange / rouge) selon le temps
+  écoulé depuis la référence (`annees_apres`, 1 = dans l'année qui suit) : |écart| ≤ 20 % vert, ≤ 30 % orange,
+  au-delà rouge la 1re année ; seuils élargis de 5 points par année de plus (25 / 35 %, puis 30 / 40 %…).
+  Réglable (`seuils`, `pas`) ; décompte dans `resume` (`n_vert`, `n_orange`, `n_rouge`) ; `niveau_ecart()`.
+
 ## 0.18.2 — 2026-12-30
 
 ### Ajouté
