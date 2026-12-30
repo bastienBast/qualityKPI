@@ -3,6 +3,17 @@
 Format : une section par version, la plus récente en haut. Chaque ajout de fonction ou de KPI
 complète la section « Non publié » ; elle prend un numéro de version au moment de la fusion.
 
+## 0.21.0
+
+### Apprendre des actions passées : jeu d'observations et exploration (P0, étape 2)
+- Nouveau module `qualikpi.apprentissage` : `construire_observations` (périmètre × fin de mois, rien du futur :
+  retours connus à leur saisie `CREATION_DT`, ventes et production à M + 1), `ajouter_etiquette` (action dans les
+  N mois, à n'importe quelle maille, censure des derniers mois), `profil_variables`, `paires_correlees`,
+  `pouvoir_predictif` (AUC, et AUC à date égale), `delais_de_saisie`, données inventées `exemple()`.
+- Script `sandbox/exploration_ml.py` en cellules (VS Code, notebook Dataiku), résultats dans
+  `sandbox/exploration_ml/` (ignoré par git).
+- `sandbox/sql/retours.sql` : ajout de `CREATION_DT`.
+
 ## 0.20.0
 
 ### IQLE à maturité face au bayésien

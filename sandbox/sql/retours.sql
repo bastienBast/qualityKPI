@@ -24,6 +24,7 @@
 -- =============================================================================
 SELECT
     r.RETURN_DT,
+    r.CREATION_DT,                                -- date de saisie : un retour n'est connu qu'à partir d'elle
     r.MANUFACT_YEAR_MONTH,
     TRIM(r.CAI)                                   AS CAI,
     r.ITEM_NB,

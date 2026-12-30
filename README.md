@@ -455,6 +455,30 @@ q = QualityKPI(**make_synthetic())
 Trois signaux sont injectés : une machine `FR-CLF/M3` qui dérive, le marché `LATAM` qui sous-déclare ses retours, et une cause `SOUDURE` qui récidive. Les tests vérifient que les KPI les retrouvent.
 
 
+## Apprendre des actions passées (`qualikpi.apprentissage`)
+
+Jeu d'observations pour l'algorithme d'alerte appris sur les actions : une ligne par périmètre (par défaut
+CAI × zone × RD) et fin de mois, **avec seulement ce qui était connu à cette date** (retours saisis, ventes et
+production publiées un mois plus tard). Tables aux noms Oracle des requêtes de `sandbox/sql`.
+
+```python
+from qualikpi.apprentissage import (construire_observations, ajouter_etiquette, profil_variables,
+                                    paires_correlees, pouvoir_predictif)
+
+obs, notes = construire_observations(retours, ventes, production, debut="2018-01", fin="2026-11")
+profil_variables(obs, ["CAI", "GEOGRAPHIC_AREA_C", "RD_DAMAGE_GROUP_C"])   # remplissage, stabilité
+obs, notes = ajouter_etiquette(obs, actions, horizon=6)                     # action dans les 6 mois
+pouvoir_predictif(obs[obs["action"].notna()], "action")                    # AUC de chaque variable
+```
+
+Variables : retours bruts sur 1 à 12 mois et évolution, volumes et âge du parc, IQLE et écart sur un an (même
+définition que le KPI), z des 3 derniers mois face aux 12 d'avant, ppM des pneus jeunes face à ceux d'un an avant
+au même âge, IQLE face à celui de la sculpture, part des retours par modalité de presque tous les attributs des
+retours (et son évolution), attributs fixes du périmètre. `ajouter_etiquette` accepte des actions à n'importe
+quelle maille (une sculpture vaut pour tous ses CAI) et laisse vides les mois pas encore étiquetables.
+`pouvoir_predictif` donne aussi l'AUC à date égale, qui écarte les variables qui ne font que suivre le calendrier.
+Script complet : `python sandbox/exploration_ml.py` (recette) ou `--exemple` (données inventées avec une dérive).
+
 ## Alerting (run hebdomadaire)
 
 `qualikpi.alerting` reprend le run d'alerte de bibeye (règles Delta N et CSBO+) : commande `run_alert`,

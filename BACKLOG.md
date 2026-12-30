@@ -58,8 +58,16 @@ Détail dans « Apprendre des actions passées (ML) » et « Rejeu historique et
    périmètre × mois ; variables calculées uniquement avec les données disponibles à la date (taux rapportés à
    l'exposition, maturité du parc, IQLE, pente TEV, Z Delta N, CUSUM, émergence, mix pays / kilométrage, usine,
    CGL…) ; étiquette « action dans les N mois » ; N derniers mois exclus de l'entraînement (censure de
-   l'étiquette). Construction des agrégats côté Oracle (SQL) ou Polars, pas en pandas.
-   *Dépend de* : 1.
+   l'étiquette).
+   **Fait (0.21.0)** : `construire_observations` (maille par défaut CAI × zone × RD, fins de mois, retours connus
+   à leur saisie CREATION_DT, ventes et production à M + 1 ; retours bruts, volumes et âge du parc, IQLE et écart,
+   z des 3 derniers mois, pneus jeunes face à ceux d'un an avant, position face à la sculpture, mix de presque
+   tous les attributs des retours, attributs fixes), `ajouter_etiquette` (actions à n'importe quelle maille,
+   censure), `profil_variables`, `paires_correlees`, `pouvoir_predictif` (AUC à date égale) ; script
+   `sandbox/exploration_ml.py`. Pandas avec agrégation préalable : ≈ 30 s pour 1,5 million de retours sur 8 ans.
+   Reste : drapeaux exacts Delta N / CUSUM (étape 3), CGL et matières, kilométrage, projection (chain-ladder,
+   bayésien) comme variables, repli à la sculpture quand le CAI est trop fin.
+   *Dépend de* : 1 (pour l'étiquette).
 3. **Référence à battre : rejeu minimal des algorithmes existants** sur la même grille (Delta N v1 et v2,
    CUSUM) : part des actions précédées d'une alerte, avance — S, en parallèle de 2 (mêmes données).
    *Dépend de* : 1 ; partage le code de 2.

@@ -28,3 +28,4 @@ rejeu_stat/
 # banc des algorithmes : scénarios enregistrés (contiennent tes tables de paramètres)
 sandbox/scenarios/
 sandbox/rejeu_projections/
+sandbox/exploration_ml/
