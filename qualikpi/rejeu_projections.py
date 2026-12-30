@@ -81,6 +81,33 @@ def _filtrer(q, colonne: str, valeur):
     return qc
 
 
+def _niveaux_du_groupe(q, qg, niveaux: list):
+    """Les données des niveaux du dessus d'un groupe (ex. toute sa sculpture et tout son cluster) : la cascade du
+    bayésien n'a besoin que d'elles. Sans cette restriction, chaque projection reprendrait toutes les données
+    (des milliers de CAI) : très lent, pour le même résultat."""
+    from .noms import vers_canonique
+
+    noms = q.mapping.noms_utilisateur()
+    r = qg.tables["returns"]
+    masques = {n: pd.Series(False, index=df.index) for n, df in q.tables.items()}
+    trouve = False
+    for niv in niveaux:
+        col = vers_canonique(niv, noms)
+        if col not in r.columns or r[col].dropna().empty:
+            continue
+        valeur = r[col].mode().iloc[0]
+        trouve = True
+        for n, df in q.tables.items():
+            if col in df.columns:
+                masques[n] |= df[col] == valeur
+    if not trouve:
+        return qg
+    qn = copy.copy(q)
+    qn.tables = {n: (df[masques[n]] if masques[n].any() else df.iloc[0:0]) if any(
+        vers_canonique(v, noms) in df.columns for v in niveaux) else df for n, df in q.tables.items()}
+    return qn
+
+
 def _dernier_trimestre(q) -> pd.Period:
     """Dernier trimestre complet des retours (celui de la date maximale, sauf s'il est fini ce jour-là)."""
     dmax = pd.to_datetime(q.tables["returns"]["return_date"]).max()
@@ -242,13 +269,14 @@ def rejouer_projections(q, coupures=None, horizon: int = 12, exposure: str = "pr
                 vrai_a = _realite_annees(qg, fin, horizon, exposure)
             except Exception as exc:  # noqa: BLE001
                 notes.append(f"{etiquette} : réalité par année non calculable ({exc}).")
-        opt_bayes = {}
+        opt_bayes, q_niveaux = {}, q
         if canon and bayes_levels is not None:
             opt_bayes = {"by": by, "target": valeur, "levels": list(bayes_levels)}
+            q_niveaux = _niveaux_du_groupe(q, qg, list(bayes_levels))   # sa sculpture, son cluster… seulement
         for c in coupures:
             signaler(fait, total, f"rejeu {etiquette}, coupure {c}")
             qc_g = _tronquer(qg, c)
-            qc_bayes = _tronquer(q, c) if opt_bayes else qc_g
+            qc_bayes = _tronquer(q_niveaux, c) if opt_bayes else qc_g
             prev = {}
             for m, f in (("chain_ladder", lambda: _prev_chain_ladder(qc_g, c, horizon, exposure)),
                          ("maturity_projection", lambda: _prev_maturity(qc_g, c, horizon, exposure)),

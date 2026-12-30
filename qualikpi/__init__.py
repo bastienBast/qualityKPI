@@ -24,7 +24,7 @@ from .report_cgl import analyse_cgl
 from .comparaison_bayes import comparer_bayes
 from .rejeu_projections import rejouer_projections
 
-__version__ = "0.19.0"
+__version__ = "0.19.1"
 
 
 def __getattr__(name):  # import paresseux : évite un double import avec ``python -m qualikpi.gallery``

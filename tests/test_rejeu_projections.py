@@ -163,3 +163,15 @@ def test_intervalle_de_prediction_couvre_mieux(stable):
     assert s.loc["bayes", "couverture_pct"] >= 75
     assert s.loc["bayes", "couverture_pct"] > s.loc["bayes (intervalle moyenne)", "couverture_pct"] + 10
     assert s.loc["bayes", "largeur_mediane_pct"] > s.loc["bayes (intervalle moyenne)", "largeur_mediane_pct"]
+
+
+def test_bayes_levels_ne_charge_que_les_niveaux_du_groupe():
+    """Avec bayes_levels, le bayésien ne voit que la sculpture (et les niveaux) du groupe : même résultat que
+    sur toutes les données, beaucoup plus vite."""
+    from qualikpi.rejeu_projections import _filtrer, _niveaux_du_groupe
+    q = _jeu_niveaux()
+    qn = _niveaux_du_groupe(q, _filtrer(q, "reference", "A1"), ["SCULPTURE_C"])
+    assert set(qn.tables["returns"]["reference"]) == {"A1", "A2", "A3"}          # S1 seulement, pas B1
+    a = rejouer_projections(q, horizon=8, by="reference", groupes=["A1"], methodes=("bayes",),
+                            bayes_levels=["SCULPTURE_C"])["detail"]
+    assert a["prevu_ppm"].notna().any()

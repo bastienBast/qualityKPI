@@ -3,6 +3,15 @@
 Format : une section par version, la plus récente en haut. Chaque ajout de fonction ou de KPI
 complète la section « Non publié » ; elle prend un numéro de version au moment de la fusion.
 
+## 0.19.1
+
+### Rejeu des projections : bayésien beaucoup plus rapide avec `bayes_levels`
+- Avec `bayes_levels`, chaque projection bayésienne ne charge plus que les données des niveaux du dessus du
+  groupe rejoué (sa sculpture, son cluster…), et non plus toute la base. Sur une base de plusieurs milliers de
+  CAI, le rejeu passe de plusieurs dizaines de secondes à quelques secondes par groupe et par coupure.
+- Effet sur le résultat : aucun tant que la loi est apprise sur un des niveaux demandés. Le dernier recours
+  « ensemble » porte désormais sur ces niveaux réunis, et non plus sur toute la base.
+
 ## 0.19.0 — 2026-12-30
 
 ### Modifié (à noter)
