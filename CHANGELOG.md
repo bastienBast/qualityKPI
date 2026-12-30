@@ -3,6 +3,14 @@
 Format : une section par version, la plus récente en haut. Chaque ajout de fonction ou de KPI
 complète la section « Non publié » ; elle prend un numéro de version au moment de la fusion.
 
+## 0.18.2 — 2026-12-30
+
+### Ajouté
+- `vue_bayes(res, cmp)` et `comparer_bayes(...)["meme_vue"]` : le résultat de la projection actuelle (`chain_ladder`,
+  `tev` avec projection, `maturity_projection`) avec la projection bayésienne à la place — même KPI, **même
+  graphique**, observé inchangé ; chain-ladder : cohortes « trop récentes » projetées si le bayésien le fait,
+  cohortes au-dessus du niveau habituel recalculées avec la même règle.
+
 ## 0.18.1 — 2026-12-29
 
 ### Ajouté

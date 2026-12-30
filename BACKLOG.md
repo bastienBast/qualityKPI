@@ -77,7 +77,12 @@ En parallèle (déjà en cours) :
    [W] branchement dans la webapp (BOARD_V2, RULE_V2, algorithmes déclenchés, Z).
 
 ### P1 — Fondations
-7. Uniformiser les prédictions (contrats, registre, banc d'évaluation) — M. Le contrat « score » est fait en 5 ;
+7. Uniformiser les prédictions (contrats, registre, banc d'évaluation) — M. **Décision (30/12/2026)** : garder
+   toutes les manières de projeter (chain-ladder, Bornhuetter-Ferguson, Weibull, bayésien) et choisir celle qu'on
+   veut selon l'analyse (paramètre de méthode de projection dans chaque KPI), plutôt que d'en imposer une. En
+   attendant le verdict du rejeu, la comparaison bayésienne reste dans la page Analyse KPI (retirée de la gestion
+   des alertes), avec le même graphique en version bayésienne ; à faire : l'IQLE (projection bayésienne et son
+   graphique jumeau). Le contrat « score » est fait en 5 ;
    reste le contrat « projection », le registre et le banc commun, avec les méthodes existantes sans changer
    leurs résultats. *Prérequis de* : 8, 10, 11.
 8. Moteur bayésien : Delta N `BAYES` d'abord (Bayes empirique), rejeu de la recette FIXE / STAT / BAYES — M.

@@ -109,6 +109,77 @@ def _bayesienne(result: KPIResult, bayes: KPIResult) -> pd.DataFrame:
         bayes_ppm=t["projected_ppm"], bayes_lower=t["lower_ppm"], bayes_upper=t["upper_ppm"], bayes_level=niveau)
 
 
+def vue_bayes(result: KPIResult, cmp: dict) -> KPIResult:
+    """Le résultat ``result`` (même KPI, même graphique) avec la projection bayésienne de ``cmp``
+    (:func:`comparer_bayes`) à la place de la projection actuelle : un graphique de chain-ladder, de TEV ou de
+    projection Weibull se compare alors à son jumeau bayésien, à l'identique.
+
+    Les valeurs observées ne changent pas ; seules les valeurs projetées et leurs bornes sont remplacées pour les
+    cohortes projetées en bayésien. Chain-ladder : une cohorte « trop récente » devient « projetée » si le
+    bayésien la projette ; les cohortes au-dessus du niveau habituel sont recalculées avec la même règle (borne
+    basse au-dessus).
+    """
+    import copy
+
+    t_cmp = cmp["table"].dropna(subset=["bayes_ppm"])
+    out = copy.deepcopy(result)
+    out.label = f"{result.label or result.name} — projection bayésienne"
+    out.meta = {**out.meta, "projection_method": "bayes"}
+    if result.name == "chain_ladder":
+        t = out.table.copy()
+        by = [c for c in (result.params.get("by") or []) if c in t.columns]
+        cles = by + ["cohort"]
+        m = t[cles].astype({"cohort": str}).merge(t_cmp[cles + ["bayes_ppm", "bayes_lower", "bayes_upper"]]
+                                                  .astype({"cohort": str}), on=cles, how="left")
+        ok = m["bayes_ppm"].notna().to_numpy() & (t["status"] != "mûre").to_numpy()
+        t.loc[ok, "projected_ppm"] = m.loc[ok, "bayes_ppm"].to_numpy()
+        t.loc[ok, "lower_ppm"] = m.loc[ok, "bayes_lower"].to_numpy()
+        t.loc[ok, "upper_ppm"] = m.loc[ok, "bayes_upper"].to_numpy()
+        t.loc[ok, "status"] = "projetée"
+        with np.errstate(divide="ignore", invalid="ignore"):
+            t.loc[ok, "maturity_pct"] = (t.loc[ok, "observed_ppm"] / t.loc[ok, "projected_ppm"] * 100).to_numpy()
+        ref = float(result.meta.get("reference_ppm", np.nan))
+        t["above_reference"] = (t["lower_ppm"] > ref) & (t["status"] == "projetée")
+        out.table = t
+        out.meta["above"] = t.loc[t["above_reference"], "cohort"].tolist()
+        out.value = int(t["above_reference"].sum())
+    elif result.name == "maturity_projection":
+        t = out.table.copy()
+        by = [c for c in (result.params.get("by") or []) if c in t.columns]
+        cles = by + ["cohort"]
+        m = t[cles].astype({"cohort": str}).merge(t_cmp[cles + ["bayes_ppm"]].astype({"cohort": str}), on=cles,
+                                                  how="left")
+        ok = m["bayes_ppm"].notna().to_numpy()
+        t.loc[ok, "projected_ppm"] = m.loc[ok, "bayes_ppm"].to_numpy()
+        with np.errstate(divide="ignore", invalid="ignore"):
+            t.loc[ok, "factor"] = (t.loc[ok, "projected_ppm"] / t.loc[ok, "obs_ppm"]).to_numpy()
+        out.table = t
+    elif result.name == "tev":
+        courbes = {str(d["cohort"]): d for d in cmp["bayes"].meta.get("year_curves") or []}
+        t = out.table.copy()
+        if "proj_ppm" in t.columns:
+            for annee, d in courbes.items():
+                if not annee.isdigit():
+                    continue
+                lignes = (t["cohort_year"].astype(int) == int(annee)) & t["proj_ppm"].notna()
+                ages = t.loc[lignes, "age"].astype(int)
+                dedans = ages < len(d["median"])
+                idx = ages[dedans].index
+                t.loc[idx, "proj_ppm"] = [d["median"][a] for a in ages[dedans]]
+                t.loc[idx, "proj_low"] = [d["lower"][a] for a in ages[dedans]]
+                t.loc[idx, "proj_high"] = [d["upper"][a] for a in ages[dedans]]
+        out.table = t
+        proj = []
+        for d in out.meta.get("projection") or []:
+            r = t_cmp[t_cmp["cohort"] == str(d["cohort_year"])]
+            if len(r):
+                d = {**d, "projected_ppm": float(r["bayes_ppm"].iloc[0]), "low_ppm": float(r["bayes_lower"].iloc[0]),
+                     "high_ppm": float(r["bayes_upper"].iloc[0]), "method": "bayes"}
+            proj.append(d)
+        out.meta["projection"] = proj
+    return out
+
+
 def comparer_bayes(result: KPIResult, q, by=None, target=None, levels=None, law_level=None, **kwargs) -> dict:
     """Projection bayésienne alignée sur ``result`` (``tev`` avec projection, ``chain_ladder``,
     ``maturity_projection``), calculée sur les tables de ``q``.
@@ -121,7 +192,9 @@ def comparer_bayes(result: KPIResult, q, by=None, target=None, levels=None, law_
       l'actuelle, en %), ``disjoint`` (intervalles qui ne se recouvrent pas : les deux méthodes ne disent pas la
       même chose), ``bayes_level`` (niveau de la loi de délai retenu). Une cohorte trop récente pour la méthode
       actuelle garde sa ligne, avec la seule valeur bayésienne ;
-    - ``plot`` : options pour ``bayes.plot(**plot)`` (vue par année pour la TEV).
+    - ``plot`` : options pour ``bayes.plot(**plot)`` (vue par année pour la TEV) ;
+    - ``meme_vue`` : ``result`` avec la projection bayésienne à la place de l'actuelle (:func:`vue_bayes`) : même
+      graphique que la projection actuelle, ``meme_vue.plot()``.
 
     ``by`` / ``target`` / ``levels`` / ``law_level`` / ``kwargs`` : transmis à ``tev_bayes`` (ex. données de toute
     la sculpture, ``by="CAI", target="753125"``). Sans eux, la loi de délai vient du périmètre de ``q``.
@@ -165,8 +238,10 @@ def comparer_bayes(result: KPIResult, q, by=None, target=None, levels=None, law_
     if n_disj:
         notes.append(f"{n_disj} cohorte(s) où les intervalles ne se recouvrent pas : les deux méthodes divergent.")
     plot = {"view": "year"} if result.name == "tev" else {}
-    return {"bayes": bayes, "table": table.reset_index(drop=True), "plot": plot, "horizon": reglages["horizon"],
-            "notes": notes}
+    sortie = {"bayes": bayes, "table": table.reset_index(drop=True), "plot": plot, "horizon": reglages["horizon"],
+              "notes": notes}
+    sortie["meme_vue"] = vue_bayes(result, sortie)              # même KPI, même graphique, projection bayésienne
+    return sortie
 
 
-__all__ = ["comparer_bayes", "comparable", "KPI_COMPARABLES"]
+__all__ = ["comparer_bayes", "comparable", "vue_bayes", "KPI_COMPARABLES"]

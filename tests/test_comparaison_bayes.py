@@ -82,3 +82,28 @@ def test_memes_couleurs_par_annee(q):
     communes = (set(tev) & set(bay)) - {a for a in bay if bay[a] in ("#dc2626", "#cbd5e1")}   # rouge, gris (mûre)
     assert communes and all(tev[a] == bay[a] == couleur_annee(a) for a in communes)
     assert "#ef4444" not in tev.values()
+
+
+@pytest.mark.parametrize("nom", ["chain_ladder", "tev", "maturity_projection"])
+def test_meme_vue_bayesienne(q, nom):
+    """Même KPI, même graphique : la projection actuelle remplacée par la bayésienne, l'observé inchangé."""
+    r = q.chain_ladder() if nom == "chain_ladder" else q.tev(projection=True) if nom == "tev" else \
+        q.maturity_projection()
+    c = comparer_bayes(r, q)
+    v = c["meme_vue"]
+    assert v.name == r.name and v.meta["projection_method"] == "bayes" and "bayésienne" in v.label
+    assert r.meta.get("projection_method") is None                      # l'original n'est pas modifié
+    t = c["table"].dropna(subset=["bayes_ppm"])
+    if nom == "chain_ladder":
+        x = v.table.set_index("cohort").loc[t["cohort"]]
+        assert np.allclose(x["projected_ppm"], t["bayes_ppm"]) and (x["status"] == "projetée").all()
+        assert v.table["observed_ppm"].equals(r.table["observed_ppm"])
+        ref = r.meta["reference_ppm"]
+        assert (v.table["above_reference"] == ((v.table["lower_ppm"] > ref) & (v.table["status"] == "projetée"))).all()
+    elif nom == "tev":
+        assert [d["projected_ppm"] for d in v.meta["projection"] if d.get("method") == "bayes"] == \
+            pytest.approx(t["bayes_ppm"].tolist())
+        assert v.table["cum_ppm"].equals(r.table["cum_ppm"])
+    else:
+        assert np.allclose(v.table.set_index("cohort").loc[t["cohort"], "projected_ppm"], t["bayes_ppm"])
+    v.to_plotly_dict()
