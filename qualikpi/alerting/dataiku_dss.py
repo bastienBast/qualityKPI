@@ -13,8 +13,8 @@ Dans une recette Python Dataiku ::
         connexion_oracle="ORACLE_BI1_PROD",          # nom de la connexion dans Dataiku
         schema="BI1_DM",
         datasets={                                    # tables lues dans Dataiku plutôt que dans Oracle
-            "parametres_v2": "alert_param_v2",        #   seuils (colonnes de BI1_R_ALERT_PARAM_V2)
-            "perimetres_v2": "alert_scope_v2",        #   choix des algorithmes (BI1_R_ALERT_SCOPE_V2)
+            "parametres_v2": "alert_param_v2",        #   seuils (colonnes de alert_param_v2)
+            "perimetres_v2": "alert_scope_v2",        #   choix des algorithmes (alert_scope_v2)
             "clusters": "clusters",                   #   CAI -> CLUSTER_RESULT
         },
         sorties={                                     # datasets écrits (PostgreSQL ou autre)
@@ -29,7 +29,7 @@ Ce qui change par rapport au run Oracle
   sont les mêmes ; les valeurs (dates, listes de CAI…) y sont écrites en littéraux SQL (SQLExecutor2 ne prend
   pas de variables liées) : elles viennent toujours des données ou du code, jamais d'une saisie.
 - **Tables lues dans Dataiku** (``datasets``) : chaque table d'entrée peut venir d'un dataset au lieu d'Oracle
-  (indispensable en production, où les tables _V2 n'existent pas). Une table non citée est lue dans Oracle.
+  (les tables v2 ne sont pas dans Oracle). Une table v2 non citée : seuils par défaut, aucune alerte déjà levée.
 - **Écriture** : dans les datasets de ``sorties``, en **historique** : les lignes du même ALERT_DATE sont
   remplacées (relancer le même jour ne crée pas de doublon), les autres jours sont gardés. Rien n'est écrit
   dans Oracle.

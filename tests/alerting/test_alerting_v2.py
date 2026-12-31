@@ -1,4 +1,4 @@
-"""qualikpi.alerting v2 : maille CAI × zone, référence = cluster sans le CAI, paramétrage BI1_R_ALERT_PARAM_V2,
+"""qualikpi.alerting v2 : maille CAI × zone, référence = cluster sans le CAI, paramétrage alert_param_v2,
 choix des algorithmes, Delta N FIXE / STAT, CSBO+, CUSUM, EMERGENCE, synthèse."""
 from __future__ import annotations
 
@@ -226,9 +226,6 @@ def test_v2_lignes_ecrites_et_sql(run_v2):
     assert len(lignes_a_ecrire(detail, COLONNES_DELTA_N_V2)[0]) == 9
     assert all(np.isfinite(v) for l in lignes_a_ecrire(regles, COLONNES_REGLES_V2) for v in l
                if isinstance(v, float))                                        # pas d'infini vers Oracle
-    for f, n in (("v2/ecrire_tableau_alertes_v2.sql", 17), ("v2/ecrire_alertes_regles_v2.sql", 13),
-                 ("v2/ecrire_alertes_delta_n_v2.sql", 9)):
-        assert f":{n})" in texte_sql(f, schema="BI1_DM")
     filtres, _ = filtres_sql({"pays": ["FR", "DE"]})
     assert "(r.COUNTRY_C, 0) IN" in filtres
     sql = texte_sql("v2/retours_alertes_v2.sql", schema="BI1_DM", cai="CAI", fab="MANUFACT_YEAR_MONTH",
@@ -453,3 +450,23 @@ def test_un_rd_tardif_ne_declenche_pas_emergence_quand_le_parc_vieillit():
     h = pd.DataFrame(lignes, columns=["CAI", "RD_DAMAGE_GROUP_C", "MOIS", "AGE", "N_RETURNS"]).assign(**_cellule())
     a, _ = executer_emergence(_Params(), h, JOUR)
     assert len(a) <= 1
+
+
+
+def test_v2_jamais_dans_oracle():
+    """Une seule table d'alertes (BI1_F_ALERT_BOARD) : la v2 n'écrit ni ne lit de table v2 dans Oracle."""
+    from qualikpi.alerting.ecriture import ecrire_alertes
+    from qualikpi.alerting.run import source_depuis_configuration
+    from qualikpi.alerting.sources import SourceOracle
+
+    with pytest.raises(ValueError, match="BI1_F_ALERT_BOARD"):
+        ecrire_alertes(None, "BI1_DM", pd.DataFrame({"a": [1]}), pd.DataFrame({"a": [1]}), version="v2")
+    oracle = SourceOracle(connexion=None)
+    for lecture in (lambda: oracle.parametres("v2"), lambda: oracle.tableau_alertes("v2"),
+                    lambda: oracle.alertes_ecrites("01/12/2026", "v2")):
+        with pytest.raises(ValueError, match="hors d'Oracle"):
+            lecture()
+    assert oracle.perimetres().empty
+    conf = {"schema": "BI1_DM", "langue": "FRFR", "tables_v2": None, "clusters": None, "table_clusters": None}
+    with pytest.raises(ValueError, match="tables-v2"):
+        source_depuis_configuration(conf, None, version="v2")

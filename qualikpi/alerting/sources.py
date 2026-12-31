@@ -9,9 +9,10 @@ Trois sources, avec les mêmes méthodes, pour que les règles ne sachent pas d'
 Deux versions du paramétrage (argument ``version`` des lectures) :
 
 - ``"v1"`` : celle de bibeye (BI1_R_ALERT_PARAM, BI1_F_ALERT_BOARD, BI1_F_ALERT_DELTA_N), maille zone ;
-- ``"v2"`` : BI1_R_ALERT_PARAM_V2 (seuils), BI1_R_ALERT_SCOPE_V2 (choix des algorithmes), BI1_F_ALERT_RULE_V2
-  (une ligne par algorithme déclenché : sert à ne pas relever une alerte le même mois), BI1_F_ALERT_BOARD_V2
-  (synthèse), BI1_F_ALERT_DELTA_N_V2 ; les retours portent en plus COUNTRY_C, SCULPTURE_C et CLUSTER_RESULT.
+- ``"v2"`` : maille pays ; les retours portent en plus COUNTRY_C, SCULPTURE_C et CLUSTER_RESULT. **Pas de
+  tables v2 dans Oracle** (une seule table d'alertes, BI1_F_ALERT_BOARD) : seuils, choix des algorithmes et
+  résultats (une ligne par algorithme déclenché, synthèse, détail Delta N) sont des datasets Dataiku
+  (:mod:`.dataiku_dss`) ou des CSV (:mod:`.stockage`). Retours, ventes et projection se lisent dans Oracle.
 
 Conditions de lecture des retours (dict, toutes facultatives) :
 
@@ -63,11 +64,16 @@ FICHIERS = {
     "v1": {"retours": "retours_alertes.sql", "parametres": "parametres_alertes.sql",
            "tableau": "tableau_alertes.sql", "ecrites_delta_n": "alertes_ecrites_delta_n.sql",
            "ecrites_tableau": "alertes_ecrites_tableau.sql"},
-    "v2": {"retours": "v2/retours_alertes_v2.sql", "parametres": "v2/parametres_alertes_v2.sql",
-           "tableau": "v2/alertes_regles_v2.sql", "ecrites_delta_n": "v2/alertes_ecrites_delta_n_v2.sql",
-           "ecrites_tableau": "v2/alertes_ecrites_tableau_v2.sql", "perimetres": "v2/perimetres_alertes_v2.sql",
-           "ventes": "v2/ventes_alertes_v2.sql", "projection": "v2/retours_projection_v2.sql"},
+    "v2": {"retours": "v2/retours_alertes_v2.sql", "ventes": "v2/ventes_alertes_v2.sql",
+           "projection": "v2/retours_projection_v2.sql"},
 }
+
+
+def _pas_de_v2_oracle(version: str, quoi: str) -> None:
+    if version == "v2":
+        raise ValueError(f"Alerting v2 : {quoi} hors d'Oracle (une seule table d'alertes, BI1_F_ALERT_BOARD). "
+                         "Lire les tables v2 dans des datasets Dataiku (dataiku_dss.SourceDataiku) ou des CSV "
+                         "(--tables-v2, stockage.SourceTables).")
 
 
 def _version(version: str) -> str:
@@ -157,7 +163,8 @@ class SourceOracle:
     """Lecture des données d'alerte sur Oracle (connexion oracledb ouverte par l'appelant).
 
     ``table_clusters`` : table Oracle CAI -> CLUSTER_RESULT (v2), « TABLE » ou « SCHEMA.TABLE » ; vide = pas de
-    clusters. ``tables_v2`` : noms des tables v2 si différents des noms par défaut (voir ``sql/v2/``).
+    clusters. En v2, seuils, choix des algorithmes et alertes déjà levées ne sont pas dans Oracle : utiliser
+    :class:`.stockage.SourceTables` ou :class:`.dataiku_dss.SourceDataiku`.
     """
 
     def __init__(self, connexion, schema: str = "BI1_DM", langue: str = "FRFR", afficher_sql: bool = False,
@@ -191,16 +198,19 @@ class SourceOracle:
         return self._date_max("derniere_date_chargement.sql", "Date de chargement", jusqu_au)
 
     def alertes_ecrites(self, jour, version: str = "v1") -> tuple[pd.DataFrame, pd.DataFrame]:
-        """(détail Delta N, tableau) écrits en base ce jour-là (ALERT_DATE)."""
+        """(détail Delta N, tableau) écrits en base ce jour-là (ALERT_DATE). v1 seulement."""
+        _pas_de_v2_oracle(version, "alertes écrites")
         f = FICHIERS[_version(version)]
         binds = {"jour": _date(jour)}
         return self._lire(f["ecrites_delta_n"], binds), self._lire(f["ecrites_tableau"], binds)
 
     def parametres(self, version: str = "v1") -> pd.DataFrame:
+        _pas_de_v2_oracle(version, "seuils")
         return self._lire(FICHIERS[_version(version)]["parametres"])
 
     def tableau_alertes(self, version: str = "v1") -> pd.DataFrame:
-        """v1 : BI1_F_ALERT_BOARD ; v2 : BI1_F_ALERT_RULE_V2 (alertes déjà levées, par algorithme)."""
+        """v1 : BI1_F_ALERT_BOARD (alertes déjà levées). v2 : pas dans Oracle."""
+        _pas_de_v2_oracle(version, "alertes déjà levées")
         return self._lire(FICHIERS[_version(version)]["tableau"])
 
     def ventes_alertes(self, ym_debut: int) -> pd.DataFrame:
@@ -217,14 +227,8 @@ class SourceOracle:
         return preparer_projection(brut, type_de_vie)
 
     def perimetres(self) -> pd.DataFrame:
-        """BI1_R_ALERT_SCOPE_V2 (choix des algorithmes) ; table absente : vide = tous les algorithmes."""
-        try:
-            return self._lire(FICHIERS["v2"]["perimetres"])
-        except Exception as e:  # noqa: BLE001
-            if "ORA-00942" not in str(e):
-                raise
-            print("⚠️ BI1_R_ALERT_SCOPE_V2 absente : tous les algorithmes tournent.")
-            return pd.DataFrame()
+        """Choix des algorithmes (v2) : pas dans Oracle, vide = tous les algorithmes."""
+        return pd.DataFrame()
 
     def retours_alertes(self, conditions: dict, type_de_vie: str, version: str = "v1") -> pd.DataFrame:
         cai, fab, age = COLONNES_TYPE_DE_VIE[type_de_vie]
@@ -245,7 +249,7 @@ class SourceMemoire:
     ``cais`` : référentiel BI1_R_CAI (CAI, CATEGORY_TB, PRODUCT_LINE_TB, et pour la v2 SCULPTURE_C,
     CLUSTER_RESULT) ; un retour dont le CAI n'y est pas est écarté (INNER JOIN).
     ``parametres`` / ``tableau_alertes`` : v1 ; ``parametres_v2`` / ``tableau_alertes_v2`` (une ligne par
-    algorithme déclenché, colonnes de BI1_F_ALERT_RULE_V2) / ``perimetres_v2`` (BI1_R_ALERT_SCOPE_V2) : v2.
+    algorithme déclenché, colonnes de alert_rule_v2) / ``perimetres_v2`` (alert_scope_v2) : v2.
     ``ventes`` (v2, FUNNEL et PROJECTION) : CAI, GEOGRAPHIC_AREA_C, YEAR_MONTH (AAAAMM), QTY ; sans ventes, ces
     deux algorithmes ne lèvent rien.
     """

@@ -27,9 +27,11 @@ COLONNES_REGLES_V2 = ["ALERT_DATE", "RULE", "CAI", "GEOGRAPHIC_AREA_C", "RD_DAMA
                       "VALUE", "SCORE", "THRESHOLD", "RETURNS_MONTH", "METHOD", "PARAM_ID", "INFO"]
 TABLES = {"delta_n": ("BI1_F_ALERT_DELTA_N", "ecrire_alertes_delta_n.sql", COLONNES_DELTA_N),
           "tableau": ("BI1_F_ALERT_BOARD", "ecrire_tableau_alertes.sql", COLONNES_TABLEAU)}
-TABLES_V2 = {"delta_n": ("BI1_F_ALERT_DELTA_N_V2", "v2/ecrire_alertes_delta_n_v2.sql", COLONNES_DELTA_N_V2),
-             "regles": ("BI1_F_ALERT_RULE_V2", "v2/ecrire_alertes_regles_v2.sql", COLONNES_REGLES_V2),
-             "tableau": ("BI1_F_ALERT_BOARD_V2", "v2/ecrire_tableau_alertes_v2.sql", COLONNES_TABLEAU_V2)}
+#: La v2 n'a pas de tables Oracle : une seule table d'alertes, BI1_F_ALERT_BOARD (décision du 31/12/2026). Ses
+#: résultats vont dans des datasets Dataiku (run_alert_dataiku) ou des CSV (--tables-v2), en attendant que
+#: BI1_F_ALERT_BOARD évolue pour les recevoir.
+MESSAGE_V2 = ("Alerting v2 : pas d'écriture dans Oracle (une seule table d'alertes, BI1_F_ALERT_BOARD). Écrire dans "
+              "des datasets Dataiku (qualikpi.alerting.dataiku_dss.run_alert_dataiku) ou des CSV (--tables-v2).")
 JOURNAL = pathlib.Path("~/.qualikpi/journal_alerting").expanduser()
 
 
@@ -58,14 +60,13 @@ def ecrire_alertes(connexion, schema: str, detail_delta_n: pd.DataFrame, tableau
                    regles: pd.DataFrame | None = None) -> pathlib.Path | None:
     """Insère le détail Delta N et le tableau des alertes (tables vides : rien), en une transaction.
 
-    ``version`` : « v1 » (tables de bibeye) ou « v2 » (tables _V2 ; ``tableau`` = synthèse, ``regles`` = une
-    ligne par algorithme déclenché).
+    ``version`` : « v1 » seulement (tables de bibeye). La v2 n'écrit pas dans Oracle : ``ValueError``.
     Renvoie le fichier journal (None si rien n'a été écrit). En cas d'erreur : rollback, rien n'est écrit.
     """
-    tables = TABLES_V2 if version == "v2" else TABLES
-    tables_a_ecrire = [("delta_n", detail_delta_n), ("tableau", tableau)]
     if version == "v2":
-        tables_a_ecrire.insert(1, ("regles", regles if regles is not None else pd.DataFrame()))
+        raise ValueError(MESSAGE_V2)
+    tables = TABLES
+    tables_a_ecrire = [("delta_n", detail_delta_n), ("tableau", tableau)]
     a_ecrire = {nom: df for nom, df in tables_a_ecrire if not df.empty}
     if not a_ecrire:
         print("# Aucune alerte à écrire")

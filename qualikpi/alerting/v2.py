@@ -35,14 +35,14 @@ Méthode FIXE (Delta N), comme la v1 avec la nouvelle référence
 CSBO+ : comme la v1 (CAI × zone), seuil THRESHOLD de la v2 (méthode FIXE ; STAT pas encore disponible).
 
 Sorties
-- ``detail`` : détail Delta N par classe d'âge (BI1_F_ALERT_DELTA_N_V2) ;
-- ``regles`` : une ligne par algorithme déclenché (BI1_F_ALERT_RULE_V2) : RULE, VALUE, SCORE, seuil, INFO ;
-- ``tableau`` : la **synthèse** (BI1_F_ALERT_BOARD_V2), une ligne par CAI × zone × RD × vie :
+- ``detail`` : détail Delta N par classe d'âge (alert_delta_n_v2) ;
+- ``regles`` : une ligne par algorithme déclenché (alert_rule_v2) : RULE, VALUE, SCORE, seuil, INFO ;
+- ``tableau`` : la **synthèse** (alert_board_v2), une ligne par CAI × zone × RD × vie :
   RULES_TRIGGERED (ex. « DELTA_N + CUSUM »), NB_RULES, valeur de chaque algorithme, retours du dernier mois et
   part Q/L/Z.
 
 Pour toutes les règles : une alerte déjà levée le même mois calendaire par le même algorithme
-(BI1_F_ALERT_RULE_V2) n'est pas relevée.
+(alert_rule_v2) n'est pas relevée.
 """
 from __future__ import annotations
 
@@ -154,7 +154,7 @@ def cases_delta_n(retours: pd.DataFrame) -> pd.DataFrame:
 
 def _deja_levees(alertes: pd.DataFrame, regles_passees: pd.DataFrame, regle: str, date_alerte: str
                  ) -> pd.DataFrame:
-    """Retire les alertes déjà levées le même mois calendaire par le même algorithme (BI1_F_ALERT_RULE_V2)."""
+    """Retire les alertes déjà levées le même mois calendaire par le même algorithme (alert_rule_v2)."""
     if regles_passees is None or regles_passees.empty or alertes.empty:
         return alertes
     t = regles_passees.copy()
@@ -282,7 +282,7 @@ def executer_delta_n_v2(source, date_chargement=None, date_alerte: str | None = 
 def executer_csbo_v2(source, date_chargement=None, date_alerte: str | None = None,
                      defauts: dict | None = None, perimetres: pd.DataFrame | None = None
                      ) -> tuple[pd.DataFrame, list[str]]:
-    """CSBO+ v2 (CAI × zone, seuil de BI1_R_ALERT_PARAM_V2). Renvoie (alertes, avertissements)."""
+    """CSBO+ v2 (CAI × zone, seuil de alert_param_v2). Renvoie (alertes, avertissements)."""
     print("# Alerte CSBO+ (v2)")
     date_alerte = date_alerte or time.strftime("%d/%m/%Y")
     if date_chargement is None:
@@ -337,7 +337,7 @@ def _peut_tourner(perimetres: pd.DataFrame | None, regle: str) -> bool:
 
 
 def _vers_regles(df: pd.DataFrame, regle: str, **colonnes) -> pd.DataFrame:
-    """Alertes d'un algorithme -> lignes de BI1_F_ALERT_RULE_V2.
+    """Alertes d'un algorithme -> lignes de alert_rule_v2.
 
     ``colonnes`` : colonne cible = nom d'une colonne de ``df`` (texte) ou valeur constante (autre).
     """
@@ -384,7 +384,7 @@ def calculer_alertes_v2(source, date_chargement=None, date_alerte: str | None = 
     ``defauts`` : {algorithme: {...}} — réglage des cases sans ligne de paramètres, par exemple
     ``{"DELTA_N": {"METHOD": "FIXE", "THRESHOLD": 5}}``.
 
-    Un algorithme coupé partout (BI1_R_ALERT_SCOPE_V2) ne lit pas ses données.
+    Un algorithme coupé partout (alert_scope_v2) ne lit pas ses données.
     """
     from .exposition import executer_funnel, executer_projection, lire_retours_projection, lire_ventes
     from .exposition import PROJECTION_HISTORIQUE_ANS

@@ -24,7 +24,7 @@ def recette_parametres():
 
 # --------------------------------------------------------------------------- recette 2 (hebdo) : run v2
 # Entrées : alert_param_v2, alert_scope_v2 (facultatif : choix des algorithmes, colonnes de
-# BI1_R_ALERT_SCOPE_V2), clusters (CAI, CLUSTER_RESULT).
+# alert_scope_v2), clusters (CAI, CLUSTER_RESULT).
 # Sorties : alert_delta_n_v2, alert_rule_v2, alert_board_v2 (PostgreSQL), écrites en historique.
 # Les 7 algorithmes tournent (Delta N, CSBO+, CUSUM, EMERGENCE, COHORTE, FUNNEL, PROJECTION) sauf ce que
 # alert_scope_v2 coupe ; FUNNEL et PROJECTION lisent les ventes (BI1_F_SALES) par la même connexion Oracle.

@@ -1,13 +1,13 @@
 """Tables v2 hors d'Oracle : fichiers CSV (dossier local ou Azure Data Lake Gen2) ou datasets Dataiku.
 
-Quand on ne peut pas créer les tables _V2 dans Oracle (droits), le run v2 lit toujours les **retours** dans
-Oracle, mais ses tables à lui vivent ailleurs :
+La v2 n'a pas de tables dans Oracle (une seule table d'alertes, BI1_F_ALERT_BOARD) : le run v2 lit les
+**retours** dans Oracle, ses tables à lui vivent ici :
 
 ==================  ======================  ==========================================================
 nom logique         fichier / dataset       contenu
 ==================  ======================  ==========================================================
-``parametres_v2``   alert_param_v2          seuils (colonnes de BI1_R_ALERT_PARAM_V2) — à remplir
-``perimetres_v2``   alert_scope_v2          choix des algorithmes (BI1_R_ALERT_SCOPE_V2) — facultatif
+``parametres_v2``   alert_param_v2          seuils (colonnes de alert_param_v2) — à remplir
+``perimetres_v2``   alert_scope_v2          choix des algorithmes (alert_scope_v2) — facultatif
 ``regles``          alert_rule_v2           une ligne par algorithme déclenché (écrit, relu au run suivant)
 ``synthese``        alert_board_v2          synthèse (écrit)
 ``detail``          alert_delta_n_v2        détail Delta N (écrit)
@@ -299,7 +299,7 @@ def initialiser_tables_v2(stockage, parametres_v1: pd.DataFrame, remplacer: bool
 
 
 def parametres_v2_depuis_v1(parametres_v1) -> pd.DataFrame:
-    """BI1_R_ALERT_PARAM (v1) -> lignes au format de BI1_R_ALERT_PARAM_V2, comme creer_tables_v2.sql : Delta N
+    """BI1_R_ALERT_PARAM (v1) -> lignes de la table des seuils v2 (dataset ou CSV, pas dans Oracle) : Delta N
     en STAT (3 écarts-types, 3 retours ; seuil v1 gardé dans THRESHOLD), CSBO+ en FIXE (mêmes seuils).
     ``parametres_v1`` : un DataFrame, ou une source (``.parametres("v1")``)."""
     v1 = parametres_v1.copy() if isinstance(parametres_v1, pd.DataFrame) else parametres_v1.parametres("v1").copy()
@@ -351,6 +351,10 @@ class SourceTables(SourceOracle):
 
     def parametres(self, version: str = "v1") -> pd.DataFrame:
         d = self._table("parametres_v2") if version == "v2" else None
+        if d is None and version == "v2":         # pas de table des seuils : seuils par défaut (comme une table vide)
+            print("⚠️ Alerting v2 : pas de table des seuils (parametres_v2 ; elle n'est pas dans Oracle) : seuils par "
+                  "défaut. La créer avec --initialiser-tables-v2 ou parametres_v2_depuis_v1.")
+            return pd.DataFrame()
         return d if d is not None else super().parametres(version)
 
     def perimetres(self) -> pd.DataFrame:
@@ -362,12 +366,17 @@ class SourceTables(SourceOracle):
         except Exception as e:  # noqa: BLE001
             if "942" not in str(e):
                 raise
-            print("⚠️ BI1_R_ALERT_SCOPE_V2 absente : tous les algorithmes tournent.")
+            print("⚠️ alert_scope_v2 absente : tous les algorithmes tournent.")
             return pd.DataFrame()
 
     def tableau_alertes(self, version: str = "v1") -> pd.DataFrame:
-        d = self._table("regles") if version == "v2" else None
-        return d if d is not None else super().tableau_alertes(version)
+        if version != "v2":
+            return super().tableau_alertes(version)
+        d = self._table("regles")
+        if d is None:                       # pas encore de run v2 écrit : aucune alerte déjà levée
+            print("⚠️ Alerting v2 : pas de table des alertes déjà levées (regles) : aucune n'est écartée ce mois-ci.")
+            return pd.DataFrame()
+        return d
 
     def alertes_ecrites(self, jour, version: str = "v1") -> tuple[pd.DataFrame, pd.DataFrame]:
         if version == "v2" and (self.tables.get("detail") or self.tables.get("synthese")) and self.stockage:
@@ -376,6 +385,8 @@ class SourceTables(SourceOracle):
                     return pd.DataFrame()
                 return d[pd.to_datetime(d["ALERT_DATE"], dayfirst=True).dt.normalize() == _date(jour)].copy()
             return du_jour(self._table("detail")), du_jour(self._table("synthese"))
+        if version == "v2":
+            return pd.DataFrame(), pd.DataFrame()
         return super().alertes_ecrites(jour, version)
 
     def carte_clusters(self) -> pd.Series:

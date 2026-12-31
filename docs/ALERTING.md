@@ -106,7 +106,7 @@ retours qui déclenche l'alerte. Détail des calculs : `qualikpi/alerting/v2.py`
 
 ### Le paramétrage
 
-- **`BI1_R_ALERT_PARAM_V2`** (seuils) : filtres `CAI`, `PRODUCT_LINE_TB`, `CATEGORY_TB`, `SCULPTURE_C`,
+- **`alert_param_v2`** (seuils) : filtres `CAI`, `PRODUCT_LINE_TB`, `CATEGORY_TB`, `SCULPTURE_C`,
   `CLUSTER_RESULT`, `GEOGRAPHIC_AREA_C`, `ARD_DAMAGE_GROUP_C`, `RD_DAMAGE_GROUP_C`, `LIFE_TYPE` (vide ou `*` = toutes les valeurs,
   plusieurs remplis = cumul ; CAI : les zéros de tête retirés par Excel sont tolérés) ; `RULE` (DELTA_N, CSBO, CUSUM, EMERGENCE), `METHOD` (FIXE, STAT : Delta N seulement),
   `THRESHOLD`, `Z_THRESHOLD`, `MIN_RETURNS` (sens selon l'algorithme : tableau ci-dessus ; colonne vide = réglage
@@ -115,7 +115,7 @@ retours qui déclenche l'alerte. Détail des calculs : `qualikpi/alerting/v2.py`
   produit), puis le nombre de filtres remplis, puis le RD avant l'ARD ; à égalité, la plus petite `PARAM_ID`
   (avertissement). Une ligne
   sur un CAI précis l'emporte donc toujours.
-- **`BI1_R_ALERT_SCOPE_V2`** (choix des algorithmes) : mêmes filtres + `RULES`, la liste des algorithmes à faire
+- **`alert_scope_v2`** (choix des algorithmes) : mêmes filtres + `RULES`, la liste des algorithmes à faire
   tourner sur ce périmètre (`DELTA_N;CUSUM`). **Aucune ligne, ou RULES vide : tous les algorithmes tournent.**
   La ligne la plus précise décide. Table absente : tous tournent (avertissement).
 
@@ -126,21 +126,27 @@ référence (toujours le cluster sans le CAI).
 
 | Table | Contenu |
 |---|---|
-| `BI1_F_ALERT_BOARD_V2` | **la synthèse** : une ligne par CAI × zone × RD × vie ; `RULES_TRIGGERED` (ex. `DELTA_N + CUSUM`), `NB_RULES`, la valeur de chaque algorithme (`DELTA_N`, `Z_6Q`, `CS`, `CUSUM`, `EMERGENCE`), `RETURN_NB` et `QLZ_PERCENTAGE` du dernier mois. Triée par `NB_RULES` décroissant : plusieurs algorithmes d'accord = alerte plus solide |
-| `BI1_F_ALERT_RULE_V2` | une ligne par algorithme déclenché : `RULE`, `VALUE`, `SCORE` (écarts-types), seuil appliqué, `PARAM_ID`, `INFO` (phrase lisible : « part du RD 27 % le dernier mois contre 8 % en référence, hausse depuis 5 mois »). Sert aussi à ne pas relever une alerte le même mois (par algorithme) |
-| `BI1_F_ALERT_DELTA_N_V2` | détail Delta N par classe d'âge |
+| `alert_board_v2` | **la synthèse** : une ligne par CAI × zone × RD × vie ; `RULES_TRIGGERED` (ex. `DELTA_N + CUSUM`), `NB_RULES`, la valeur de chaque algorithme (`DELTA_N`, `Z_6Q`, `CS`, `CUSUM`, `EMERGENCE`), `RETURN_NB` et `QLZ_PERCENTAGE` du dernier mois. Triée par `NB_RULES` décroissant : plusieurs algorithmes d'accord = alerte plus solide |
+| `alert_rule_v2` | une ligne par algorithme déclenché : `RULE`, `VALUE`, `SCORE` (écarts-types), seuil appliqué, `PARAM_ID`, `INFO` (phrase lisible : « part du RD 27 % le dernier mois contre 8 % en référence, hausse depuis 5 mois »). Sert aussi à ne pas relever une alerte le même mois (par algorithme) |
+| `alert_delta_n_v2` | détail Delta N par classe d'âge |
 
 ### Mise en place
 
-`qualikpi/alerting/sql/v2/creer_tables_v2.sql` crée les 5 tables (à lancer dans SQL Developer) et recopie
-l'ancien paramétrage dans la v2 : Delta N en STAT (l'ancien seuil reste dans THRESHOLD pour repasser en FIXE), CSBO+ en FIXE avec les mêmes seuils. **Si tu avais déjà lancé une version précédente
-du script**, supprime d'abord les tables v2 (`DROP TABLE … PURGE`) : `BI1_F_ALERT_BOARD_V2` a changé.
+**Pas de tables v2 dans Oracle** (décision du 31/12/2026) : une seule table d'alertes, `BI1_F_ALERT_BOARD`. Les
+tables de la v2 (seuils, choix des algorithmes, résultats) sont des **datasets Dataiku**
+(`qualikpi.alerting.dataiku_dss`, voir `examples/dataiku_alerting_v2.py`) ou des CSV (section suivante). Plus tard,
+`BI1_F_ALERT_BOARD` évoluera pour recevoir les alertes v2. Seuls les retours, les ventes et la projection se lisent
+dans Oracle.
+
+Seuils de départ : `parametres_v2_depuis_v1` (Dataiku) ou `run_alert --version v2 --initialiser-tables-v2` (CSV)
+recopient l'ancien paramétrage : Delta N en STAT (l'ancien seuil reste dans THRESHOLD pour repasser en FIXE), CSBO+
+en FIXE avec les mêmes seuils. Sans table des seuils : seuils par défaut (avertissement).
 
 Table des clusters : `[ALERTING] table_clusters = …` dans le .cfg, `QUALIKPI_TABLE_CLUSTERS` ou
 `--table-clusters` (colonnes CAI et CLUSTER_RESULT) ; sans elle, CLUSTER_RESULT est vide et une ligne de
 paramètres qui filtre sur un cluster ne s'applique à rien.
 
-Tester sans rien écrire :
+Tester sans rien écrire (avec `--tables-v2`, ou `[ALERTING] tables_v2` dans le .cfg) :
 ```bash
 run_alert --version v2 --sans-export
 run_alert --version v2 --forcer-methode FIXE --sans-export           # seuil fixe partout, lignes comprises
@@ -152,14 +158,14 @@ v1 ; on compare **qui** est en alerte (« les deux », « seulement en base », 
 chaque alerte, les algorithmes qui l'ont levée de chaque côté (`RULES_BASE` : DELTA_N / CSBO de la v1 ;
 `RULES_TRIGGERED_REJEU` : algorithmes v2). `--base v1-recalcul` compare à la v1 recalculée le même jour (utile quand la base n'a rien ce jour-là), et
 `--sans-historique` fait partir les deux versions de zéro (sans les alertes déjà levées dans le mois). `--base v2` compare aux
-tables _V2, valeurs comprises. Plusieurs dates : rejouées dans l'ordre, les alertes d'une semaine rejouée
+tables v2 (datasets ou CSV), valeurs comprises. Plusieurs dates : rejouées dans l'ordre, les alertes d'une semaine rejouée
 comptent comme déjà levées pour les suivantes ; `synthese.csv` résume semaine par semaine.
 
 FUNNEL et PROJECTION lisent les ventes (`sql/v2/ventes_alertes_v2.sql` : BI1_F_SALES, premières montes +
 remplacement + provisioning, par CAI × zone × mois) ; ce sont des ventes de pneus neufs, donc ces deux règles
 portent sur les types de vie N et C. Un algorithme coupé partout dans `alert_scope_v2` ne lit pas ses données.
 
-## Sans droits pour créer les tables v2 dans Oracle : tables en CSV (Azure ou dossier local)
+## Tables v2 en CSV (Azure ou dossier local), hors Dataiku
 
 Les **retours** restent lus dans Oracle ; les tables propres à la v2 sont des CSV (`qualikpi/alerting/stockage.py`) :
 `alert_param_v2.csv` (seuils), `alert_scope_v2.csv` (choix des algorithmes), et, écrits par le run,
@@ -196,7 +202,7 @@ passe dans le code) et écrit ses résultats dans des **datasets du projet** (Po
 | comparaison | `rejouer_dataiku(connexion_oracle=…, jours=…)` : rejoue la v2 aux dates des runs de production et compare au tableau de production (BI1_F_ALERT_BOARD, lu dans Oracle) ; écrit les écarts dans un dataset |
 
 - `datasets` : tables d'entrée lues dans Dataiku plutôt que dans Oracle (`parametres_v2`, `perimetres_v2`,
-  `clusters`, …) : en production, les tables _V2 n'existent pas. Une entrée non citée est lue dans Oracle.
+  `clusters`, …) : les tables v2 ne sont pas dans Oracle. Une table v2 non citée : seuils par défaut, aucune alerte déjà levée.
 - Les alertes déjà levées dans le mois sont relues dans le dataset de sortie `regles`.
 - Les requêtes sont celles du dossier `sql/` ; comme `SQLExecutor2` ne prend pas de variables liées, les valeurs
   (dates, listes de CAI) y sont écrites en littéraux SQL. Elles viennent des données, jamais d'une saisie.

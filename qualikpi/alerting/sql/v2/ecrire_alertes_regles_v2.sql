@@ -1,5 +1,0 @@
--- Une ligne par algorithme déclenché.
-INSERT INTO {schema}.BI1_F_ALERT_RULE_V2
-       (ALERT_DATE, RULE, CAI, GEOGRAPHIC_AREA_C, RD_DAMAGE_GROUP_C, LIFE_TYPE, VALUE, SCORE, THRESHOLD,
-        RETURNS_MONTH, METHOD, PARAM_ID, INFO)
-VALUES (:1, :2, :3, :4, :5, :6, :7, :8, :9, :10, :11, :12, :13)

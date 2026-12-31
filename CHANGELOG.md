@@ -3,6 +3,22 @@
 Format : une section par version, la plus récente en haut. Chaque ajout de fonction ou de KPI
 complète la section « Non publié » ; elle prend un numéro de version au moment de la fusion.
 
+## 0.23.0
+
+### Alerting v2 : plus de tables Oracle v2
+- Décision du 31/12/2026 : **une seule table d'alertes dans Oracle, `BI1_F_ALERT_BOARD`**. La v2 écrit ses
+  résultats dans des **datasets Dataiku** (`run_alert_dataiku`) ou des CSV (`--tables-v2`) ; `BI1_F_ALERT_BOARD`
+  évoluera ensuite pour les recevoir.
+- Retirés : les tables `BI1_F_ALERT_BOARD_V2`, `BI1_F_ALERT_RULE_V2`, `BI1_F_ALERT_DELTA_N_V2`,
+  `BI1_R_ALERT_PARAM_V2`, `BI1_R_ALERT_SCOPE_V2`, le script `creer_tables_v2.sql` et les SQL de lecture/écriture
+  de ces tables. Retours, ventes et projection se lisent toujours dans Oracle.
+- `ecrire_alertes(version="v2")` et `run_alert --version v2` sans `--tables-v2` s'arrêtent avec un message clair
+  au lieu d'écrire dans Oracle. La v1 ne change pas.
+- Sans table des seuils : seuils par défaut (avertissement) ; sans table des alertes déjà levées (premier run) :
+  aucune n'est écartée.
+- Docs : les noms de tables v2 sont ceux des datasets (`alert_board_v2`, `alert_rule_v2`, `alert_delta_n_v2`,
+  `alert_param_v2`, `alert_scope_v2`).
+
 ## 0.22.2
 
 ### Rejeu des projections : bayésien par année corrigé

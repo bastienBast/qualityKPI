@@ -1,4 +1,4 @@
-"""Paramétrage v2 des alertes : choisir, pour chaque case d'alerte, la ligne de BI1_R_ALERT_PARAM_V2 qui s'applique.
+"""Paramétrage v2 des alertes : choisir, pour chaque case d'alerte, la ligne de alert_param_v2 qui s'applique.
 
 Une ligne de paramètres = des **filtres** (une colonne par champ ; vide = toutes les valeurs ; plusieurs
 colonnes remplies = cumul des conditions) + une **règle** (voir ``REGLES``) + une **méthode** :
@@ -39,7 +39,7 @@ COHORTE      rapport des parts, trimestre de      écarts-types (3)             
              fabrication / autres (1,5)                                          trimestre (5)
 ===========  ==================================  ==============================  ====================
 
-**Choix des algorithmes** (BI1_R_ALERT_SCOPE_V2, :func:`choisir_regles`) : mêmes filtres + une colonne RULES
+**Choix des algorithmes** (alert_scope_v2, :func:`choisir_regles`) : mêmes filtres + une colonne RULES
 (liste séparée par « ; », « , » ou des espaces). La ligne la plus précise qui correspond décide quels
 algorithmes tournent sur la case ; RULES vide, ou aucune ligne : tous.
 """
@@ -185,7 +185,7 @@ def choisir_regles(cases: pd.DataFrame, perimetres: pd.DataFrame | None, regle: 
                    ) -> tuple[pd.Series, list[str]]:
     """Masque (même index que ``cases``) : l'algorithme ``regle`` tourne-t-il sur chaque case ?
 
-    ``perimetres`` : BI1_R_ALERT_SCOPE_V2 (filtres de ``FILTRES`` + RULES). Pour chaque case, la ligne la plus
+    ``perimetres`` : alert_scope_v2 (filtres de ``FILTRES`` + RULES). Pour chaque case, la ligne la plus
     précise qui correspond décide (précision égale : la plus petite SCOPE_ID) ; RULES vide ou aucune ligne :
     tous les algorithmes. Renvoie (masque, avertissements).
     """

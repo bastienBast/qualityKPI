@@ -16,8 +16,8 @@ Sources de données : :class:`SourceOracle` (requêtes du dossier ``sql/``) ou :
 Noms de colonnes : ceux d'Oracle, sans renommage.
 
 Deux versions : « v1 » (bibeye, validée en recette le 22/12/2026, tables de production) et « v2 » (maille
-pays, paramétrage BI1_R_ALERT_PARAM_V2 avec méthode FIXE ou STAT, algorithmes CUSUM et EMERGENCE en plus,
-choix des algorithmes par périmètre, synthèse par CAI × zone × groupe de dommage × vie, tables _V2) : voir
+pays, paramétrage alert_param_v2 avec méthode FIXE ou STAT, algorithmes CUSUM et EMERGENCE en plus,
+choix des algorithmes par périmètre, synthèse par CAI × zone × groupe de dommage × vie, tables v2 en datasets Dataiku ou CSV) : voir
 :mod:`.v2` et :mod:`.historique`.
 """
 from __future__ import annotations

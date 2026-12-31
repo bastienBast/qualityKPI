@@ -87,7 +87,7 @@ En parallèle (déjà en cours) :
 6. Alerting v2 en parallèle de la v1 dans Dataiku — S. Scénario hebdomadaire qui écrit la table d'alertes v2 ;
    comparaison semaine par semaine avec la v1 (alertes communes, perdues, nouvelles) pour calibrer et valider.
    Une fois validée : passage en production (écriture depuis Dataiku ou job Talend, à décider), puis seulement
-   [W] branchement dans la webapp (BOARD_V2, RULE_V2, algorithmes déclenchés, Z).
+   [W] branchement dans la webapp (alert_board_v2, alert_rule_v2, algorithmes déclenchés, Z).
 
 ### P1 — Fondations
 7. Uniformiser les prédictions (contrats, registre, banc d'évaluation) — M. **Décision (30/12/2026)** : garder
@@ -141,7 +141,7 @@ En parallèle (déjà en cours) :
 
 - **But** : les statuts saisis dans la webapp ATB (vraie alerte / fausse alerte) servent à recalibrer les seuils
   de chaque algorithme par périmètre, au lieu de seuils fixés à la main.
-- Entrées : historique des alertes v2 (`BI1_F_ALERT_BOARD_V2`, `BI1_F_ALERT_RULE_V2`) et leurs statuts (dépend du
+- Entrées : historique des alertes v2 (`alert_board_v2`, `alert_rule_v2`) et leurs statuts (dépend du
   suivi des alertes de la webapp).
 - Sorties : proposition de `Z_THRESHOLD` / `THRESHOLD` / `MIN_RETURNS` par ligne de `alert_param_v2`, avec le
   taux de vraies alertes et le nombre d'alertes attendus. Rien n'est appliqué sans validation.
@@ -289,7 +289,7 @@ En parallèle (déjà en cours) :
      début, dont les nouvelles cohortes suivent la même tendance (invisible en 1), et seul possible pour un CAI
      tout neuf.
   Sortie : les deux écarts, la comparaison qui a déclenché (`CAI`, `SCULPTURE`/`CLUSTER` ou les deux) et le
-  niveau de la loi de délai utilisé (`level` / `level_value`), dans `INFO` puis dans des colonnes de `BOARD_V2`.
+  niveau de la loi de délai utilisé (`level` / `level_value`), dans `INFO` puis dans des colonnes de `alert_board_v2`.
   Le KPI `tev_bayes` fait déjà la comparaison 1 ; la 2 est à ajouter.
 - **Fait depuis (0.13 → 0.18.1)** : unité année, production à venir et % d'amélioration, résumés par année et par
   calendrier ; `target` et accélération ×3-4 ; `law_level` ; `exposure` (ventes) ; suivi de l'avancement

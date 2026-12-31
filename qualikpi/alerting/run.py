@@ -109,6 +109,10 @@ def source_depuis_configuration(conf: dict, connexion, schema: str | None = None
                               clusters=clusters, table_clusters=table_clusters or conf.get("table_clusters"))
         print(f"# Tables v2 : {source.stockage!r}" + (f" ; clusters : {clusters}" if clusters else ""))
         return source
+    if version == "v2":
+        from .ecriture import MESSAGE_V2
+
+        raise ValueError(MESSAGE_V2 + " Indiquer --tables-v2 (ou [ALERTING] tables_v2 du .cfg).")
     return SourceOracle(connexion, schema=schema or conf["schema"], langue=conf["langue"],
                         table_clusters=table_clusters or conf.get("table_clusters"))
 
@@ -119,9 +123,9 @@ def run_alert(source=None, connexion=None, export: bool = True, date_chargement=
               diagnostic: str | None = None):
     """Calcule les alertes et, si ``export``, les écrit dans Oracle. Renvoie (détail, tableau, journal).
 
-    ``version`` « v2 » : écrit dans les tables _V2 (BI1_F_ALERT_DELTA_N_V2, BI1_F_ALERT_RULE_V2,
-    BI1_F_ALERT_BOARD_V2 = synthèse), ou, avec ``tables_v2`` (CSV sur Azure ou dans un dossier), dans
-    alert_delta_n_v2 / alert_rule_v2 / alert_board_v2 de cet emplacement.
+    ``version`` « v2 » : pas d'écriture dans Oracle (une seule table d'alertes, BI1_F_ALERT_BOARD) ; avec
+    ``tables_v2`` (CSV sur Azure ou dans un dossier), écrit alert_delta_n_v2 / alert_rule_v2 / alert_board_v2 de
+    cet emplacement. Dans Dataiku : :func:`.dataiku_dss.run_alert_dataiku` (datasets).
     """
     from .connexion import configuration, ouvrir_connexion
     from .ecriture import ecrire_alertes
@@ -186,8 +190,8 @@ def main(argv=None) -> int:
     p.add_argument("--oracle-py", metavar="FICHIER",
                    help="prendre la connexion dans ce fichier oracle.py (défaut : sandbox/oracle.py si pas de .cfg)")
     p.add_argument("--version", choices=["v1", "v2"], default="v1",
-                   help="v1 : algorithme et tables de bibeye (défaut) ; v2 : maille pays, BI1_R_ALERT_PARAM_V2, "
-                        "méthode FIXE / STAT, tables _V2")
+                   help="v1 : algorithme et tables de bibeye (défaut) ; v2 : maille pays, méthode FIXE / STAT, "
+                        "tables v2 hors d'Oracle (--tables-v2, ou datasets Dataiku)")
     p.add_argument("--forcer-methode", choices=["FIXE", "STAT", "fixe", "stat"],
                    help="v2 : méthode Delta N appliquée à TOUTES les cases, lignes de paramètres comprises (les "
                         "seuils des lignes restent ceux du fichier) ; pour comparer sans modifier les paramètres")
