@@ -25,11 +25,12 @@ from .run import calculer_alertes
 from .sources import SourceAuJour
 
 VALEURS = {"v1": ["DELTA_N", "CS", "RETURN_NB", "QLZ_PERCENTAGE"],
-           "v2": ["NB_RULES", "DELTA_N", "Z_6Q", "CS", "CUSUM", "EMERGENCE", "FUNNEL", "PROJECTION", "COHORTE",
+           "v2": ["NB_RULES", "DELTA_N", "Z_6Q", "CS", "CUSUM", "EMERGENCE", "FUNNEL", "PROJECTION",
+                  "PROJECTION_USINE", "COHORTE", "COHORTE_PART",
                   "RETURN_NB", "QLZ_PERCENTAGE"]}
 TEXTES = {"v1": [], "v2": ["RULES_TRIGGERED"]}
 CLES = {"v1": ["CAI", "GEOGRAPHIC_AREA_C", "RD_DAMAGE_GROUP_C", "LIFE_TYPE"],
-        "v2": ["CAI", "GEOGRAPHIC_AREA_C", "RD_DAMAGE_GROUP_C", "LIFE_TYPE"]}
+        "v2": ["CAI", "GEOGRAPHIC_AREA_C", "PLANT_C", "RD_DAMAGE_GROUP_C", "LIFE_TYPE"]}
 DETAIL = {"v1": ["CAI", "GEOGRAPHIC_AREA_C", "RD_DAMAGE_GROUP_C", "FAMILY_AGE", "DELTA_N"],
           "v2": ["CAI", "GEOGRAPHIC_AREA_C", "RD_DAMAGE_GROUP_C", "LIFE_TYPE", "FAMILY_AGE", "DELTA_N"]}
 
@@ -91,10 +92,13 @@ def comparer(base_detail: pd.DataFrame, base_tableau: pd.DataFrame, rejeu_detail
     """
     croise = version_base != version_rejeu
     cles = CLES["v1"] if croise else CLES[version_base]
+    if croise and "v2" in (version_base, version_rejeu):       # alertes v2 par usine : une ligne par usine
+        cles = cles + ["PLANT_C"]
     valeurs = [] if croise else VALEURS[version_base]
     textes = [] if croise else TEXTES[version_base]
     b = _normaliser(base_tableau, cles + valeurs + textes, valeurs)
     r = _normaliser(rejeu_tableau, cles + valeurs + textes, valeurs)
+    b[cles], r[cles] = b[cles].fillna(""), r[cles].fillna("")
     if croise and version_rejeu == "v2":        # quels algorithmes v2 ont déclenché
         r["RULES_TRIGGERED_REJEU"] = _normaliser(rejeu_tableau, cles + ["RULES_TRIGGERED"], [])["RULES_TRIGGERED"]
     if croise and version_base == "v1":         # quels algorithmes v1 avaient levé l'alerte

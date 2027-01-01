@@ -50,7 +50,9 @@ import pandas as pd
 
 #: colonnes de filtre, dans l'ordre de la table
 FILTRES = ["CAI", "PRODUCT_LINE_TB", "CATEGORY_TB", "SCULPTURE_C", "CLUSTER_RESULT", "GEOGRAPHIC_AREA_C",
-           "ARD_DAMAGE_GROUP_C", "RD_DAMAGE_GROUP_C", "LIFE_TYPE"]
+           "ARD_DAMAGE_GROUP_C", "RD_DAMAGE_GROUP_C", "LIFE_TYPE", "PLANT_C"]
+#: PLANT_C ne concerne que les algorithmes par usine (COHORTE, PROJECTION_USINE), GEOGRAPHIC_AREA_C que les
+#: algorithmes par zone : une ligne filtrée sur une zone ne s'applique pas à une alerte par usine, et inversement.
 #: valeur d'un filtre qui veut dire « toutes les valeurs » (comme une case vide)
 TOUTES = "*"
 #: niveau produit d'un filtre (le plus fin rempli décide d'abord)
@@ -68,7 +70,12 @@ def precision(table: pd.DataFrame) -> pd.Series:
 REGLAGES = ["METHOD", "THRESHOLD", "Z_THRESHOLD", "MIN_RETURNS"]
 METHODES = ("FIXE", "STAT")
 #: algorithmes d'alerte disponibles (ordre d'affichage dans la synthèse)
-REGLES = ("DELTA_N", "CSBO", "CUSUM", "EMERGENCE", "FUNNEL", "PROJECTION", "COHORTE")
+REGLES = ("DELTA_N", "CSBO", "CUSUM", "EMERGENCE", "FUNNEL", "PROJECTION", "PROJECTION_USINE", "COHORTE",
+          "COHORTE_PART")
+#: algorithmes qui ne tournent que là où alert_scope_v2 les demande (RULES les cite)
+SUR_DEMANDE = ("COHORTE_PART",)
+#: algorithmes par usine (maille CAI × PLANT_C × RD, zone « * »)
+PAR_USINE = ("COHORTE", "PROJECTION_USINE")
 
 #: réglage quand aucune ligne ne correspond (Delta N : méthode STAT, 3 écarts-types, 3 retours le dernier mois)
 DEFAUTS = {
@@ -78,7 +85,9 @@ DEFAUTS = {
     "EMERGENCE": {"METHOD": "STAT", "THRESHOLD": 1.5, "Z_THRESHOLD": 3.0, "MIN_RETURNS": 5.0},
     "FUNNEL": {"METHOD": "STAT", "THRESHOLD": 1.5, "Z_THRESHOLD": 3.0, "MIN_RETURNS": 5.0},
     "PROJECTION": {"METHOD": "STAT", "THRESHOLD": 1.5, "Z_THRESHOLD": 3.0, "MIN_RETURNS": 5.0},
+    "PROJECTION_USINE": {"METHOD": "STAT", "THRESHOLD": 1.5, "Z_THRESHOLD": 3.0, "MIN_RETURNS": 5.0},
     "COHORTE": {"METHOD": "STAT", "THRESHOLD": 1.5, "Z_THRESHOLD": 3.0, "MIN_RETURNS": 5.0},
+    "COHORTE_PART": {"METHOD": "STAT", "THRESHOLD": 1.5, "Z_THRESHOLD": 3.0, "MIN_RETURNS": 5.0},
 }
 
 
@@ -190,8 +199,9 @@ def choisir_regles(cases: pd.DataFrame, perimetres: pd.DataFrame | None, regle: 
     tous les algorithmes. Renvoie (masque, avertissements).
     """
     avert: list[str] = []
+    defaut = regle not in SUR_DEMANDE          # COHORTE_PART : seulement là où une ligne la cite
     if perimetres is None or perimetres.empty or cases.empty:
-        return pd.Series(True, index=cases.index), avert
+        return pd.Series(defaut, index=cases.index), avert
     p = perimetres.copy()
     p.columns = [str(c).upper() for c in p.columns]
     for col in FILTRES:
@@ -211,7 +221,7 @@ def choisir_regles(cases: pd.DataFrame, perimetres: pd.DataFrame | None, regle: 
     cles = c[FILTRES].astype("string").apply(lambda s: s.str.strip()).fillna("\x00")
     combos = cles.drop_duplicates().reset_index(drop=True)
     valeurs = {col: _texte(combos[col].mask(combos[col] == "\x00"), col) for col in FILTRES}
-    tourne = pd.Series(True, index=combos.index)
+    tourne = pd.Series(defaut, index=combos.index)
     attribue = pd.Series(False, index=combos.index)
     for _, ligne in p.iterrows():
         masque = ~attribue
@@ -219,8 +229,8 @@ def choisir_regles(cases: pd.DataFrame, perimetres: pd.DataFrame | None, regle: 
             if pd.notna(ligne[col]):
                 masque &= valeurs[col].eq(ligne[col]).fillna(False)
         if masque.any():
-            tourne[masque] = (not ligne["_REGLES"]) or (regle in ligne["_REGLES"])
+            tourne[masque] = (defaut and not ligne["_REGLES"]) or (regle in ligne["_REGLES"])
             attribue |= masque
     combos["_TOURNE"] = tourne
-    resultat = cles.merge(combos, on=FILTRES, how="left")["_TOURNE"].fillna(True).astype(bool).to_numpy()
+    resultat = cles.merge(combos, on=FILTRES, how="left")["_TOURNE"].fillna(defaut).astype(bool).to_numpy()
     return pd.Series(resultat, index=cases.index), avert

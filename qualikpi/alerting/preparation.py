@@ -63,6 +63,23 @@ def preparer_projection(retours: pd.DataFrame, type_de_vie: str) -> pd.DataFrame
     return r
 
 
+def preparer_usine(retours: pd.DataFrame) -> pd.DataFrame:
+    """Retours agrégés par usine (sql/v2/retours_usine_v2.sql) : vie N, codes nettoyés, nombres invalides retirés."""
+    r = retours.copy()
+    r.columns = r.columns.str.upper()
+    if r.empty:
+        return r
+    r = r.assign(LIFE_TYPE="N")
+    r["PLANT_C"] = r["PLANT_C"].astype("string").str.strip()
+    for c in ("FAB_Q", "AGE_Q", "N_RETURNS", "N_CHARGES"):
+        r[c] = pd.to_numeric(r[c], errors="coerce")
+    r = r.dropna(subset=["CAI", "PLANT_C", "RD_DAMAGE_GROUP_C", "FAB_Q", "AGE_Q", "N_RETURNS"])
+    r = r[(r["AGE_Q"] >= 0) & (r["N_RETURNS"] > 0) & (r["PLANT_C"] != "")]
+    r[["FAB_Q", "AGE_Q"]] = r[["FAB_Q", "AGE_Q"]].astype(int)
+    r["N_CHARGES"] = r["N_CHARGES"].fillna(0.0)
+    return r
+
+
 def preparer_retours(retours: pd.DataFrame, type_de_vie: str, garder_chargement: bool = False) -> pd.DataFrame:
     """Enchaîne les étapes de bibeye après la requête des retours (dans le même ordre).
 

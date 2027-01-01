@@ -3,6 +3,27 @@
 Format : une section par version, la plus récente en haut. Chaque ajout de fonction ou de KPI
 complète la section « Non publié » ; elle prend un numéro de version au moment de la fusion.
 
+## 0.24.0
+
+### Alerting v2 : algorithmes par usine, rapportés à la production
+- **COHORTE passe en taux, par usine** (défaut) : ppM d'un trimestre de fabrication (retours / production
+  BI1_F_PRODUCTION) face aux trimestres plus anciens du même CAI × usine, à âge égal. Test exact (binomial), qui
+  tient compte des petits nombres et de l'incertitude de la référence. Maille CAI × usine (`MANUFACT_PLANT_C`) × RD,
+  vie N, zone `*`.
+- L'ancienne COHORTE (part du RD par zone, sans production) devient **COHORTE_PART**, sur demande : elle ne tourne
+  que là où `alert_scope_v2` la cite dans `RULES`.
+- Nouveau **PROJECTION_USINE** : comme PROJECTION, rapportée à la production ; référence : le cluster toutes
+  usines, même année, sans ce CAI × usine. PROJECTION (ventes, par zone) reste : dérive dans la zone d'un côté,
+  dans l'usine de l'autre.
+- Nouvelles requêtes : `sql/v2/retours_usine_v2.sql` (retours des pneus neufs agrégés par CAI × usine × RD ×
+  trimestre de fabrication × trimestre d'âge) et `sql/v2/production_alertes_v2.sql`. `SourceMemoire` prend
+  `production` (CAI, PLANT_C, YEAR_MONTH, QTY) et lit `MANUFACT_PLANT_C` dans les retours.
+- Colonne **`PLANT_C`** dans `alert_rule_v2` et `alert_board_v2` (vide pour les alertes par zone) et nouveau filtre
+  `PLANT_C` dans `alert_param_v2` / `alert_scope_v2`. Une ligne filtrée sur une zone ne s'applique pas aux
+  algorithmes par usine. Colonnes `PROJECTION_USINE` et `COHORTE_PART` dans la synthèse.
+- Banc d'essai : deux usines, production ; le cas COHORTE touche toutes les zones (défaut de fabrication).
+- Vies C et R : pas encore (leur production est dans une autre table).
+
 ## 0.23.0
 
 ### Alerting v2 : plus de tables Oracle v2

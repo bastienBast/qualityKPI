@@ -69,14 +69,14 @@ Code de sortie 0 si tout va bien, 1 sinon ; l'erreur est ajoutée à `~/python_l
 
 | | v1 | v2 |
 |---|---|---|
-| Maille | CAI × zone × RD × vie | **identique** |
+| Maille | CAI × zone × RD × vie | **identique**, sauf COHORTE et PROJECTION_USINE : CAI × **usine** × RD (vie N, zone « * ») |
 | Référence Delta N | la catégorie TB × ligne produit, **CAI compris** | le **cluster** (CLUSTER_RESULT), **sans le CAI** ; sans cluster connu : la catégorie TB × ligne produit, sans le CAI |
 | Seuil Delta N | en retours (THRESHOLD_DELTAN) | en **écarts-types** (STAT, 3 par défaut) + au moins 3 retours le dernier mois ; FIXE reste possible |
-| Paramétrage | ligne produit × zone × ARD × vie, correspondance exacte | 9 filtres cumulables (CAI, ligne produit, catégorie, sculpture, cluster, zone, ARD, RD, vie), vide ou `*` = tout, la ligne la plus précise s'applique |
+| Paramétrage | ligne produit × zone × ARD × vie, correspondance exacte | 10 filtres cumulables (CAI, ligne produit, catégorie, sculpture, cluster, zone, ARD, RD, vie, usine), vide ou `*` = tout, la ligne la plus précise s'applique |
 
 ### Vue d'ensemble
 
-Le même schéma est dans FigJam : https://www.figma.com/board/09EqrimCXQieArdZgb2Dof
+Schéma détaillé dans FigJam : « Alerting qualikpi - flux v1 et v2 ».
 
 ```mermaid
 flowchart LR
@@ -84,6 +84,8 @@ flowchart LR
     retours18["Retours 18 mois, par mois de retour"]
     retoursProj["Retours 6 ans agrégés par fabrication x âge"]
     ventes["Ventes BI1_F_SALES"]
+    retoursUsine["Retours neufs 6 ans par usine, fabrication x âge"]
+    production["Production BI1_F_PRODUCTION"]
   end
   subgraph reglages["Réglages (datasets Dataiku ou CSV)"]
     param["alert_param_v2 : seuils"]
@@ -91,20 +93,24 @@ flowchart LR
     clusters["Clusters : CAI vers CLUSTER_RESULT"]
   end
   choix{"Algorithmes actifs sur le périmètre ?"}
-  subgraph algos["Algorithmes, maille CAI x zone x RD x vie"]
+  subgraph algos["Algorithmes par zone : CAI x zone x RD x vie"]
     deltaN["DELTA_N : part du RD vs cluster sans le CAI, z 6 trimestres et dernier mois > 3"]
     csbo["CSBO : retours Q/L/Z du dernier mois > seuil"]
     cusum["CUSUM : part du RD vs son propre passé, à âge égal, cumul > 5"]
     emergence["EMERGENCE : 3 derniers mois vs 12 précédents, à âge égal"]
-    cohorte["COHORTE : un trimestre de fabrication vs les autres, à âge égal"]
+    cohortePart["COHORTE_PART (sur demande) : part du RD d'un trimestre de fabrication vs les autres"]
     funnel["FUNNEL : taux retours / ventes 18 mois vs cluster (vies N et C)"]
-    projection["PROJECTION : 3 dernières cohortes projetées à 5 ans vs cluster (vies N et C)"]
+    projection["PROJECTION : 3 dernières cohortes sur les ventes, projetées à 5 ans vs cluster (vies N et C)"]
+  end
+  subgraph algosUsine["Algorithmes par usine : CAI x PLANT_C x RD, vie N, zone *"]
+    cohorte["COHORTE : ppM d'un trimestre de fabrication vs trimestres plus anciens, à âge égal"]
+    projUsine["PROJECTION_USINE : 3 dernières cohortes sur la production vs cluster toutes usines"]
   end
   filtreCharge{"Retours du RD chargés le dernier mois ?"}
   filtreMois{"Déjà levée ce mois par cet algorithme ?"}
   ignore["Pas d'alerte"]
   subgraph sorties["Sorties v2 (datasets Dataiku, historisés par ALERT_DATE)"]
-    rule["alert_rule_v2 : une ligne par algorithme déclenché"]
+    rule["alert_rule_v2 : une ligne par algorithme déclenché, PLANT_C pour les alertes par usine"]
     board["alert_board_v2 : synthèse, tri par NB_RULES"]
     detail["alert_delta_n_v2 : détail Delta N par âge"]
   end
@@ -113,6 +119,8 @@ flowchart LR
   retours18 --> choix
   retoursProj --> choix
   ventes --> choix
+  retoursUsine --> choix
+  production --> choix
   scope --> choix
   clusters --> choix
   choix --> deltaN
@@ -120,14 +128,19 @@ flowchart LR
   choix --> cusum
   choix --> emergence
   choix --> cohorte
+  choix --> cohortePart
+  choix --> projUsine
   choix --> funnel
   choix --> projection
   param -.->|"seuil de la ligne la plus précise"| algos
+  param -.-> algosUsine
   deltaN --> filtreCharge
   csbo --> filtreCharge
   cusum --> filtreCharge
   emergence --> filtreCharge
   cohorte --> filtreCharge
+  cohortePart --> filtreCharge
+  projUsine --> filtreCharge
   funnel --> filtreCharge
   projection --> filtreCharge
   filtreCharge -->|"non"| ignore
@@ -140,7 +153,7 @@ flowchart LR
   board -.-> futur
 ```
 
-Delta N et CSBO viennent de la v1 ; en v2, Delta N compare au cluster sans le CAI, avec un seuil en écarts-types. Les seuils par défaut sont dans le tableau ci-dessous.
+Delta N et CSBO viennent de la v1 ; en v2, Delta N compare au cluster sans le CAI, avec un seuil en écarts-types. COHORTE et PROJECTION_USINE travaillent par usine (production), les autres par zone. Les seuils par défaut sont dans le tableau ci-dessous.
 
 ### Les algorithmes
 
@@ -150,23 +163,34 @@ Delta N et CSBO viennent de la v1 ; en v2, Delta N compare au cluster sans le CA
 | `CSBO` | les retours Q/L/Z (ARD 3, 4, 9) du dernier mois à un seuil | zone | CS > THRESHOLD (5) |
 | `CUSUM` | la part du RD dans les retours du CAI à **son propre passé** (mois 6 à 17), mois après mois, **à âge égal** | zone | cumul S > THRESHOLD (5), dernier mois au-dessus de l'attendu, ≥ MIN_RETURNS (3) retours du RD le dernier mois |
 | `EMERGENCE` | les 3 derniers mois aux 12 précédents, **à âge égal** | zone | observé / attendu ≥ THRESHOLD (1,5), écart > Z_THRESHOLD (3), ≥ MIN_RETURNS (5) retours récents ; RD absent avant = « nouveau » (999) |
-| `COHORTE` | un **trimestre de fabrication** du CAI à ses autres fabrications, **à âge égal** (tranches de 6 mois) ; retours seuls, pas de production | zone | observé / attendu ≥ THRESHOLD (1,5), écart > Z_THRESHOLD (3), ≥ MIN_RETURNS (5) retours du RD dans le trimestre |
+| `COHORTE` | le **ppM** d'un **trimestre de fabrication** (retours / **production**) aux trimestres plus anciens du même CAI × usine, **à âge égal** (âges que tous les pneus du trimestre ont atteints) ; test exact (binomial), qui tient compte des petits nombres et de l'incertitude de la référence | **usine**, vie N | ppM / ppM de référence ≥ THRESHOLD (1,5), écart > Z_THRESHOLD (3, corrigé des 8 trimestres testés), ≥ MIN_RETURNS (5) retours du RD dans le trimestre |
+| `COHORTE_PART` | l'ancienne COHORTE : la **part** du RD d'un trimestre de fabrication à ses autres fabrications, à âge égal (tranches de 6 mois) ; retours seuls, sans production. **Sur demande** : ne tourne que là où `alert_scope_v2` la cite dans `RULES` | zone | observé / attendu ≥ THRESHOLD (1,5), écart > Z_THRESHOLD (3), ≥ MIN_RETURNS (5) retours du RD dans le trimestre |
 | `FUNNEL` | le **taux brut** du RD (retours 18 mois / ventes 18 mois) à celui du cluster sans le CAI ; limites selon le volume. Biais assumé : un CAI en fin de vie paraît plus haut | zone, vies N et C | rapport ≥ THRESHOLD (1,5), z > Z_THRESHOLD (3), ≥ MIN_RETURNS (5) retours du RD |
-| `PROJECTION` | les **3 dernières cohortes** au cluster de la même cohorte (même âge) ; ppM **projeté à maturité** (5 ans) avec la courbe du cluster | zone, vies N et C | rapport ≥ THRESHOLD (1,5), z > Z_THRESHOLD (3), ≥ MIN_RETURNS (5) retours de la cohorte |
+| `PROJECTION` | les **3 dernières cohortes** au cluster de la même cohorte (même âge), rapportées aux **ventes** ; ppM **projeté à maturité** (5 ans) avec la courbe du cluster : une dérive **dans la zone** | zone, vies N et C | rapport ≥ THRESHOLD (1,5), z > Z_THRESHOLD (3), ≥ MIN_RETURNS (5) retours de la cohorte |
+| `PROJECTION_USINE` | comme PROJECTION, rapportée à la **production** de l'année de fabrication ; référence : le cluster **toutes usines**, même année, sans ce CAI × usine : une dérive **de l'usine** | **usine**, vie N | rapport ≥ THRESHOLD (1,5), z > Z_THRESHOLD (3), ≥ MIN_RETURNS (5) retours de la cohorte |
 
 Pour tous : alerte seulement si des retours du RD ont été **chargés le dernier mois** (CREATION_DT).
 
-**Fenêtres** : Delta N, CUSUM, EMERGENCE, COHORTE et FUNNEL partagent **une seule lecture** : les retours des 18
+**Fenêtres** : Delta N, CUSUM, EMERGENCE, COHORTE_PART et FUNNEL partagent **une seule lecture** : les retours des 18
 derniers mois en **date de retour** (RETURN_DT), rangés par mois de retour. Les derniers mois sont incomplets
 (retours pas encore chargés), mais ces règles comparent des parts ou des taux au cluster sur la même fenêtre.
 PROJECTION lit 6 ans de retours **agrégés dans Oracle** par CAI × zone × RD × vie × année de fabrication × année
-d'âge (`sql/v2/retours_projection_v2.sql`). Le run affiche la **durée** de chaque étape.
+d'âge (`sql/v2/retours_projection_v2.sql`). COHORTE et PROJECTION_USINE partagent une lecture : les retours des
+pneus neufs fabriqués depuis 6 ans, **agrégés dans Oracle** par CAI × usine de fabrication (`MANUFACT_PLANT_C`) × RD
+× trimestre de fabrication × trimestre d'âge (`sql/v2/retours_usine_v2.sql`), et la production par CAI × usine ×
+trimestre (`sql/v2/production_alertes_v2.sql`, BI1_F_PRODUCTION : RUNNING_PROD_QT + INDUS_TESTING_PROD_QT). Le run
+affiche la **durée** de chaque étape.
 
-**À âge égal** (CUSUM, EMERGENCE, COHORTE) : un RD tardif pèse plus dans les retours de pneus âgés. Chaque règle
+**Par usine** (COHORTE, PROJECTION_USINE) : un défaut de fabrication se voit à l'usine, quelle que soit la zone de
+vente. Les retours de toutes les zones comptent ; l'alerte porte `PLANT_C` et la zone `*`. Dans les tables de
+paramètres et de périmètres, une ligne filtrée sur une zone ne s'applique pas à ces deux algorithmes (et une ligne
+filtrée sur une usine ne s'applique qu'à eux). Vies C et R : pas encore (leur production est dans une autre table).
+
+**À âge égal** (CUSUM, EMERGENCE, COHORTE_PART) : un RD tardif pèse plus dans les retours de pneus âgés. Chaque règle
 calcule l'attendu tranche d'âge par tranche d'âge (retours de la période à cet âge × part de référence du RD au même
 âge, lissée vers le cluster ou le CAI toutes tranches confondues quand elle repose sur peu de retours) et compare
 l'observé à cet attendu ; la variance compte aussi l'incertitude de la référence. Tranches : classes de Delta N
-(0-1, 1-3, 3-5, 5+ ans) pour CUSUM et EMERGENCE, 6 mois pour COHORTE.
+(0-1, 1-3, 3-5, 5+ ans) pour CUSUM et EMERGENCE, 6 mois pour COHORTE_PART.
 
 Tous travaillent par **groupe de dommage (RD)** : une alerte dit quel RD dérive. CUSUM et EMERGENCE rangent les
 retours par **mois glissants de chargement** (le mois 0 = le dernier mois chargé) : c'est l'arrivée de nouveaux
@@ -194,8 +218,8 @@ référence (toujours le cluster sans le CAI).
 
 | Table | Contenu |
 |---|---|
-| `alert_board_v2` | **la synthèse** : une ligne par CAI × zone × RD × vie ; `RULES_TRIGGERED` (ex. `DELTA_N + CUSUM`), `NB_RULES`, la valeur de chaque algorithme (`DELTA_N`, `Z_6Q`, `CS`, `CUSUM`, `EMERGENCE`), `RETURN_NB` et `QLZ_PERCENTAGE` du dernier mois. Triée par `NB_RULES` décroissant : plusieurs algorithmes d'accord = alerte plus solide |
-| `alert_rule_v2` | une ligne par algorithme déclenché : `RULE`, `VALUE`, `SCORE` (écarts-types), seuil appliqué, `PARAM_ID`, `INFO` (phrase lisible : « part du RD 27 % le dernier mois contre 8 % en référence, hausse depuis 5 mois »). Sert aussi à ne pas relever une alerte le même mois (par algorithme) |
+| `alert_board_v2` | **la synthèse** : une ligne par CAI × zone × usine × RD × vie (une alerte par usine a sa propre ligne : zone `*`, `PLANT_C` rempli) ; `RULES_TRIGGERED` (ex. `DELTA_N + CUSUM`), `NB_RULES`, la valeur de chaque algorithme (`DELTA_N`, `Z_6Q`, `CS`, `CUSUM`, `EMERGENCE`, `FUNNEL`, `PROJECTION`, `PROJECTION_USINE`, `COHORTE`, `COHORTE_PART`), `RETURN_NB` et `QLZ_PERCENTAGE` du dernier mois (lignes par zone seulement). Triée par `NB_RULES` décroissant : plusieurs algorithmes d'accord = alerte plus solide |
+| `alert_rule_v2` | une ligne par algorithme déclenché : `RULE`, `PLANT_C` (algorithmes par usine), `VALUE`, `SCORE` (écarts-types), seuil appliqué, `PARAM_ID`, `INFO` (phrase lisible : « part du RD 27 % le dernier mois contre 8 % en référence, hausse depuis 5 mois »). Sert aussi à ne pas relever une alerte le même mois (par algorithme) |
 | `alert_delta_n_v2` | détail Delta N par classe d'âge |
 
 ### Mise en place
@@ -303,6 +327,8 @@ Pour vérifier que chaque algorithme trouve ce qu'il doit trouver, et les compar
 `streamlit run sandbox/app.py`, page **Banc des algorithmes** (ou `sandbox/app_algos.py` seule). En Python :
 `qualikpi.alerting.banc`.
 
+- **Usines** : les CAI du scénario sont répartis en alternance sur deux usines (U1, U2), production = ventes de
+  toutes les zones. PROJECTION_USINE n'a pas de cas dédié (indifférente sur les cas).
 - **Scénario en mémoire** : 30 CAI fictifs (990001…) posés sur de vrais codes (sculptures, clusters, lignes produit,
   catégories, zones, pays, RD, ARD), proposés d'après ta table de paramètres v2 et modifiables. Ventes constantes,
   retours Poisson (taux par RD × délai Weibull). Rien n'est lu ni écrit en base pendant le calcul ; la sculpture et
@@ -315,7 +341,7 @@ Pour vérifier que chaque algorithme trouve ce qu'il doit trouver, et les compar
   | CSBO | 30 retours Q / L / Z le dernier mois (ARD 3, 4 ou 9) | CSBO+ v1, CSBO v2 |
   | DERIVE | ×2,2 depuis 6 mois | CUSUM v2 |
   | NOUVEAU | RD jamais vu : 8 retours par mois depuis 3 mois | EMERGENCE v2 |
-  | COHORTE | un trimestre de fabrication ×4 (il y a 6 trimestres), RD minoritaire | COHORTE v2 |
+  | COHORTE | un trimestre de fabrication ×4 (il y a 6 trimestres), RD minoritaire, toutes zones (défaut de fabrication) | COHORTE v2, COHORTE_PART v2 |
   | PROJECTION | l'année de fabrication précédente ×3 | PROJECTION v2 |
   | FUNNEL | taux ×5 sur les 12 derniers mois | FUNNEL v2 |
 

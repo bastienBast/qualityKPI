@@ -221,8 +221,8 @@ def test_v2_alerte_du_mois_non_relevee(base, run_v2):
 def test_v2_lignes_ecrites_et_sql(run_v2):
     detail, tableau, regles = run_v2
     ligne = lignes_a_ecrire(tableau, COLONNES_TABLEAU_V2)[0]
-    assert len(ligne) == 17 and ligne[0].day == 15
-    assert len(lignes_a_ecrire(regles, COLONNES_REGLES_V2)[0]) == 13
+    assert len(ligne) == 20 and ligne[0].day == 15
+    assert len(lignes_a_ecrire(regles, COLONNES_REGLES_V2)[0]) == 14
     assert len(lignes_a_ecrire(detail, COLONNES_DELTA_N_V2)[0]) == 9
     assert all(np.isfinite(v) for l in lignes_a_ecrire(regles, COLONNES_REGLES_V2) for v in l
                if isinstance(v, float))                                        # pas d'infini vers Oracle
@@ -367,7 +367,8 @@ def test_projection_detecte_une_cohorte_recente_qui_finira_haut():
     assert len(ok) <= 1
 
 
-def test_cohorte_detecte_un_trimestre_de_fabrication():
+def test_cohorte_part_detecte_un_trimestre_de_fabrication():
+    """COHORTE_PART (part du RD par zone, sans production) : l'ancienne COHORTE, sur demande."""
     from qualikpi.alerting.historique import executer_cohorte
     rng = np.random.default_rng(5)
     lignes = []
@@ -387,7 +388,10 @@ def test_cohorte_detecte_un_trimestre_de_fabrication():
     h = h.assign(GEOGRAPHIC_AREA_C="EU", LIFE_TYPE="N", CATEGORY_TB="C1", PRODUCT_LINE_TB="PL", SCULPTURE_C="S",
                  CLUSTER_RESULT="K", REFERENCE="cluster:K", ARD_DAMAGE_GROUP_C="3")
     a, _ = executer_cohorte(_Params(), h, JOUR, fin="2026-12-15")
+    assert a.empty                                           # sur demande : ne tourne pas sans ligne qui la cite
+    a, _ = executer_cohorte(_Params(), h, JOUR, fin="2026-12-15", perimetres=pd.DataFrame({"RULES": ["COHORTE_PART"]}))
     assert list(a["CAI"]) == ["C3"] and a["INFO"].iloc[0].startswith("fabrication 2026 T2")
+    assert set(a["RULE"]) == {"COHORTE_PART"}
 
 
 def test_v2_sept_algorithmes_avec_ventes(base):

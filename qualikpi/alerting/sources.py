@@ -39,7 +39,7 @@ import pathlib
 import numpy as np
 import pandas as pd
 
-from .preparation import preparer_projection, preparer_retours
+from .preparation import preparer_projection, preparer_retours, preparer_usine
 
 DOSSIER_SQL = pathlib.Path(__file__).parent / "sql"
 VERSIONS = ("v1", "v2")
@@ -65,7 +65,8 @@ FICHIERS = {
            "tableau": "tableau_alertes.sql", "ecrites_delta_n": "alertes_ecrites_delta_n.sql",
            "ecrites_tableau": "alertes_ecrites_tableau.sql"},
     "v2": {"retours": "v2/retours_alertes_v2.sql", "ventes": "v2/ventes_alertes_v2.sql",
-           "projection": "v2/retours_projection_v2.sql"},
+           "projection": "v2/retours_projection_v2.sql", "usine": "v2/retours_usine_v2.sql",
+           "production": "v2/production_alertes_v2.sql"},
 }
 
 
@@ -230,6 +231,20 @@ class SourceOracle:
         """Choix des algorithmes (v2) : pas dans Oracle, vide = tous les algorithmes."""
         return pd.DataFrame()
 
+    def production_alertes(self, ym_debut: int) -> pd.DataFrame:
+        """Production par CAI × usine × trimestre de fabrication (FAB_Q = AAAA·10 + trimestre) depuis ``ym_debut``
+        (AAAAMM) : CAI, PLANT_C, FAB_Q, QTY (COHORTE, PROJECTION_USINE)."""
+        return self._lire(FICHIERS["v2"]["production"], {"ym_debut": int(ym_debut)})
+
+    def retours_usine(self, conditions: dict, fab_depuis: int, charge_depuis) -> pd.DataFrame:
+        """Retours des pneus neufs agrégés par CAI × usine × RD × trimestre de fabrication × trimestre d'âge
+        (FAB_Q, AGE_Q), fabriqués depuis ``fab_depuis`` (AAAAMM) ; N_CHARGES = chargés depuis ``charge_depuis``."""
+        filtres, binds = filtres_sql(dict(conditions, rang_rechapage="="))
+        brut = self._lire(FICHIERS["v2"]["usine"], {"langue": self.langue, "fab_depuis": int(fab_depuis),
+                                                     "charge_depuis": _date(charge_depuis), **binds},
+                          filtres=filtres, **remplacements_clusters(self.table_clusters, self.schema))
+        return preparer_usine(brut)
+
     def retours_alertes(self, conditions: dict, type_de_vie: str, version: str = "v1") -> pd.DataFrame:
         cai, fab, age = COLONNES_TYPE_DE_VIE[type_de_vie]
         filtres, binds = filtres_sql(conditions)
@@ -257,7 +272,7 @@ class SourceMemoire:
     def __init__(self, retours: pd.DataFrame, cais: pd.DataFrame, parametres: pd.DataFrame,
                  tableau_alertes: pd.DataFrame | None = None, parametres_v2: pd.DataFrame | None = None,
                  tableau_alertes_v2: pd.DataFrame | None = None, perimetres_v2: pd.DataFrame | None = None,
-                 ventes: pd.DataFrame | None = None):
+                 ventes: pd.DataFrame | None = None, production: pd.DataFrame | None = None):
         self._retours = retours
         self._cais = cais
         self._parametres = {"v1": parametres, "v2": parametres_v2 if parametres_v2 is not None else pd.DataFrame()}
@@ -265,6 +280,7 @@ class SourceMemoire:
                          "v2": tableau_alertes_v2 if tableau_alertes_v2 is not None else pd.DataFrame()}
         self._perimetres = perimetres_v2 if perimetres_v2 is not None else pd.DataFrame()
         self._ventes = ventes
+        self._production = production
 
     def _charges(self, jusqu_au=None) -> pd.DataFrame:
         if jusqu_au is None:
@@ -299,6 +315,36 @@ class SourceMemoire:
         brut = d.groupby(cles, dropna=False)["N_RETURNS"].sum().reset_index()
         return preparer_projection(brut, type_de_vie)
 
+    def production_alertes(self, ym_debut: int) -> pd.DataFrame | None:
+        if self._production is None:
+            return None
+        p = self._production[pd.to_numeric(self._production["YEAR_MONTH"]) >= int(ym_debut)].copy()
+        ym = pd.to_numeric(p["YEAR_MONTH"]).astype(int)
+        p["FAB_Q"] = (ym // 100) * 10 + ((ym % 100) - 1) // 3 + 1
+        p["PLANT_C"] = p["PLANT_C"].astype(str).str.strip()
+        ref = self._cais.reindex(columns=["CAI", "PRODUCT_LINE_TB", "CATEGORY_TB"])
+        p = p.drop(columns=[c for c in ("PRODUCT_LINE_TB", "CATEGORY_TB") if c in p.columns]).merge(
+            ref, on="CAI", how="inner")
+        return p.groupby(["CAI", "PLANT_C", "CATEGORY_TB", "PRODUCT_LINE_TB", "FAB_Q"], as_index=False,
+                         dropna=False)["QTY"].sum()
+
+    def retours_usine(self, conditions: dict, fab_depuis: int, charge_depuis) -> pd.DataFrame:
+        if "MANUFACT_PLANT_C" not in self._retours.columns:
+            return pd.DataFrame()
+        d = self.requete_retours(dict(conditions, rang_rechapage="="), "N", "v2", avec_usine=True)
+        fab = pd.to_numeric(d["FAB_YEAR_MONTH"], errors="coerce")
+        d = d[fab.notna() & (fab >= int(fab_depuis)) & (fab % 100).between(1, 12) & d["PLANT_C"].notna()].copy()
+        fab = fab[d.index].astype(int)
+        d["FAB_Q"] = (fab // 100) * 10 + ((fab % 100) - 1) // 3 + 1
+        d["AGE_Q"] = pd.to_numeric(d["AGE_MONTH"], errors="coerce") // 3
+        d = d[d["AGE_Q"] >= 0]
+        d["N_CHARGES"] = d["N_RETURNS"].where(
+            pd.to_datetime(d["CREATION_DT"]).dt.normalize() >= _date(charge_depuis), 0.0)
+        cles = ["CAI", "PLANT_C", "ARD_DAMAGE_GROUP_C", "RD_DAMAGE_GROUP_C", "CATEGORY_TB", "PRODUCT_LINE_TB",
+                "SCULPTURE_C", "CLUSTER_RESULT", "FAB_Q", "AGE_Q"]
+        brut = d.groupby(cles, dropna=False)[["N_RETURNS", "N_CHARGES"]].sum().reset_index()
+        return preparer_usine(brut)
+
     def ventes_alertes(self, ym_debut: int) -> pd.DataFrame | None:
         if self._ventes is None:
             return None
@@ -318,8 +364,10 @@ class SourceMemoire:
         return preparer_retours(self.requete_retours(conditions, type_de_vie, version), type_de_vie,
                                 garder_chargement=version == "v2")
 
-    def requete_retours(self, conditions: dict, type_de_vie: str, version: str = "v1") -> pd.DataFrame:
-        """Ce que renverrait retours_alertes*.sql (avant :func:`preparer_retours`)."""
+    def requete_retours(self, conditions: dict, type_de_vie: str, version: str = "v1",
+                        avec_usine: bool = False) -> pd.DataFrame:
+        """Ce que renverrait retours_alertes*.sql (avant :func:`preparer_retours`) ; ``avec_usine`` : colonne
+        PLANT_C en plus (usine de fabrication, MANUFACT_PLANT_C)."""
         _verifier(conditions)
         v2 = _version(version) == "v2"
         col_cai, fab, age = COLONNES_TYPE_DE_VIE[type_de_vie]
@@ -359,6 +407,9 @@ class SourceMemoire:
             ["COUNTRY_C"] if v2 else []) + [
             "ARD_DAMAGE_GROUP_C", "RD_DAMAGE_GROUP_C", "CATEGORY_TB", "PRODUCT_LINE_TB"] + (
             ["SCULPTURE_C", "CLUSTER_RESULT"] if v2 else []) + ["AGE_MONTH"]
+        if avec_usine:
+            d["PLANT_C"] = d["MANUFACT_PLANT_C"].astype("string").str.strip()
+            cles.append("PLANT_C")
         return d.groupby(cles, dropna=False)["ITEM_NB"].sum(min_count=1).rename("N_RETURNS").reset_index()
 
 
@@ -397,6 +448,24 @@ class SourceAuJour:
         borne = conditions.get("chargement_jusqu_au")
         borne = self.jour if borne is None else min(_date(borne), self.jour)
         return self.source.retours_projection(dict(conditions, chargement_jusqu_au=borne), type_de_vie)
+
+    def retours_usine(self, conditions: dict, fab_depuis: int, charge_depuis) -> pd.DataFrame:
+        if not hasattr(self.source, "retours_usine"):
+            return pd.DataFrame()
+        borne = conditions.get("chargement_jusqu_au")
+        borne = self.jour if borne is None else min(_date(borne), self.jour)
+        return self.source.retours_usine(dict(conditions, chargement_jusqu_au=borne), fab_depuis, charge_depuis)
+
+    def production_alertes(self, ym_debut: int) -> pd.DataFrame | None:
+        """Production jusqu'au trimestre du jour rejoué."""
+        if not hasattr(self.source, "production_alertes"):
+            return None
+        p = self.source.production_alertes(ym_debut)
+        if p is None or p.empty:
+            return p
+        p = p.copy()
+        p.columns = [str(c).upper() for c in p.columns]
+        return p[pd.to_numeric(p["FAB_Q"]) <= self.jour.year * 10 + (self.jour.month - 1) // 3 + 1]
 
     def ventes_alertes(self, ym_debut: int) -> pd.DataFrame | None:
         """Ventes jusqu'au mois du jour rejoué."""

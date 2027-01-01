@@ -295,10 +295,12 @@ def executer_emergence(source, historique: pd.DataFrame, date_alerte: str, defau
 
 # =========================================================================== COHORTE
 def executer_cohorte(source, historique: pd.DataFrame, date_alerte: str, defauts: dict | None = None,
-                     perimetres: pd.DataFrame | None = None, fin=None, charges: pd.Series | None = None
-                     ) -> tuple[pd.DataFrame, list[str]]:
-    """Trimestre de fabrication dont la part d'un RD est anormale à âge égal. Renvoie (alertes, avertissements)."""
-    print("# Alerte COHORTE (v2)")
+                     perimetres: pd.DataFrame | None = None, fin=None, charges: pd.Series | None = None,
+                     regle: str = "COHORTE_PART") -> tuple[pd.DataFrame, list[str]]:
+    """COHORTE_PART : trimestre de fabrication dont la **part** d'un RD est anormale à âge égal, par zone, sans
+    production (l'ancienne COHORTE ; la COHORTE par défaut est en taux par usine, voir :mod:`.usine`). Ne tourne
+    que là où alert_scope_v2 la demande. Renvoie (alertes, avertissements)."""
+    print(f"# Alerte {regle} (v2, part du RD par zone)")
     vide = pd.DataFrame(columns=CLE_ZONE)
     if historique.empty or "FAB_YEAR_MONTH" not in historique.columns:
         print("## 0 alerte(s) COHORTE : pas de mois de fabrication dans les retours")
@@ -347,15 +349,15 @@ def executer_cohorte(source, historique: pd.DataFrame, date_alerte: str, defauts
     c = c.sort_values("SIGMA", ascending=False).drop_duplicates(CLE_ZONE)
     c = c.merge(cases, on=CLE_ZONE, how="inner")
     c = _completer(c, historique)
-    c, tourne, avert = _decider(c, source, "COHORTE", defauts, perimetres)
+    c, tourne, avert = _decider(c, source, regle, defauts, perimetres)
     alerte = tourne & (c["RATIO"] >= c["THRESHOLD"]) & (c["SIGMA"] > c["Z_THRESHOLD"]) & (
         c["OBSERVED"] >= c["MIN_RETURNS"])
     a = c[alerte].copy()
     a["INFO"] = [f"fabrication {str(t).replace('Q', ' T')} : {o:.0f} retours du RD contre {e:.1f} attendus à âge "
                  "égal d'après les autres fabrications du CAI"
                  for t, o, e in zip(a["TRIMESTRE"], a["OBSERVED"], a["EXPECTED"])]
-    a = a.assign(ALERT_DATE=date_alerte, RULE="COHORTE", VALUE=a["RATIO"], SCORE=a["SIGMA"])
-    print(f"## {len(a)} alerte(s) COHORTE")
+    a = a.assign(ALERT_DATE=date_alerte, RULE=regle, VALUE=a["RATIO"], SCORE=a["SIGMA"])
+    print(f"## {len(a)} alerte(s) {regle}")
     return a.reset_index(drop=True), avert
 
 

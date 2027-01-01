@@ -59,11 +59,14 @@ from .preparation import TYPES_DE_VIE
 
 CLE_ALERTE = ["CAI", "GEOGRAPHIC_AREA_C", "RD_DAMAGE_GROUP_C", "LIFE_TYPE"]
 CLE_ZONE = CLE_ALERTE
-COLONNES_REGLES = ["ALERT_DATE", "RULE", "CAI", "GEOGRAPHIC_AREA_C", "RD_DAMAGE_GROUP_C", "LIFE_TYPE",
+#: clé d'une alerte dans alert_rule_v2 / alert_board_v2 : PLANT_C vide pour les algorithmes par zone, zone « * »
+#: pour les algorithmes par usine
+CLE_REGLE = ["CAI", "GEOGRAPHIC_AREA_C", "PLANT_C", "RD_DAMAGE_GROUP_C", "LIFE_TYPE"]
+COLONNES_REGLES = ["ALERT_DATE", "RULE", "CAI", "GEOGRAPHIC_AREA_C", "PLANT_C", "RD_DAMAGE_GROUP_C", "LIFE_TYPE",
                    "VALUE", "SCORE", "THRESHOLD", "RETURNS_MONTH", "METHOD", "PARAM_ID", "INFO"]
-COLONNES_SYNTHESE = ["ALERT_DATE", "CAI", "GEOGRAPHIC_AREA_C", "RD_DAMAGE_GROUP_C", "LIFE_TYPE", "RULES_TRIGGERED",
-                     "NB_RULES", "DELTA_N", "Z_6Q", "CS", "CUSUM", "EMERGENCE", "FUNNEL", "PROJECTION", "COHORTE",
-                     "RETURN_NB", "QLZ_PERCENTAGE"]
+COLONNES_SYNTHESE = ["ALERT_DATE", "CAI", "GEOGRAPHIC_AREA_C", "PLANT_C", "RD_DAMAGE_GROUP_C", "LIFE_TYPE",
+                     "RULES_TRIGGERED", "NB_RULES", "DELTA_N", "Z_6Q", "CS", "CUSUM", "EMERGENCE", "FUNNEL",
+                     "PROJECTION", "PROJECTION_USINE", "COHORTE", "COHORTE_PART", "RETURN_NB", "QLZ_PERCENTAGE"]
 COLONNES_UTILES = ["CAI", "GEOGRAPHIC_AREA_C", "ARD_DAMAGE_GROUP_C", "RD_DAMAGE_GROUP_C", "CATEGORY_TB",
                    "PRODUCT_LINE_TB", "LIFE_TYPE", "AGE_MONTH", "N_RETURNS"]
 MIN_CASES_PHI = 20
@@ -168,8 +171,8 @@ def _deja_levees(alertes: pd.DataFrame, regles_passees: pd.DataFrame, regle: str
         return alertes
 
     def cles(d):
-        return d.reindex(columns=CLE_ALERTE).astype("string").apply(lambda c: c.str.strip()).fillna("")
-    deja = cles(alertes).merge(cles(t).drop_duplicates().assign(_deja=True), on=CLE_ALERTE, how="left")["_deja"]
+        return d.reindex(columns=CLE_REGLE).astype("string").apply(lambda c: c.str.strip()).fillna("")
+    deja = cles(alertes).merge(cles(t).drop_duplicates().assign(_deja=True), on=CLE_REGLE, how="left")["_deja"]
     deja = deja.notna().to_numpy(dtype=bool)
     if deja.any():
         print(f"## {int(deja.sum())} alerte(s) {regle} déjà levée(s) ce mois-ci : retirée(s)")
@@ -321,10 +324,17 @@ class Chrono:
 
 
 def _peut_tourner(perimetres: pd.DataFrame | None, regle: str) -> bool:
-    """False seulement si l'algorithme est coupé partout (aucune ligne du choix ne le laisse tourner)."""
+    """False seulement si l'algorithme est coupé partout (aucune ligne du choix ne le laisse tourner) ; un
+    algorithme sur demande (COHORTE_PART) ne tourne que si une ligne le cite."""
+    from .parametres import FILTRES, SUR_DEMANDE, lire_liste_regles
+    if regle in SUR_DEMANDE:
+        if perimetres is None or perimetres.empty or "RULES" not in perimetres.columns.str.upper():
+            return False
+        p = perimetres.copy()
+        p.columns = [str(c).upper() for c in p.columns]
+        return any(regle in r for r in p["RULES"].map(lire_liste_regles))
     if perimetres is None or perimetres.empty:
         return True
-    from .parametres import FILTRES, lire_liste_regles
     p = perimetres.copy()
     p.columns = [str(c).upper() for c in p.columns]
     regles = p["RULES"].map(lire_liste_regles) if "RULES" in p.columns else pd.Series([set()] * len(p))
@@ -352,15 +362,19 @@ def _vers_regles(df: pd.DataFrame, regle: str, **colonnes) -> pd.DataFrame:
 
 
 def synthese(regles: pd.DataFrame) -> pd.DataFrame:
-    """Une ligne par CAI × zone × RD × vie : algorithmes déclenchés et valeur de chacun."""
+    """Une ligne par CAI × zone × usine × RD × vie : algorithmes déclenchés et valeur de chacun (une alerte par
+    usine a sa propre ligne, zone « * »)."""
     if regles.empty:
         return pd.DataFrame(columns=[c for c in COLONNES_SYNTHESE if c not in ("RETURN_NB", "QLZ_PERCENTAGE")])
     r = regles.copy()
     r.columns = [str(c).upper() for c in r.columns]
     for c in ("VALUE", "SCORE"):
         r[c] = pd.to_numeric(r[c], errors="coerce")
+    if "PLANT_C" not in r.columns:
+        r["PLANT_C"] = pd.NA
+    r["PLANT_C"] = r["PLANT_C"].astype("string")
     ordre = {k: i for i, k in enumerate(REGLES)}
-    cles = ["ALERT_DATE"] + CLE_ALERTE
+    cles = ["ALERT_DATE"] + CLE_REGLE
 
     def liste_regles(v):
         return " + ".join(sorted(set(v), key=lambda x: ordre.get(x, 99)))
@@ -369,7 +383,8 @@ def synthese(regles: pd.DataFrame) -> pd.DataFrame:
     # colonne de la synthèse : (algorithme, valeur lue)
     valeurs = {"DELTA_N": ("DELTA_N", "VALUE"), "Z_6Q": ("DELTA_N", "SCORE"), "CS": ("CSBO", "VALUE"),
                "CUSUM": ("CUSUM", "VALUE"), "EMERGENCE": ("EMERGENCE", "VALUE"), "FUNNEL": ("FUNNEL", "VALUE"),
-               "PROJECTION": ("PROJECTION", "VALUE"), "COHORTE": ("COHORTE", "VALUE")}
+               "PROJECTION": ("PROJECTION", "VALUE"), "PROJECTION_USINE": ("PROJECTION_USINE", "VALUE"),
+               "COHORTE": ("COHORTE", "VALUE"), "COHORTE_PART": ("COHORTE_PART", "VALUE")}
     for col, (regle, quoi) in valeurs.items():
         v = r[r["RULE"] == regle].groupby(cles, dropna=False)[quoi].max().rename(col)
         t = t.join(v, on=cles)
@@ -389,6 +404,7 @@ def calculer_alertes_v2(source, date_chargement=None, date_alerte: str | None = 
     from .exposition import executer_funnel, executer_projection, lire_retours_projection, lire_ventes
     from .exposition import PROJECTION_HISTORIQUE_ANS
     from .historique import executer_cohorte, executer_cusum, executer_emergence, preparer_historique
+    from .usine import executer_cohorte_usine, executer_projection_usine, lire_donnees_usine
 
     defauts = defauts or {}
     if date_chargement is None:
@@ -418,7 +434,7 @@ def calculer_alertes_v2(source, date_chargement=None, date_alerte: str | None = 
     deja = source.tableau_alertes("v2")
     resultats = {}
     for regle, fonction, extra in (("CUSUM", executer_cusum, {}), ("EMERGENCE", executer_emergence, {}),
-                                   ("COHORTE", executer_cohorte, {"fin": fin_retour})):
+                                   ("COHORTE_PART", executer_cohorte, {"fin": fin_retour})):
         if _peut_tourner(perimetres, regle):
             res, a = fonction(source, historique, date_alerte, defauts.get(regle), perimetres, charges=charges,
                               **extra)
@@ -445,8 +461,19 @@ def calculer_alertes_v2(source, date_chargement=None, date_alerte: str | None = 
         avert += a
         resultats["PROJECTION"] = _deja_levees(res, deja, "PROJECTION", date_alerte)
         chrono.etape("PROJECTION")
-    cu, em, co, fu, pr = (resultats.get(k, pd.DataFrame()) for k in ("CUSUM", "EMERGENCE", "COHORTE", "FUNNEL",
+    # algorithmes par usine : production et retours par CAI × usine, lus une fois
+    if _peut_tourner(perimetres, "COHORTE") or _peut_tourner(perimetres, "PROJECTION_USINE"):
+        rusine, production = lire_donnees_usine(source, fin_retour, date_chargement)
+        chrono.etape("lecture des retours par usine et de la production")
+        for regle, fonction in (("COHORTE", executer_cohorte_usine), ("PROJECTION_USINE", executer_projection_usine)):
+            if _peut_tourner(perimetres, regle):
+                res, a = fonction(source, rusine, production, fin_retour, date_alerte, defauts.get(regle), perimetres)
+                avert += a
+                resultats[regle] = _deja_levees(res, deja, regle, date_alerte)
+                chrono.etape(regle)
+    cu, em, cp, fu, pr = (resultats.get(k, pd.DataFrame()) for k in ("CUSUM", "EMERGENCE", "COHORTE_PART", "FUNNEL",
                                                                     "PROJECTION"))
+    co, pu = (resultats.get(k, pd.DataFrame()) for k in ("COHORTE", "PROJECTION_USINE"))
     for x in dict.fromkeys(avert):
         print("⚠️", x)
 
@@ -461,13 +488,15 @@ def calculer_alertes_v2(source, date_chargement=None, date_alerte: str | None = 
         _vers_regles(cu, "CUSUM"),
         _vers_regles(em, "EMERGENCE"),
         _vers_regles(co, "COHORTE"),
+        _vers_regles(cp, "COHORTE_PART"),
         _vers_regles(fu, "FUNNEL"),
         _vers_regles(pr, "PROJECTION"),
+        _vers_regles(pu, "PROJECTION_USINE"),
     ], ignore_index=True)
     regles["ALERT_DATE"] = date_alerte
     for c in ("VALUE", "SCORE", "THRESHOLD", "RETURNS_MONTH", "PARAM_ID"):
         regles[c] = pd.to_numeric(regles[c], errors="coerce").astype(float)
-    regles = regles.sort_values(CLE_ALERTE + ["RULE"]).reset_index(drop=True)
+    regles = regles.sort_values(CLE_REGLE + ["RULE"]).reset_index(drop=True)
 
     tableau = synthese(regles)
     if not tableau.empty:
@@ -478,13 +507,16 @@ def calculer_alertes_v2(source, date_chargement=None, date_alerte: str | None = 
         qlz = lire_retours_v2(source, dict(conditions, manifestations=MANIFESTATIONS)).groupby(CLE_ALERTE)[
             "N_RETURNS"].sum().rename("QLZ")
         tableau = tableau.join(total, on=CLE_ALERTE).join(qlz, on=CLE_ALERTE)
-        tableau["RETURN_NB"] = tableau["RETURN_NB"].fillna(0.0)
+        par_zone = tableau["PLANT_C"].isna() | (tableau["PLANT_C"].astype("string").str.strip() == "")
+        tableau.loc[par_zone, "RETURN_NB"] = tableau.loc[par_zone, "RETURN_NB"].fillna(0.0)
         with np.errstate(divide="ignore", invalid="ignore"):
             tableau["QLZ_PERCENTAGE"] = np.where(tableau["RETURN_NB"] > 0,
                                                  tableau["QLZ"].fillna(0.0) * 100 / tableau["RETURN_NB"], 0.0)
+        tableau.loc[~par_zone, ["RETURN_NB", "QLZ_PERCENTAGE"]] = np.nan   # par usine : pas de total par zone
         tableau = tableau.drop(columns="QLZ")
     tableau = tableau.reindex(columns=COLONNES_SYNTHESE)
-    tableau = tableau.sort_values(["NB_RULES"] + CLE_ALERTE, ascending=[False] + [True] * 4).reset_index(drop=True)
+    tableau = tableau.sort_values(["NB_RULES"] + CLE_REGLE, ascending=[False] + [True] * len(CLE_REGLE),
+                                  na_position="first").reset_index(drop=True)
     return detail, tableau, regles
 
 

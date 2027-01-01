@@ -43,8 +43,12 @@ ALGORITHMES = {
     "EMERGENCE v2": ("v2", "EMERGENCE"),
     "FUNNEL v2": ("v2", "FUNNEL"),
     "PROJECTION v2": ("v2", "PROJECTION"),
+    "PROJECTION_USINE v2": ("v2", "PROJECTION_USINE"),
     "COHORTE v2": ("v2", "COHORTE"),
+    "COHORTE_PART v2": ("v2", "COHORTE_PART"),
 }
+#: usines du scénario : les CAI y sont répartis en alternance (un CAI = une usine)
+USINES = ("U1", "U2")
 CLE = ["CAI", "GEOGRAPHIC_AREA_C", "RD_DAMAGE_GROUP_C"]
 COLONNES_ALERTES = ["ALGORITHME", "CAI", "GEOGRAPHIC_AREA_C", "RD_DAMAGE_GROUP_C", "LIFE_TYPE", "VALUE", "SCORE",
                     "THRESHOLD", "METHOD", "PARAM_ID", "INFO"]
@@ -180,8 +184,10 @@ CAS = [
      "attendus": ["CUSUM v2"], "mesure": "statistique CUSUM au-dessus du seuil (5 par défaut)"},
     {"CAS": "NOUVEAU", "rang": 3, "zone": 0, "rd": 3, "titre": "RD nouveau : 8 retours par mois depuis 3 mois",
      "attendus": ["EMERGENCE v2"], "mesure": "RD absent avant : rapport élevé (999 s'il n'a jamais été vu)"},
-    {"CAS": "COHORTE", "rang": 4, "zone": 1, "rd": 2, "titre": "Trimestre de fabrication ×4 (il y a 6 trimestres)",
-     "attendus": ["COHORTE v2"], "mesure": "rapport des parts du RD, ce trimestre / les autres"},
+    {"CAS": "COHORTE", "rang": 4, "zone": 1, "rd": 2, "titre": "Trimestre de fabrication ×4 (il y a 6 trimestres), toutes zones",
+     "attendus": ["COHORTE v2", "COHORTE_PART v2"],
+     "mesure": "COHORTE : rapport des ppM du trimestre / trimestres plus anciens (usine) ; COHORTE_PART : rapport "
+               "des parts du RD, ce trimestre / les autres (zone)"},
     {"CAS": "PROJECTION", "rang": 5, "zone": 1, "rd": 0, "titre": "Année de fabrication précédente ×3",
      "attendus": ["PROJECTION v2"], "mesure": "ppM projeté à 5 ans ≈ 3 × celui du cluster"},
     {"CAS": "FUNNEL", "rang": 6, "zone": 1, "rd": 1, "titre": "Taux ×5 sur les 12 derniers mois",
@@ -234,6 +240,7 @@ def generer_scenario(codes: Codes | None = None, fin=None, seed: int = 0) -> Sce
     cais["CLUSTER_RESULT"] = cais["SCULPTURE_C"].map(lambda s: codes.sculptures[s][0])
     cais["PRODUCT_LINE_TB"] = cais["SCULPTURE_C"].map(lambda s: codes.sculptures[s][1])
     cais["CATEGORY_TB"] = cais["SCULPTURE_C"].map(lambda s: codes.sculptures[s][2])
+    cais["PLANT_C"] = [USINES[i % len(USINES)] for i in range(codes.n_cai)]
     zone_de = {p: z for z, ps in codes.zones.items() for p in ps}
     pays = list(zone_de)
     rds = list(codes.rds)
@@ -276,7 +283,8 @@ def generer_scenario(codes: Codes | None = None, fin=None, seed: int = 0) -> Sce
     m = masque("DERIVE") & (retour_m >= m_fin - 5)
     facteurs[m] *= 2.2
     q_fin = (m_fin // 3) - 6                                         # trimestre de fabrication visé
-    m = masque("COHORTE") & (f // 3 == q_fin)
+    c_co = cas_de["COHORTE"]                                         # défaut de fabrication : toutes les zones
+    m = (cai_arr == c_co.CAI) & (i_r == rds.index(c_co.RD_DAMAGE_GROUP_C)) & (f // 3 == q_fin)
     facteurs[m] *= 4.0
     m = masque("PROJECTION") & (f // 12 == fin.year - 1)
     facteurs[m] *= 3.0
@@ -335,13 +343,15 @@ def generer_scenario(codes: Codes | None = None, fin=None, seed: int = 0) -> Sce
     base["MANUFACT_AGE_MONTH"] = base["AGE"].astype(float)
     retours = pd.concat([base.drop(columns=["FAB", "AGE"])] + sup, ignore_index=True)
     retours["GEOGRAPHIC_AREA_C"] = retours["COUNTRY_C"].map(zone_de)
+    retours["MANUFACT_PLANT_C"] = retours["CAI"].map(dict(zip(cais["CAI"], cais["PLANT_C"])))
     retours["ARD_DAMAGE_GROUP_C"] = retours["RD_DAMAGE_GROUP_C"].map(ard_de)
     retours = retours.assign(RETREAD_CAI=retours["CAI"], RETREAD_YEAR_MONTH=retours["MANUFACT_YEAR_MONTH"],
                              RETREAD_AGE_MONTH=retours["MANUFACT_AGE_MONTH"], RETREAD_RANK=0.0, EXAM_TYPE_C="1",
                              CLAIM_TYPE="DTC1")
     colonnes = ["CREATION_DT", "RETURN_DT", "CAI", "MANUFACT_YEAR_MONTH", "MANUFACT_AGE_MONTH", "RETREAD_CAI",
                 "RETREAD_YEAR_MONTH", "RETREAD_AGE_MONTH", "RETREAD_RANK", "GEOGRAPHIC_AREA_C", "COUNTRY_C",
-                "ARD_DAMAGE_GROUP_C", "RD_DAMAGE_GROUP_C", "MANIFESTATION_C", "EXAM_TYPE_C", "CLAIM_TYPE", "ITEM_NB"]
+                "ARD_DAMAGE_GROUP_C", "RD_DAMAGE_GROUP_C", "MANIFESTATION_C", "EXAM_TYPE_C", "CLAIM_TYPE", "ITEM_NB",
+                "MANUFACT_PLANT_C"]
     retours = retours[colonnes].sort_values(["CREATION_DT", "CAI"]).reset_index(drop=True)
     return Scenario(retours=retours, ventes=ventes, production=production, cais=cais, cas=cas, fin=fin,
                     codes=codes, seed=seed)
@@ -408,10 +418,17 @@ def reglages_appliques(sc: Scenario, parametres_v2: pd.DataFrame | None, perimet
 
 
 # ============================================================================ calcul
+def production_par_usine(sc: Scenario) -> pd.DataFrame:
+    """Production du scénario au format de :class:`SourceMemoire` : CAI, PLANT_C, YEAR_MONTH, QTY."""
+    usine = dict(zip(sc.cais["CAI"], sc.cais["PLANT_C"])) if "PLANT_C" in sc.cais.columns else {}
+    p = sc.production.rename(columns={"MANUFACT_YEAR_MONTH": "YEAR_MONTH"})
+    return p.assign(PLANT_C=p["CAI"].map(usine).fillna(USINES[0]))
+
+
 def source_du_scenario(sc: Scenario, parametres_v1=None, parametres_v2=None, perimetres_v2=None) -> SourceMemoire:
     return SourceMemoire(sc.retours, sc.cais, parametres_v1 if parametres_v1 is not None else
                          parametres_v1_defaut(sc.codes), parametres_v2=parametres_v2, perimetres_v2=perimetres_v2,
-                         ventes=sc.ventes)
+                         ventes=sc.ventes, production=production_par_usine(sc))
 
 
 def _normaliser(df: pd.DataFrame, nom: str, **colonnes) -> pd.DataFrame:
@@ -438,6 +455,10 @@ def lancer(sc: Scenario, algorithmes=None, parametres_v1=None, parametres_v2=Non
     inconnus = [a for a in choisis if a not in ALGORITHMES]
     if inconnus:
         raise ValueError(f"Algorithme(s) inconnu(s) : {inconnus} (connus : {list(ALGORITHMES)}).")
+    if "COHORTE_PART v2" in choisis and (perimetres_v2 is None or perimetres_v2.empty):
+        # COHORTE_PART ne tourne que si une ligne la cite : une ligne générale avec tous les algorithmes
+        from .parametres import REGLES
+        perimetres_v2 = pd.DataFrame({"SCOPE_ID": [1], "RULES": [";".join(REGLES)]})
     source = source_du_scenario(sc, parametres_v1, parametres_v2, perimetres_v2)
     res: dict[str, pd.DataFrame] = {}
     if any(ALGORITHMES[a][0] == "v1" for a in choisis):
@@ -468,8 +489,9 @@ def evaluer(sc: Scenario, resultats: dict[str, pd.DataFrame]) -> pd.DataFrame:
     for a, al in resultats.items():
         al = al if al is not None else pd.DataFrame(columns=COLONNES_ALERTES)
         for c in sc.cas.itertuples(index=False):
-            ici = al[(al["CAI"] == c.CAI) & (al["GEOGRAPHIC_AREA_C"] == c.GEOGRAPHIC_AREA_C)
-                     & (al["RD_DAMAGE_GROUP_C"] == c.RD_DAMAGE_GROUP_C)]
+            # alertes par usine (zone « * ») : toutes zones confondues, le cas compte sur son CAI × RD
+            zone_ok = (al["GEOGRAPHIC_AREA_C"] == c.GEOGRAPHIC_AREA_C) | (al["GEOGRAPHIC_AREA_C"] == "*")
+            ici = al[(al["CAI"] == c.CAI) & zone_ok & (al["RD_DAMAGE_GROUP_C"] == c.RD_DAMAGE_GROUP_C)]
             attendu = a in c.attendus
             trouve = len(ici) > 0
             valeur = float(ici["VALUE"].max()) if trouve and ici["VALUE"].notna().any() else np.nan

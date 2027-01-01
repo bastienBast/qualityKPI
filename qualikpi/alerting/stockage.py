@@ -313,7 +313,7 @@ def parametres_v2_depuis_v1(parametres_v1) -> pd.DataFrame:
             "PRODUCT_LINE_TB": d.get("PRODUCT_LINE_TB"), "CATEGORY_TB": None, "SCULPTURE_C": None,
             "CLUSTER_RESULT": None, "GEOGRAPHIC_AREA_C": d.get("GEOGRAPHIC_AREA_C"), "CAI": None,
             "ARD_DAMAGE_GROUP_C": d.get("ARD_DAMAGE_GROUP_C"), "RD_DAMAGE_GROUP_C": None,
-            "LIFE_TYPE": d.get("LIFE_TYPE"), "METHOD": methode,
+            "LIFE_TYPE": d.get("LIFE_TYPE"), "PLANT_C": None, "METHOD": methode,
             "THRESHOLD": d[col], "Z_THRESHOLD": z, "MIN_RETURNS": mini, "ACTIVE": 1,
             "COMMENTS": "repris de BI1_R_ALERT_PARAM"}))
     return pd.concat(lignes, ignore_index=True)

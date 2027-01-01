@@ -79,6 +79,8 @@ def oracle_simule(base, monkeypatch):
                             ventes=base["ventes"])
     monkeypatch.setattr(SourceOracle, "ventes_alertes", lambda self, ym: memoire.ventes_alertes(ym))
     monkeypatch.setattr(SourceOracle, "retours_projection", lambda self, c, t: memoire.retours_projection(c, t))
+    monkeypatch.setattr(SourceOracle, "retours_usine", lambda self, c, f, d: memoire.retours_usine(c, f, d))
+    monkeypatch.setattr(SourceOracle, "production_alertes", lambda self, ym: memoire.production_alertes(ym))
     monkeypatch.setattr(SourceOracle, "retours_alertes", lambda self, c, t, v="v1": memoire.retours_alertes(c, t, v))
     monkeypatch.setattr(SourceOracle, "derniere_date_retour", lambda self, jusqu_au=None:
                         memoire.derniere_date_retour(jusqu_au))
