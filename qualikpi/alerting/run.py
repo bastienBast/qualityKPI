@@ -195,6 +195,9 @@ def main(argv=None) -> int:
     p.add_argument("--forcer-methode", choices=["FIXE", "STAT", "fixe", "stat"],
                    help="v2 : méthode Delta N appliquée à TOUTES les cases, lignes de paramètres comprises (les "
                         "seuils des lignes restent ceux du fichier) ; pour comparer sans modifier les paramètres")
+    p.add_argument("--explication", metavar="FICHIER.html",
+                   help="v2 : rapport HTML pour comprendre le run (bilan, fonctionnement des algorithmes, pourquoi une "
+                        "alerte ou pas, calibrage) ; rien n'est écrit dans les tables")
     p.add_argument("--diagnostic", metavar="FICHIER.csv",
                    help="v2 : écrire toutes les cases Delta N (z, retours, seuil, alerte ou non), triées par z")
     p.add_argument("--table-clusters", help="v2 : table Oracle CAI -> CLUSTER_RESULT (défaut : configuration)")
@@ -246,6 +249,20 @@ def main(argv=None) -> int:
                 source = source_depuis_configuration(conf, ouvrir_connexion(conf), args.schema)
                 crees = initialiser_tables_v2(stockage, source.parametres("v1"))
                 print(f"Tables créées dans {stockage!r} : {crees or 'aucune (déjà présentes)'}")
+            return 0
+        if args.explication:
+            from .connexion import configuration, ouvrir_connexion
+            from .explication import expliquer, rapport_html
+
+            conf = configuration()
+            source = source_depuis_configuration(conf, ouvrir_connexion(conf), args.schema, "v2",
+                                                 args.table_clusters, args.tables_v2, args.clusters)
+            expl = expliquer(source, date_chargement=args.date_chargement, date_alerte=args.date_alerte,
+                             defauts=defauts_ligne_de_commande(args))
+            stockage = getattr(source, "stockage", None)
+            historique = stockage.lire(source.tables["regles"]) if stockage is not None else None
+            rapport_html(expl, args.explication, historique=historique)
+            print(f"# Rapport écrit : {args.explication}")
             return 0
         if args.rejouer:
             from .connexion import configuration, ouvrir_connexion

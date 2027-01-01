@@ -55,6 +55,7 @@ from dateutil.relativedelta import relativedelta
 from .csbo import ARDS, MANIFESTATIONS
 from .delta_n import CLASSES_AGE, EXCLUSIONS, _classe_age
 from .parametres import REGLES, choisir_parametres, choisir_regles
+from .journal import COUPE, INACTIF, decider, marquer_deja_levees
 from .preparation import TYPES_DE_VIE
 
 CLE_ALERTE = ["CAI", "GEOGRAPHIC_AREA_C", "RD_DAMAGE_GROUP_C", "LIFE_TYPE"]
@@ -212,6 +213,8 @@ def executer_delta_n_v2(source, date_chargement=None, date_alerte: str | None = 
           f"{six['CAI'].nunique() - n_cluster} à leur catégorie TB (pas de cluster connu)")
 
     detail = cases_delta_n(six)
+    if diagnostic is not None:                  # classes d'âge de toutes les cases (« pourquoi cette alerte »)
+        diagnostic["DELTA_N_CLASSES"] = detail.copy()
     # agrégation par case d'alerte (somme des classes d'âge)
     cle_case = CLE_ALERTE + ["REFERENCE", "ARD_DAMAGE_GROUP_C"]
     cases = detail.groupby(cle_case, dropna=False)[["OBSERVED", "EXPECTED", "VARIANCE", "DELTA_N"]].sum().reset_index()
@@ -259,12 +262,23 @@ def executer_delta_n_v2(source, date_chargement=None, date_alerte: str | None = 
     cases["METHOD_DELTA_N"] = cases["METHOD"]
     cases["PARAM_ID_DELTA_N"] = cases["PARAM_ID"]
     cases.loc[~stat, "DELTA_N"] = cases.loc[~stat, "DELTA_N_FIXE"]
-    en_alerte = actif & (alerte_stat | alerte_fixe)
+    cases["TOURNE"] = tourne.to_numpy()
+    en_alerte = decider(diagnostic, "DELTA_N", cases, [
+        (COUPE, tourne), (INACTIF, cases["ACTIVE"] == 1),
+        ("z sur 6 trimestres sous le seuil (STAT)", ~stat | (cases["Z_6Q"] > cases["Z_THRESHOLD"]), True),
+        ("z du dernier mois sous le seuil (STAT)", ~stat | (cases["Z_MONTH"] > cases["Z_THRESHOLD"]), True),
+        ("aucune classe d'âge au-dessus du seuil (FIXE)", stat | cases["DELTA_N_FIXE"].notna()),
+        ("retours du dernier mois sous le seuil (FIXE)", stat | (cases["RETURNS_MONTH"] > cases["THRESHOLD"]), True),
+        ("moins de MIN_RETURNS retours du RD le dernier mois", cases["RETURNS_MONTH"] >= cases["MIN_RETURNS"]),
+    ], score=np.where(stat, np.fmin(cases["Z_6Q"], cases["Z_MONTH"]), cases["RETURNS_MONTH"]),
+        seuil=np.where(stat, cases["Z_THRESHOLD"], cases["THRESHOLD"]))
+    assert bool((en_alerte == (actif & (alerte_stat | alerte_fixe))).all())
     if diagnostic is not None:
-        diag = cases.assign(TOURNE=tourne.to_numpy(), ALERTE=en_alerte.to_numpy())
-        diagnostic["delta_n"] = diag.sort_values("Z_6Q", ascending=False).reset_index(drop=True)
+        diagnostic["delta_n"] = diagnostic["DELTA_N"].sort_values("Z_6Q", ascending=False).reset_index(drop=True)
     alertes = cases[en_alerte].copy()
+    avant = alertes
     alertes = _deja_levees(alertes, source.tableau_alertes("v2"), "DELTA_N", date_alerte)
+    marquer_deja_levees(diagnostic, "DELTA_N", avant, alertes, CLE_REGLE)
 
     # détail : classes d'âge des alertes (FIXE : seulement les classes gardées)
     det = d.merge(alertes[cle_case + ["METHOD"]], on=cle_case, how="inner")
@@ -283,8 +297,8 @@ def executer_delta_n_v2(source, date_chargement=None, date_alerte: str | None = 
 
 
 def executer_csbo_v2(source, date_chargement=None, date_alerte: str | None = None,
-                     defauts: dict | None = None, perimetres: pd.DataFrame | None = None
-                     ) -> tuple[pd.DataFrame, list[str]]:
+                     defauts: dict | None = None, perimetres: pd.DataFrame | None = None,
+                     diagnostic: dict | None = None) -> tuple[pd.DataFrame, list[str]]:
     """CSBO+ v2 (CAI × zone, seuil de alert_param_v2). Renvoie (alertes, avertissements)."""
     print("# Alerte CSBO+ (v2)")
     date_alerte = date_alerte or time.strftime("%d/%m/%Y")
@@ -303,9 +317,16 @@ def executer_csbo_v2(source, date_chargement=None, date_alerte: str | None = Non
     tourne, a2 = choisir_regles(cs, perimetres, "CSBO")
     avert += a2
     cs["PARAM_ID_CSBO"] = cs["PARAM_ID"]
-    alertes = cs[(cs["ACTIVE"] == 1) & tourne & (cs["CS"] > cs["THRESHOLD"]) & (cs["CS"] >= cs["MIN_RETURNS"])].copy()
+    alerte = decider(diagnostic, "CSBO", cs, [
+        (COUPE, tourne), (INACTIF, cs["ACTIVE"] == 1),
+        ("retours Q/L/Z du mois sous le seuil", cs["CS"] > cs["THRESHOLD"], True),
+        ("retours Q/L/Z sous MIN_RETURNS", cs["CS"] >= cs["MIN_RETURNS"]),
+    ], score=cs["CS"], seuil=cs["THRESHOLD"])
+    alertes = cs[alerte].copy()
     alertes["ALERT_DATE"] = date_alerte
+    avant = alertes
     alertes = _deja_levees(alertes, source.tableau_alertes("v2"), "CSBO", date_alerte)
+    marquer_deja_levees(diagnostic, "CSBO", avant, alertes, CLE_REGLE)
     print(f"## {len(alertes)} alerte(s) CSBO+")
     return alertes[["ALERT_DATE"] + CLE_ALERTE + ["CS", "PARAM_ID_CSBO", "THRESHOLD", "METHOD"]].reset_index(
         drop=True), avert
@@ -426,7 +447,7 @@ def calculer_alertes_v2(source, date_chargement=None, date_alerte: str | None = 
                                         diagnostic, six=six, mois=mois)
     avert += a
     chrono.etape("DELTA_N")
-    cs, a = executer_csbo_v2(source, date_chargement, date_alerte, defauts.get("CSBO"), perimetres)
+    cs, a = executer_csbo_v2(source, date_chargement, date_alerte, defauts.get("CSBO"), perimetres, diagnostic)
     avert += a
     chrono.etape("CSBO")
 
@@ -437,9 +458,10 @@ def calculer_alertes_v2(source, date_chargement=None, date_alerte: str | None = 
                                    ("COHORTE_PART", executer_cohorte, {"fin": fin_retour})):
         if _peut_tourner(perimetres, regle):
             res, a = fonction(source, historique, date_alerte, defauts.get(regle), perimetres, charges=charges,
-                              **extra)
+                              diagnostic=diagnostic, **extra)
             avert += a
             resultats[regle] = _deja_levees(res, deja, regle, date_alerte)
+            marquer_deja_levees(diagnostic, regle, res, resultats[regle], CLE_REGLE)
             chrono.etape(regle)
 
     ventes = None
@@ -448,18 +470,20 @@ def calculer_alertes_v2(source, date_chargement=None, date_alerte: str | None = 
         chrono.etape("lecture des ventes")
     if _peut_tourner(perimetres, "FUNNEL"):
         res, a = executer_funnel(source, six, ventes, fin_retour, date_alerte, defauts.get("FUNNEL"), perimetres,
-                                 charges=charges)
+                                 charges=charges, diagnostic=diagnostic)
         avert += a
         resultats["FUNNEL"] = _deja_levees(res, deja, "FUNNEL", date_alerte)
+        marquer_deja_levees(diagnostic, "FUNNEL", res, resultats["FUNNEL"], CLE_REGLE)
         chrono.etape("FUNNEL")
     if _peut_tourner(perimetres, "PROJECTION"):
         rproj = lire_retours_projection(source, fin_retour) if ventes is not None and not ventes.empty else \
             pd.DataFrame()
         chrono.etape("lecture des retours agrégés (projection, 6 ans)")
         res, a = executer_projection(source, rproj, ventes, fin_retour, date_alerte, defauts.get("PROJECTION"),
-                                     perimetres, charges=charges)
+                                     perimetres, charges=charges, diagnostic=diagnostic)
         avert += a
         resultats["PROJECTION"] = _deja_levees(res, deja, "PROJECTION", date_alerte)
+        marquer_deja_levees(diagnostic, "PROJECTION", res, resultats["PROJECTION"], CLE_REGLE)
         chrono.etape("PROJECTION")
     # algorithmes par usine : production et retours par CAI × usine, lus une fois
     if _peut_tourner(perimetres, "COHORTE") or _peut_tourner(perimetres, "PROJECTION_USINE"):
@@ -467,9 +491,11 @@ def calculer_alertes_v2(source, date_chargement=None, date_alerte: str | None = 
         chrono.etape("lecture des retours par usine et de la production")
         for regle, fonction in (("COHORTE", executer_cohorte_usine), ("PROJECTION_USINE", executer_projection_usine)):
             if _peut_tourner(perimetres, regle):
-                res, a = fonction(source, rusine, production, fin_retour, date_alerte, defauts.get(regle), perimetres)
+                res, a = fonction(source, rusine, production, fin_retour, date_alerte, defauts.get(regle), perimetres,
+                                  diagnostic=diagnostic)
                 avert += a
                 resultats[regle] = _deja_levees(res, deja, regle, date_alerte)
+                marquer_deja_levees(diagnostic, regle, res, resultats[regle], CLE_REGLE)
                 chrono.etape(regle)
     cu, em, cp, fu, pr = (resultats.get(k, pd.DataFrame()) for k in ("CUSUM", "EMERGENCE", "COHORTE_PART", "FUNNEL",
                                                                     "PROJECTION"))

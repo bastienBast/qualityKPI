@@ -300,6 +300,36 @@ passe dans le code) et écrit ses résultats dans des **datasets du projet** (Po
   (dates, listes de CAI) y sont écrites en littéraux SQL. Elles viennent des données, jamais d'une saisie.
 - Code env : qualikpi + pandas, numpy, scipy, python-dateutil (oracledb n'est pas nécessaire).
 
+## Comprendre un run : rapport HTML
+
+Pour ceux qui règlent et surveillent les algorithmes (l'écran des alertes de la webapp sert à les traiter). Une page
+HTML autonome (Plotly inclus, s'ouvre sans Internet), tirée du **journal** du run : pour chaque algorithme, toutes
+les cases évaluées, alerte ou non, avec la **première condition manquée** (`qualikpi/alerting/journal.py`).
+
+| Section | Contenu |
+|---|---|
+| 1. Bilan du run | alertes par algorithme, cases évaluées, déjà levées, quasi-alertes, coupées, inactives ; alertes communes à deux algorithmes ; évolution run après run (historique de `alert_rule_v2`) |
+| 2. Les algorithmes | principe, ligne de paramètres appliquée (défaut = aucune ligne), issue des cases (où elles s'arrêtent), distance au seuil (critère principal / seuil) |
+| 3. Pourquoi cette alerte | les alertes les plus nettes de chaque algorithme : valeurs, ligne de paramètres, graphique du calcul (classes d'âge Delta N, cumul CUSUM, ppM par trimestre COHORTE, funnel plot, ppM projeté) |
+| 4. Pourquoi pas d'alerte | combien de cases s'arrêtent à chaque condition, cases les plus proches du seuil, cases demandées |
+| 5. Calibrage | quasi-alertes (80 à 100 % du seuil, autres conditions remplies), alertes selon le seuil × 0,7 … × 1,5 |
+| 6. Précision | part des alertes de chaque algorithme classées niveau 3, niveau 2 ou 3, pertinentes — dès que les alertes v2 seront qualifiées (argument `statuts`) |
+
+Dans Dataiku, avec le run : `run_alert_dataiku(..., dossier_rapport="ID_DU_DOSSIER")` écrit
+`alerting_v2_AAAAMMJJ.html` dans le dossier géré (même calcul, rien de plus à lancer). Ailleurs :
+```bash
+run_alert --version v2 --tables-v2 … --explication rapport_alerting.html      # rien n'est écrit dans les tables
+```
+En Python, pour une case précise :
+```python
+from qualikpi.alerting.explication import expliquer, pourquoi, rapport_html
+expl = expliquer(source)                                   # calcule sans écrire
+pourquoi(expl, cai="012345", rd="27", zone="EU")           # une ligne par algorithme : alerte, ou la raison
+rapport_html(expl, "rapport.html", cases=[{"cai": "012345", "rd": "27", "usine": "U1"}])
+```
+Une case absente du journal n'a pas été évaluée : aucun retour du RD chargé le dernier mois, pas assez d'historique,
+ou pas de ventes / production.
+
 ## Rejouer un run passé et comparer à la production
 
 ```bash

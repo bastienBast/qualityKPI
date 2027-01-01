@@ -3,6 +3,20 @@
 Format : une section par version, la plus récente en haut. Chaque ajout de fonction ou de KPI
 complète la section « Non publié » ; elle prend un numéro de version au moment de la fusion.
 
+## 0.25.0
+
+### Alerting v2 : comprendre un run (rapport HTML)
+- **Journal du run** (`qualikpi.alerting.journal`) : chaque algorithme décrit sa décision comme une suite de
+  conditions ; toutes les cases évaluées sont gardées, alerte ou non, avec la première condition manquée (RAISON),
+  le critère principal et son seuil. Les alertes retirées parce que déjà levées ce mois y sont marquées. Aucune
+  alerte ne change.
+- **`qualikpi.alerting.explication`** : `expliquer(source)` (calcul sans écriture, avec journal), `pourquoi` (une
+  case, tous les algorithmes), `bilan`, `quasi_alertes`, `sensibilite`, `recouvrements`, `evolution`, `precision`
+  et `rapport_html` : bilan, fiche de chaque algorithme, pourquoi cette alerte (graphique du calcul), pourquoi pas
+  d'alerte, calibrage, précision face aux qualifications (dès qu'elles existent).
+- Dans Dataiku : `run_alert_dataiku(..., dossier_rapport=ID)` écrit `alerting_v2_AAAAMMJJ.html` dans le dossier
+  géré, tiré du même calcul. En ligne de commande : `run_alert --version v2 --explication rapport.html`.
+
 ## 0.24.0
 
 ### Alerting v2 : algorithmes par usine, rapportés à la production

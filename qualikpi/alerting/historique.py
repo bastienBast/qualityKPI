@@ -51,6 +51,7 @@ import pandas as pd
 from scipy.stats import norm
 
 from .delta_n import _classe_age
+from .journal import COUPE, INACTIF, decider
 from .parametres import choisir_parametres, choisir_regles
 
 CELLULE = ["CAI", "GEOGRAPHIC_AREA_C", "LIFE_TYPE"]
@@ -130,10 +131,11 @@ def _phi(z: pd.DataFrame, groupe: list[str]) -> pd.Series:
 
 
 def _decider(cases, source, regle, defauts, perimetres):
-    """Paramètres + choix des algorithmes. Renvoie (cases avec réglages, masque « tourne », avertissements)."""
+    """Paramètres + choix des algorithmes. Renvoie (cases avec réglages, masque « tourne » (périmètres seulement ;
+    ACTIVE reste dans les cases), avertissements)."""
     cases, avert = choisir_parametres(cases, source.parametres("v2"), regle, defauts)
     tourne, a2 = choisir_regles(cases, perimetres, regle)
-    return cases, tourne & (cases["ACTIVE"] == 1), avert + a2
+    return cases, tourne, avert + a2
 
 
 def part_du_cluster(historique: pd.DataFrame, age: str) -> pd.Series:
@@ -174,9 +176,10 @@ def _attendu(grille: pd.DataFrame, cle: list[str], n_col: str, x_col: str) -> pd
 
 # =========================================================================== CUSUM
 def executer_cusum(source, historique: pd.DataFrame, date_alerte: str, defauts: dict | None = None,
-                   perimetres: pd.DataFrame | None = None, charges: pd.Series | None = None
-                   ) -> tuple[pd.DataFrame, list[str]]:
-    """CUSUM de la part de chaque RD, à âge égal. Renvoie (alertes, avertissements)."""
+                   perimetres: pd.DataFrame | None = None, charges: pd.Series | None = None,
+                   diagnostic: dict | None = None) -> tuple[pd.DataFrame, list[str]]:
+    """CUSUM de la part de chaque RD, à âge égal. Renvoie (alertes, avertissements). ``diagnostic`` : journal
+    des cases (:mod:`.journal`), avec la série des z des mois surveillés (Z_M0 … Z_M5)."""
     print("# Alerte CUSUM (v2)")
     vide = pd.DataFrame(columns=CLE_ZONE)
     historique = _avec_age(historique)
@@ -224,12 +227,18 @@ def executer_cusum(source, historique: pd.DataFrame, date_alerte: str, defauts: 
         chemin = np.maximum(0.0, chemin + surv[k].to_numpy() - CUSUM_K)
         debut = np.where(chemin == 0, -1, np.where(avant == 0, k, debut))
     dernier = m[m["MOIS"] == 0].set_index(CLE_ZONE)[["OBSERVED", "EXPECTED", "Z"]]
-    c = pd.DataFrame({"CUSUM": chemin, "DEPUIS_MOIS": debut}, index=surv.index).join(dernier).reset_index()
+    c = pd.DataFrame({"CUSUM": chemin, "DEPUIS_MOIS": debut}, index=surv.index).join(dernier).join(
+        surv.add_prefix("Z_M")).reset_index()
     c = c.rename(columns={"Z": "Z_MONTH"}).fillna({"OBSERVED": 0.0, "EXPECTED": 0.0, "Z_MONTH": 0.0})
     c = c.merge(cases, on=CLE_ZONE, how="inner")
     c = _completer(c, h)
     c, tourne, avert = _decider(c, source, "CUSUM", defauts, perimetres)
-    alerte = tourne & (c["CUSUM"] > c["THRESHOLD"]) & (c["Z_MONTH"] > 0) & (c["OBSERVED"] >= c["MIN_RETURNS"])
+    alerte = decider(diagnostic, "CUSUM", c, [
+        (COUPE, tourne), (INACTIF, c["ACTIVE"] == 1),
+        ("cumul CUSUM sous le seuil", c["CUSUM"] > c["THRESHOLD"], True),
+        ("dernier mois pas au-dessus de l'attendu", c["Z_MONTH"] > 0),
+        ("moins de MIN_RETURNS retours du RD le dernier mois", c["OBSERVED"] >= c["MIN_RETURNS"]),
+    ], score=c["CUSUM"], seuil=c["THRESHOLD"])
     a = c[alerte].copy()
     a["INFO"] = [f"retours du RD le dernier mois {o:.0f} contre {e:.1f} attendus à âge égal, "
                  f"hausse depuis {int(d) + 1} mois" for o, e, d in zip(a["OBSERVED"], a["EXPECTED"], a["DEPUIS_MOIS"])]
@@ -240,8 +249,8 @@ def executer_cusum(source, historique: pd.DataFrame, date_alerte: str, defauts: 
 
 # =========================================================================== EMERGENCE
 def executer_emergence(source, historique: pd.DataFrame, date_alerte: str, defauts: dict | None = None,
-                       perimetres: pd.DataFrame | None = None, charges: pd.Series | None = None
-                       ) -> tuple[pd.DataFrame, list[str]]:
+                       perimetres: pd.DataFrame | None = None, charges: pd.Series | None = None,
+                       diagnostic: dict | None = None) -> tuple[pd.DataFrame, list[str]]:
     """Émergence d'un RD dans les retours d'un CAI (3 mois contre 12), à âge égal."""
     print("# Alerte EMERGENCE (v2)")
     vide = pd.DataFrame(columns=CLE_ZONE)
@@ -281,8 +290,12 @@ def executer_emergence(source, historique: pd.DataFrame, date_alerte: str, defau
     c["NOUVEAU"] = c["X_PRECEDENT"] == 0
     c = _completer(c, h)
     c, tourne, avert = _decider(c, source, "EMERGENCE", defauts, perimetres)
-    alerte = tourne & (c["RATIO"] >= c["THRESHOLD"]) & (c["SIGMA"] > c["Z_THRESHOLD"]) & (
-        c["OBSERVED"] >= c["MIN_RETURNS"])
+    alerte = decider(diagnostic, "EMERGENCE", c, [
+        (COUPE, tourne), (INACTIF, c["ACTIVE"] == 1),
+        ("rapport observé / attendu sous le seuil", c["RATIO"] >= c["THRESHOLD"]),
+        ("écart sous le seuil en écarts-types", c["SIGMA"] > c["Z_THRESHOLD"], True),
+        ("moins de MIN_RETURNS retours récents du RD", c["OBSERVED"] >= c["MIN_RETURNS"]),
+    ], score=c["SIGMA"], seuil=c["Z_THRESHOLD"])
     a = c[alerte].copy()
     a["INFO"] = [("nouveau RD : " if nv else "") + f"{o:.0f} retours sur {EMERGENCE_RECENT} mois contre {e:.1f} "
                  f"attendus à âge égal d'après les {EMERGENCE_PRECEDENT} mois précédents"
@@ -296,7 +309,7 @@ def executer_emergence(source, historique: pd.DataFrame, date_alerte: str, defau
 # =========================================================================== COHORTE
 def executer_cohorte(source, historique: pd.DataFrame, date_alerte: str, defauts: dict | None = None,
                      perimetres: pd.DataFrame | None = None, fin=None, charges: pd.Series | None = None,
-                     regle: str = "COHORTE_PART") -> tuple[pd.DataFrame, list[str]]:
+                     regle: str = "COHORTE_PART", diagnostic: dict | None = None) -> tuple[pd.DataFrame, list[str]]:
     """COHORTE_PART : trimestre de fabrication dont la **part** d'un RD est anormale à âge égal, par zone, sans
     production (l'ancienne COHORTE ; la COHORTE par défaut est en taux par usine, voir :mod:`.usine`). Ne tourne
     que là où alert_scope_v2 la demande. Renvoie (alertes, avertissements)."""
@@ -350,8 +363,12 @@ def executer_cohorte(source, historique: pd.DataFrame, date_alerte: str, defauts
     c = c.merge(cases, on=CLE_ZONE, how="inner")
     c = _completer(c, historique)
     c, tourne, avert = _decider(c, source, regle, defauts, perimetres)
-    alerte = tourne & (c["RATIO"] >= c["THRESHOLD"]) & (c["SIGMA"] > c["Z_THRESHOLD"]) & (
-        c["OBSERVED"] >= c["MIN_RETURNS"])
+    alerte = decider(diagnostic, regle, c, [
+        (COUPE, tourne), (INACTIF, c["ACTIVE"] == 1),
+        ("rapport observé / attendu sous le seuil", c["RATIO"] >= c["THRESHOLD"]),
+        ("écart sous le seuil en écarts-types", c["SIGMA"] > c["Z_THRESHOLD"], True),
+        ("moins de MIN_RETURNS retours du RD dans le trimestre", c["OBSERVED"] >= c["MIN_RETURNS"]),
+    ], score=c["SIGMA"], seuil=c["Z_THRESHOLD"])
     a = c[alerte].copy()
     a["INFO"] = [f"fabrication {str(t).replace('Q', ' T')} : {o:.0f} retours du RD contre {e:.1f} attendus à âge "
                  "égal d'après les autres fabrications du CAI"

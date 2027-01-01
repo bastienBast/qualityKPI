@@ -171,18 +171,49 @@ def _stockage_sortie(source, ecrire_dataset):
 
 def run_alert_dataiku(connexion_oracle: str, sorties: dict, datasets: dict | None = None, schema: str = "BI1_DM",
                       langue: str = "FRFR", date_alerte: str | None = None, date_chargement=None,
-                      defauts: dict | None = None, ecrire: bool = True, source=None, ecrire_dataset=None):
+                      defauts: dict | None = None, ecrire: bool = True, source=None, ecrire_dataset=None,
+                      dossier_rapport: str | None = None, statuts=None, ecrire_rapport=None):
     """Run v2 dans Dataiku : lit Oracle par ``connexion_oracle``, écrit dans les datasets de ``sorties``
     ({"detail", "regles", "synthese"} -> dataset). ``ecrire=False`` : calcul seul. Renvoie (détail, synthèse,
-    règles)."""
+    règles).
+
+    ``dossier_rapport`` : identifiant d'un dossier géré Dataiku ; y écrit ``alerting_v2_AAAAMMJJ.html``, le rapport
+    pour comprendre le run (:mod:`.explication`), tiré du même calcul. L'historique vient du dataset
+    ``sorties["regles"]`` ; ``statuts`` (facultatif) : alertes qualifiées, pour la section précision.
+    ``ecrire_rapport`` : fonction (nom, octets) à la place du dossier géré (essais)."""
     from .run import calculer_alertes
 
     inconnues = set(sorties) - set(SORTIES)
     if inconnues:
         raise KeyError(f"sorties : {sorted(inconnues)} inconnue(s) (connues : {sorted(SORTIES)}).")
     source = source or source_dataiku(connexion_oracle, schema, langue, datasets, sorties)
+    journal = {} if (dossier_rapport or ecrire_rapport) else None
+    if journal is not None and date_chargement is None:
+        date_chargement = source.derniere_date_chargement()
+    date_alerte = date_alerte or dt.date.today().strftime("%d/%m/%Y")
+    historique = None
+    if journal is not None and sorties.get("regles"):
+        try:
+            historique = getattr(source, "stockage", None).lire(sorties["regles"])
+        except Exception:  # noqa: BLE001 — premier run : pas encore de dataset
+            historique = None
     detail, synthese, regles = calculer_alertes(source, date_chargement=date_chargement, date_alerte=date_alerte,
-                                                version="v2", defauts=defauts)
+                                                version="v2", defauts=defauts, diagnostic=journal)
+    if journal is not None:
+        from .explication import Explication, rapport_html
+
+        expl = Explication(detail, synthese, regles, journal, date_alerte, date_chargement)
+        page = rapport_html(expl, historique=historique, statuts=statuts).encode("utf-8")
+        nom = f"alerting_v2_{pd.to_datetime(date_alerte, dayfirst=True):%Y%m%d}.html"
+        if ecrire_rapport is not None:
+            ecrire_rapport(nom, page)
+        else:
+            import io
+
+            import dataiku
+
+            dataiku.Folder(dossier_rapport).upload_stream(nom, io.BytesIO(page))
+        print(f"# Rapport pour comprendre le run : {nom}")
     print(f"# {len(synthese)} alerte(s) (synthèse), {len(regles)} déclenchement(s) d'algorithme")
     if ecrire:
         ecrire_tables_v2(_stockage_sortie(source, ecrire_dataset), detail, synthese, regles, noms=sorties)

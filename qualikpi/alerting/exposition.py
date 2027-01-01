@@ -40,6 +40,7 @@ import pandas as pd
 from dateutil.relativedelta import relativedelta
 
 from .delta_n import EXCLUSIONS
+from .journal import COUPE, INACTIF, decider
 from .parametres import choisir_parametres, choisir_regles
 from .preparation import LIGNES_SANS_ZONE
 
@@ -135,14 +136,24 @@ def _comparer(c: pd.DataFrame, groupe_ref: list[str]) -> pd.DataFrame:
     return c
 
 
-def _decider(c, source, regle, defauts, perimetres, retours):
+def _decider(c, source, regle, defauts, perimetres, retours, diagnostic=None):
     c = c.join(_attributs(retours).drop(columns="REFERENCE"), on="CAI")
     c["ARD_DAMAGE_GROUP_C"] = c["RD_DAMAGE_GROUP_C"].map(_ard(retours))
     c, avert = choisir_parametres(c, source.parametres("v2"), regle, defauts)
     tourne, a2 = choisir_regles(c, perimetres, regle)
-    alerte = (tourne & (c["ACTIVE"] == 1) & (c["RATIO"] >= c["THRESHOLD"]) & (c["Z"] > c["Z_THRESHOLD"])
-              & (c["OBSERVED"] >= c["MIN_RETURNS"]) & (c["RETURNS_MONTH"] > 0))
+    alerte = etapes_taux(diagnostic, regle, c, tourne, "Z")
     return c, alerte, avert + a2
+
+
+def etapes_taux(diagnostic, regle, c, tourne, score: str):
+    """Décision commune des algorithmes « rapport + écart » (FUNNEL, PROJECTION, COHORTE, PROJECTION_USINE)."""
+    return decider(diagnostic, regle, c, [
+        (COUPE, tourne), (INACTIF, c["ACTIVE"] == 1),
+        ("aucun retour du RD chargé le dernier mois", c["RETURNS_MONTH"] > 0),
+        ("rapport au taux de référence sous le seuil", c["RATIO"] >= c["THRESHOLD"]),
+        ("écart sous le seuil en écarts-types", c[score] > c["Z_THRESHOLD"], True),
+        ("moins de MIN_RETURNS retours du RD", c["OBSERVED"] >= c["MIN_RETURNS"]),
+    ], score=c[score], seuil=c["Z_THRESHOLD"])
 
 
 def _derniers_retours(retours: pd.DataFrame, date_chargement, charges: pd.Series | None = None) -> pd.Series:
@@ -156,7 +167,8 @@ def _derniers_retours(retours: pd.DataFrame, date_chargement, charges: pd.Series
 
 def executer_funnel(source, retours: pd.DataFrame, ventes: pd.DataFrame | None, date_chargement, date_alerte: str,
                     defauts: dict | None = None, perimetres: pd.DataFrame | None = None,
-                    charges: pd.Series | None = None) -> tuple[pd.DataFrame, list[str]]:
+                    charges: pd.Series | None = None, diagnostic: dict | None = None
+                    ) -> tuple[pd.DataFrame, list[str]]:
     """FUNNEL : ``retours`` = retours des 18 derniers mois (date de retour), types de vie N, R, C ;
     ``date_chargement`` : fin de la fenêtre des ventes ; ``charges`` : retours chargés le dernier mois."""
     print("# Alerte FUNNEL (v2)")
@@ -182,7 +194,7 @@ def executer_funnel(source, retours: pd.DataFrame, ventes: pd.DataFrame | None, 
     c = _comparer(c, ["REFERENCE", "LIFE_TYPE"])
     c = c.join(_derniers_retours(r, fin, charges), on=CLE)
     c["RETURNS_MONTH"] = c["RETURNS_MONTH"].fillna(0.0)
-    c, alerte, avert = _decider(c, source, "FUNNEL", defauts, perimetres, r)
+    c, alerte, avert = _decider(c, source, "FUNNEL", defauts, perimetres, r, diagnostic)
     a = c[alerte].copy()
     a["INFO"] = [f"taux brut du RD {1e6 * x / s:,.0f} ppM sur {FUNNEL_MOIS} mois contre {1e6 * p:,.0f} ppM pour "
                  f"{ref} ({s:,.0f} vendus)".replace(",", " ")
@@ -209,7 +221,8 @@ def maturite_reference(retours: pd.DataFrame, ventes_an: pd.DataFrame, annee_cou
 
 def executer_projection(source, retours: pd.DataFrame, ventes: pd.DataFrame | None, date_chargement,
                         date_alerte: str, defauts: dict | None = None, perimetres: pd.DataFrame | None = None,
-                        charges: pd.Series | None = None) -> tuple[pd.DataFrame, list[str]]:
+                        charges: pd.Series | None = None, diagnostic: dict | None = None
+                        ) -> tuple[pd.DataFrame, list[str]]:
     """PROJECTION : ``retours`` = retours des PROJECTION_HISTORIQUE_ANS dernières années (date de retour),
     agrégés (:func:`lire_retours_projection`) ; ``charges`` : retours chargés le dernier mois (déclencheur)."""
     print("# Alerte PROJECTION (v2)")
@@ -248,7 +261,7 @@ def executer_projection(source, retours: pd.DataFrame, ventes: pd.DataFrame | No
     c = c.sort_values("Z", ascending=False).drop_duplicates(CLE)
     c = c.join(_derniers_retours(r, fin, charges), on=CLE)
     c["RETURNS_MONTH"] = c["RETURNS_MONTH"].fillna(0.0)
-    c, alerte, avert = _decider(c, source, "PROJECTION", defauts, perimetres, r)
+    c, alerte, avert = _decider(c, source, "PROJECTION", defauts, perimetres, r, diagnostic)
     a = c[alerte].copy()
 
     def info(y, ratio, proj, ref):

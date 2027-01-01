@@ -37,7 +37,7 @@ from dateutil.relativedelta import relativedelta
 from scipy.stats import binom, norm
 
 from .delta_n import EXCLUSIONS
-from .exposition import PROJECTION_AGES, PROJECTION_COHORTES, _comparer, references_des_cai
+from .exposition import PROJECTION_AGES, PROJECTION_COHORTES, _comparer, etapes_taux, references_des_cai
 from .parametres import choisir_parametres, choisir_regles
 
 CLE_USINE = ["CAI", "PLANT_C", "RD_DAMAGE_GROUP_C", "LIFE_TYPE"]
@@ -97,7 +97,8 @@ def _cases(retours: pd.DataFrame) -> pd.Series:
     return c[c > 0]
 
 
-def _decider(c: pd.DataFrame, source, regle: str, defauts, perimetres, retours: pd.DataFrame, score: str):
+def _decider(c: pd.DataFrame, source, regle: str, defauts, perimetres, retours: pd.DataFrame, score: str,
+             diagnostic: dict | None = None):
     """Attributs du CAI, paramètres (filtre zone sans effet : la zone vaut « * ») et choix des algorithmes."""
     a = retours.groupby("CAI")[ATTRIBUTS].first()
     c = c.drop(columns=[x for x in ATTRIBUTS if x in c.columns]).join(a, on="CAI")
@@ -106,15 +107,13 @@ def _decider(c: pd.DataFrame, source, regle: str, defauts, perimetres, retours: 
     c["GEOGRAPHIC_AREA_C"] = ZONE_USINE
     c, avert = choisir_parametres(c, source.parametres("v2"), regle, defauts)
     tourne, a2 = choisir_regles(c, perimetres, regle)
-    alerte = (tourne & (c["ACTIVE"] == 1) & (c["RATIO"] >= c["THRESHOLD"]) & (c[score] > c["Z_THRESHOLD"])
-              & (c["OBSERVED"] >= c["MIN_RETURNS"]) & (c["RETURNS_MONTH"] > 0))
-    return c, alerte, avert + a2
+    return c, etapes_taux(diagnostic, regle, c, tourne, score), avert + a2
 
 
 # =========================================================================== COHORTE (taux)
 def executer_cohorte_usine(source, retours: pd.DataFrame, production: pd.DataFrame | None, fin, date_alerte: str,
-                           defauts: dict | None = None, perimetres: pd.DataFrame | None = None
-                           ) -> tuple[pd.DataFrame, list[str]]:
+                           defauts: dict | None = None, perimetres: pd.DataFrame | None = None,
+                           diagnostic: dict | None = None) -> tuple[pd.DataFrame, list[str]]:
     """COHORTE en taux : un trimestre de fabrication du CAI × usine à ppM anormal face aux trimestres plus
     anciens, à âge égal. ``fin`` : date du dernier retour. Renvoie (alertes, avertissements)."""
     print("# Alerte COHORTE (v2, taux par usine)")
@@ -158,8 +157,10 @@ def executer_cohorte_usine(source, retours: pd.DataFrame, production: pd.DataFra
     c["SIGMA"] = np.clip(norm.isf(np.clip(p_val * COHORTE_TESTES, 1e-300, 1.0)), -10, 40)
     c["PPM"] = c["OBSERVED"] / c["P"] * 1e6
     c["PPM_REF"] = c["X_REF"] / c["P_REF"] * 1e6
+    if diagnostic is not None:                  # tous les trimestres testés (graphique « pourquoi cette alerte »)
+        diagnostic["COHORTE_TRIMESTRES"] = c.assign(TRIMESTRE_L=c["TRIMESTRE"].map(_libelle)).reset_index(drop=True)
     c = c.sort_values("SIGMA", ascending=False).drop_duplicates(CLE_USINE)
-    c, alerte, avert = _decider(c, source, "COHORTE", defauts, perimetres, retours, "SIGMA")
+    c, alerte, avert = _decider(c, source, "COHORTE", defauts, perimetres, retours, "SIGMA", diagnostic)
     a = c[alerte].copy()
     a["INFO"] = [f"usine {u}, fabrication {_libelle(int(q))} : {_nombre(ppm)} ppM du RD à {int(am) + 1} "
                  f"trimestre(s) d'âge contre {_nombre(ref)} pour les fabrications plus anciennes ({o:.0f} retours, "
@@ -187,7 +188,8 @@ def maturite_usine(retours: pd.DataFrame, prod_an: pd.DataFrame, annee_courante:
 
 def executer_projection_usine(source, retours: pd.DataFrame, production: pd.DataFrame | None, fin,
                               date_alerte: str, defauts: dict | None = None,
-                              perimetres: pd.DataFrame | None = None) -> tuple[pd.DataFrame, list[str]]:
+                              perimetres: pd.DataFrame | None = None, diagnostic: dict | None = None
+                              ) -> tuple[pd.DataFrame, list[str]]:
     """PROJECTION_USINE : les PROJECTION_COHORTES dernières années de fabrication du CAI × usine face au cluster
     (toutes usines, même année, sans ce CAI × usine), rapportées à la production. Renvoie (alertes, avertissements)."""
     print("# Alerte PROJECTION_USINE (v2)")
@@ -222,7 +224,7 @@ def executer_projection_usine(source, retours: pd.DataFrame, production: pd.Data
     c = c.sort_values("Z", ascending=False).drop_duplicates(CLE_USINE)
     c = c.join(cases, on=CLE_USINE)
     c["RETURNS_MONTH"] = c["RETURNS_MONTH"].fillna(0.0)
-    c, alerte, avert = _decider(c, source, "PROJECTION_USINE", defauts, perimetres, retours, "Z")
+    c, alerte, avert = _decider(c, source, "PROJECTION_USINE", defauts, perimetres, retours, "Z", diagnostic)
     a = c[alerte].copy()
 
     def info(u, y, ratio, proj, ref):
