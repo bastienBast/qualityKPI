@@ -172,7 +172,7 @@ def _stockage_sortie(source, ecrire_dataset):
 def run_alert_dataiku(connexion_oracle: str, sorties: dict, datasets: dict | None = None, schema: str = "BI1_DM",
                       langue: str = "FRFR", date_alerte: str | None = None, date_chargement=None,
                       defauts: dict | None = None, ecrire: bool = True, source=None, ecrire_dataset=None,
-                      dossier_rapport: str | None = None, statuts=None, ecrire_rapport=None):
+                      dossier_rapport: str | None = None, statuts=None, ecrire_rapport=None, journal=None):
     """Run v2 dans Dataiku : lit Oracle par ``connexion_oracle``, écrit dans les datasets de ``sorties``
     ({"detail", "regles", "synthese"} -> dataset). ``ecrire=False`` : calcul seul. Renvoie (détail, synthèse,
     règles).
@@ -180,14 +180,19 @@ def run_alert_dataiku(connexion_oracle: str, sorties: dict, datasets: dict | Non
     ``dossier_rapport`` : identifiant d'un dossier géré Dataiku ; y écrit ``alerting_v2_AAAAMMJJ.html``, le rapport
     pour comprendre le run (:mod:`.explication`), tiré du même calcul. L'historique vient du dataset
     ``sorties["regles"]`` ; ``statuts`` (facultatif) : alertes qualifiées, pour la section précision.
-    ``ecrire_rapport`` : fonction (nom, octets) à la place du dossier géré (essais)."""
+    ``ecrire_rapport`` : fonction (nom, octets) à la place du dossier géré (essais).
+
+    ``journal`` : True (noms par défaut, :data:`.explication.NOMS_JOURNAL`) ou {"journal", "classes",
+    "trimestres", "runs"} -> dataset : enregistre le journal du run (toutes les cases, alerte ou non, avec la
+    raison), lu par la page « Algorithmes d'alerte » de la webapp ; 26 derniers runs gardés."""
     from .run import calculer_alertes
 
     inconnues = set(sorties) - set(SORTIES)
     if inconnues:
         raise KeyError(f"sorties : {sorted(inconnues)} inconnue(s) (connues : {sorted(SORTIES)}).")
     source = source or source_dataiku(connexion_oracle, schema, langue, datasets, sorties)
-    journal = {} if (dossier_rapport or ecrire_rapport) else None
+    noms_journal = journal
+    journal = {} if (dossier_rapport or ecrire_rapport or noms_journal) else None
     if journal is not None and date_chargement is None:
         date_chargement = source.derniere_date_chargement()
     date_alerte = date_alerte or dt.date.today().strftime("%d/%m/%Y")
@@ -199,7 +204,13 @@ def run_alert_dataiku(connexion_oracle: str, sorties: dict, datasets: dict | Non
             historique = None
     detail, synthese, regles = calculer_alertes(source, date_chargement=date_chargement, date_alerte=date_alerte,
                                                 version="v2", defauts=defauts, diagnostic=journal)
-    if journal is not None:
+    if journal is not None and noms_journal and ecrire:
+        from .explication import Explication, ecrire_journal
+
+        ecrire_journal(_stockage_sortie(source, ecrire_dataset), Explication(
+            detail, synthese, regles, journal, date_alerte, date_chargement),
+            noms=noms_journal if isinstance(noms_journal, dict) else None)
+    if dossier_rapport or ecrire_rapport:
         from .explication import Explication, rapport_html
 
         expl = Explication(detail, synthese, regles, journal, date_alerte, date_chargement)

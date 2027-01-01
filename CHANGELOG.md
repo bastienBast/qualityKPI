@@ -3,6 +3,18 @@
 Format : une section par version, la plus récente en haut. Chaque ajout de fonction ou de KPI
 complète la section « Non publié » ; elle prend un numéro de version au moment de la fusion.
 
+## 0.26.0
+
+### Alerting v2 : journal enregistré, pour la webapp
+- `ecrire_journal` / `lire_journal` / `depuis_tables` : le journal d'un run (toutes les cases, alerte ou non, avec la
+  raison, les classes d'âge Delta N et les trimestres COHORTE) s'enregistre en 4 tables (`alert_journal_v2`,
+  `alert_journal_classes_v2`, `alert_journal_trimestres_v2`, `alert_journal_runs_v2`), 26 derniers runs gardés, et
+  se relit pour les mêmes fonctions et graphiques. Lu par la page « Algorithmes d'alerte » de la webapp ATB.
+- `run_alert_dataiku(..., journal=True)` écrit ces datasets ; `run_alert --version v2 --tables-v2` les écrit en CSV.
+- Graphiques réutilisables : `figure_case`, `figure_raisons`, `figure_distance`, `figure_recouvrements`,
+  `figure_sensibilite`, `figure_evolution` (le rapport HTML les utilise).
+- `historiser(..., garder_jours=N)` : ne garde que les N derniers jours.
+
 ## 0.25.0
 
 ### Alerting v2 : comprendre un run (rapport HTML)

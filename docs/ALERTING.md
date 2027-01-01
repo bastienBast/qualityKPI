@@ -330,6 +330,12 @@ rapport_html(expl, "rapport.html", cases=[{"cai": "012345", "rd": "27", "usine":
 Une case absente du journal n'a pas été évaluée : aucun retour du RD chargé le dernier mois, pas assez d'historique,
 ou pas de ventes / production.
 
+**Dans la webapp ATB** (page réservée « Algorithmes d'alerte ») : les mêmes contenus, lus dans le journal enregistré
+à chaque run. Dans Dataiku : `run_alert_dataiku(..., journal=True)` écrit les datasets `alert_journal_v2`,
+`alert_journal_classes_v2`, `alert_journal_trimestres_v2`, `alert_journal_runs_v2` (à créer dans le projet, comme
+les autres tables v2 ; 26 derniers runs gardés). En recette : `run_alert --version v2 --tables-v2 <dossier>` les
+écrit en CSV dans le dossier, que la webapp lit par la variable `ATB_JOURNAL_V2`.
+
 ## Rejouer un run passé et comparer à la production
 
 ```bash

@@ -35,7 +35,8 @@ def recette_run():
         connexion_oracle=CONNEXION_ORACLE, schema=SCHEMA,
         datasets={"parametres_v2": "alert_param_v2", "perimetres_v2": "alert_scope_v2", "clusters": "clusters"},
         sorties={"detail": "alert_delta_n_v2", "regles": "alert_rule_v2", "synthese": "alert_board_v2"},
-        dossier_rapport="ID_DU_DOSSIER",   # dossier géré : alerting_v2_AAAAMMJJ.html, pour comprendre le run
+        journal=True,                      # datasets alert_journal_*_v2 : page « Algorithmes d'alerte » de la webapp
+        # dossier_rapport="ID_DU_DOSSIER", # dossier géré : alerting_v2_AAAAMMJJ.html (même contenu, hors webapp)
         # defauts={"DELTA_N": {"METHOD": "FIXE", "THRESHOLD": 5}},   # seuil fixe là où rien n'est paramétré
     )
 

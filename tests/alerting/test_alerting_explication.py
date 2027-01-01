@@ -107,3 +107,26 @@ def test_rapport_dans_dataiku(base):
                       ecrire_rapport=lambda nom, octets: fichiers.__setitem__(nom, octets))
     assert list(fichiers) == ["alerting_v2_20261215.html"]
     assert b"Pourquoi cette alerte" in fichiers["alerting_v2_20261215.html"]
+
+
+def test_journal_enregistre_puis_relu(expl, tmp_path):
+    """Écrit en CSV (comme un dataset), relu : mêmes alertes, mêmes raisons, mêmes graphiques possibles."""
+    from qualikpi.alerting.explication import (depuis_tables, ecrire_journal, figure_case, lire_journal,
+                                               runs_disponibles)
+    from qualikpi.alerting.stockage import StockageDossier
+
+    st = StockageDossier(tmp_path / "v2")
+    ecrire_journal(st, expl)
+    tables = lire_journal(st)
+    assert runs_disponibles(tables) == [pd.Timestamp(2026, 12, 15)]
+    relu = depuis_tables(tables)
+    a, b = journal_complet(expl), journal_complet(relu)
+    assert len(a) == len(b) and _cle(a[a["ALERTE"]]) == _cle(b[b["ALERTE"]])
+    assert (a.groupby("RULE")["RAISON"].value_counts().sort_index()
+            == b.groupby("RULE")["RAISON"].value_counts().sort_index()).all()
+    assert (bilan(expl)["ALERTES"].to_numpy() == bilan(relu)["ALERTES"].to_numpy()).all()
+    for r in ("DELTA_N", "CUSUM", "COHORTE", "FUNNEL", "PROJECTION"):
+        ligne = b[(b["RULE"] == r) & b["ALERTE"]].iloc[0]
+        assert figure_case(relu, ligne).layout.title.text not in ("Valeur face au seuil",), r
+    ecrire_journal(st, expl)                                     # relancé le même jour : remplacé, pas doublé
+    assert len(lire_journal(st)["journal"]) == len(a)

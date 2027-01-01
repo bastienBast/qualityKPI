@@ -225,8 +225,10 @@ def lire_clusters(emplacement) -> pd.DataFrame:
 
 
 # =========================================================================== historique
-def historiser(stockage, nom: str, nouvelles: pd.DataFrame, colonnes: list[str], cle_jour: str = "ALERT_DATE") -> int:
-    """Écrit ``nouvelles`` dans la table ``nom`` en gardant l'historique.
+def historiser(stockage, nom: str, nouvelles: pd.DataFrame, colonnes: list[str], cle_jour: str = "ALERT_DATE",
+               garder_jours: int | None = None) -> int:
+    """Écrit ``nouvelles`` dans la table ``nom`` en gardant l'historique (``garder_jours`` : seulement les N
+    derniers jours).
 
     Les lignes déjà présentes pour les mêmes jours (``cle_jour``) sont remplacées ; les autres sont gardées.
     Colonnes : ``colonnes`` d'abord (schéma stable même sans alerte), puis les éventuelles colonnes en plus.
@@ -247,6 +249,9 @@ def historiser(stockage, nom: str, nouvelles: pd.DataFrame, colonnes: list[str],
         jours = set(n[cle_jour].dt.normalize()) if not n.empty else set()
         ancien = ancien[~ancien[cle_jour].dt.normalize().isin(jours)]
     tout = pd.concat([ancien.reindex(columns=n.columns), n], ignore_index=True) if not ancien.empty else n
+    if garder_jours and not tout.empty:
+        jours = sorted(set(pd.to_datetime(tout[cle_jour]).dt.normalize()), reverse=True)[:garder_jours]
+        tout = tout[pd.to_datetime(tout[cle_jour]).dt.normalize().isin(jours)]
     stockage.ecrire(nom, tout.reset_index(drop=True))
     print(f"## {nom} : {len(n)} ligne(s) ajoutée(s) ({len(tout)} au total)")
     return len(n)

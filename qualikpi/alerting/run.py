@@ -134,10 +134,10 @@ def run_alert(source=None, connexion=None, export: bool = True, date_chargement=
     if source is None:
         connexion = connexion or ouvrir_connexion(conf)
         source = source_depuis_configuration(conf, connexion, schema, version, table_clusters, tables_v2, clusters)
-    diag = {} if diagnostic and version == "v2" else None
+    diag = {} if version == "v2" else None          # journal des cases (diagnostic, tables du journal)
     resultat = calculer_alertes(source, date_chargement=date_chargement, date_alerte=date_alerte,
                                 version=version, defauts=defauts, diagnostic=diag)
-    if diag and "delta_n" in diag:
+    if diagnostic and diag and "delta_n" in diag:
         d = diag["delta_n"]
         d.to_csv(diagnostic, index=False, sep=";", decimal=",", encoding="utf-8-sig")
         print(f"# Diagnostic Delta N : {len(d)} case(s), {int(d['ALERTE'].sum())} en alerte -> {diagnostic}")
@@ -157,6 +157,10 @@ def run_alert(source=None, connexion=None, export: bool = True, date_chargement=
         from .stockage import ecrire_tables_v2
 
         ecrire_tables_v2(source.stockage, detail, tableau, regles)
+        from .explication import Explication, ecrire_journal
+
+        ecrire_journal(source.stockage, Explication(detail, tableau, regles, diag, date_alerte or time.strftime(
+            "%d/%m/%Y"), date_chargement or source.derniere_date_chargement()))
         print("# Pour annuler : run_alert --version v2 --effacer-jour "
               + (date_alerte or time.strftime("%d/%m/%Y")))
     elif export:
