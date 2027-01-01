@@ -140,7 +140,7 @@ flowchart LR
   board -.-> futur
 ```
 
-CSBO et Delta N sont ceux de la v1, avec la référence et les seuils v2. Les seuils par défaut sont dans le tableau ci-dessous.
+Delta N et CSBO viennent de la v1 ; en v2, Delta N compare au cluster sans le CAI, avec un seuil en écarts-types. Les seuils par défaut sont dans le tableau ci-dessous.
 
 ### Les algorithmes
 
