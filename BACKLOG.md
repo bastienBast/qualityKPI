@@ -42,6 +42,8 @@ Les données de recette sont générées : aucun verdict sur les méthodes ne se
 8. **MCMC** : `import pytensor; print(repr(pytensor.config.cxx))` doit donner un chemin (compilateur) ; script
    de test 1 puis 4 chaînes ; puis `tev_bayes(method="mcmc")` sur un CAI, barre de progression comprise.
 9. **Alerting v2 en parallèle de la v1** (point 6) : comparaison semaine par semaine.
+   Regarder aussi les alertes PROJECTION / PROJECTION_USINE sur petits nombres (section dédiée plus bas) avant de
+   choisir entre test exact et bayésien.
 10. **Base actions** dès l'accès : étape 1 du P0.
 
 ## Priorités (mise à jour du 29/12/2026 ; P0 du 27/12/2026 : algorithme prédictif sur les actions en urgence)
@@ -136,6 +138,24 @@ En parallèle (déjà en cours) :
 22. Recherche de cause automatique, cas similaires / [W] base de connaissances, [W] agent qui mène l'enquête
     — L. *Dépend de* : 2, 4.
 23. Données non structurées (photos, textes), simulation « et si » — L.
+
+## Alerting : PROJECTION / PROJECTION_USINE sur petits nombres (à décider sur les vraies données)
+
+- **Constat (recette, 01/01/2027)** : 60 alertes PROJECTION_USINE et 41 PROJECTION contre 1 Delta N ; exemple CAI
+  290910 × usine GRV × RD 6O1 : 6 retours contre 0,56 attendus (×10,7, z 6,2), ppM projeté 1 708 contre 160.
+  Avec si peu d'attendu, le z approché (normal) surestime l'écart (test exact ≈ 4 écarts-types), et la
+  projection (ppM à maturité de la référence × rapport) est très incertaine sur une cohorte d'un ou deux ans.
+- **Projection actuelle** : chain-ladder qui emprunte la courbe de la référence (taux par année d'âge 0..4,
+  moyennés sur ses cohortes mûres) ; hypothèse : même forme de courbe que la référence. La décision ne porte que
+  sur le rapport et le z au même âge ; le ppM projeté est la valeur affichée.
+- **Option 1 (légère)** : test exact de Poisson à la place du z approché (comme COHORTE) ; tev_bayes rapide
+  calculé **seulement pour les cases en alerte**, pour afficher un ppM à maturité rétréci vers la référence, avec
+  son intervalle. Coût faible.
+- **Option 2 (complète)** : décision sur le bayésien (probabilité que le ppM à maturité dépasse THRESHOLD × celui
+  de la référence) ; plus juste sur les petits nombres, plus lent sur des milliers de cases ; à valider par rejeu.
+- **À faire d'abord** : regarder sur les vraies données (page « Algorithmes d'alerte », onglets Calibrage et
+  Pourquoi cette alerte) la part d'alertes PROJECTION* bâties sur 5 à 10 retours, et leur confirmation par
+  d'autres algorithmes. Rien n'est modifié avant.
 
 ## Alerting : boucle de retour (calibration des seuils)
 
