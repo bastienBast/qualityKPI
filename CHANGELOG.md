@@ -3,6 +3,11 @@
 Format : une section par version, la plus récente en haut. Chaque ajout de fonction ou de KPI
 complète la section « Non publié » ; elle prend un numéro de version au moment de la fusion.
 
+## 0.26.1
+
+- Graphiques du journal : hauteur de « Issue des cases évaluées », échelle linéaire de la distance au seuil, valeurs
+  arrondies dans les fiches.
+
 ## 0.26.0
 
 ### Alerting v2 : journal enregistré, pour la webapp

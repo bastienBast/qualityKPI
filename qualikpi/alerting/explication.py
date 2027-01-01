@@ -438,7 +438,8 @@ def figure_raisons(expl: Explication, regle: str):
     go = _go()
     f = go.Figure(go.Bar(x=raisons.values, y=raisons.index, orientation="h",
                          marker_color=[VERT if x == ALERTE else GRIS for x in raisons.index]))
-    f.update_layout(height=80 + 30 * len(raisons), title="Issue des cases évaluées")
+    f.update_layout(height=180 + 34 * len(raisons), title="Issue des cases évaluées", yaxis=dict(automargin=True),
+                    xaxis_title="cases")
     return f
 
 
@@ -452,7 +453,8 @@ def figure_distance(expl: Explication, regle: str):
     f = go.Figure([go.Histogram(x=x[~d["ALERTE"]], name="pas d'alerte", marker_color=GRIS, nbinsx=40),
                    go.Histogram(x=x[d["ALERTE"]], name="alerte", marker_color=ROUGE, nbinsx=40)])
     f.add_vline(x=1, line_dash="dash", line_color=ROUGE, annotation_text="seuil")
-    f.update_layout(height=280, barmode="stack", title="Critère principal / seuil (1 = seuil)", yaxis_type="log")
+    f.update_layout(height=280, barmode="stack", title="Critère principal / seuil (1 = seuil)",
+                    xaxis_title="critère / seuil (borné entre -2 et 5)", yaxis_title="cases")
     return f
 
 
@@ -543,7 +545,8 @@ def valeurs_case(ligne) -> pd.DataFrame:
     """Valeurs clés d'une case (une ligne), pour la fiche « pourquoi »."""
     v = {k: ligne.get(k) for k in ("VALEUR", "SCORE_PRINCIPAL", "SEUIL_PRINCIPAL", "OBSERVED", "EXPECTED",
                                    "RETURNS_MONTH", "THRESHOLD", "Z_THRESHOLD", "MIN_RETURNS", "PARAM_ID", "REFERENCE")}
-    v["PARAM_ID"] = "défaut" if pd.isna(v["PARAM_ID"]) else v["PARAM_ID"]
+    v["PARAM_ID"] = "défaut" if pd.isna(v["PARAM_ID"]) else str(int(v["PARAM_ID"]))
+    v = {k: (round(float(x), 2) if isinstance(x, (int, float, np.floating)) and pd.notna(x) else x) for k, x in v.items()}
     return pd.DataFrame([v]).dropna(axis=1, how="all")
 
 
