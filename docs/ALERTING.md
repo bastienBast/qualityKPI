@@ -74,6 +74,74 @@ Code de sortie 0 si tout va bien, 1 sinon ; l'erreur est ajoutée à `~/python_l
 | Seuil Delta N | en retours (THRESHOLD_DELTAN) | en **écarts-types** (STAT, 3 par défaut) + au moins 3 retours le dernier mois ; FIXE reste possible |
 | Paramétrage | ligne produit × zone × ARD × vie, correspondance exacte | 9 filtres cumulables (CAI, ligne produit, catégorie, sculpture, cluster, zone, ARD, RD, vie), vide ou `*` = tout, la ligne la plus précise s'applique |
 
+### Vue d'ensemble
+
+Le même schéma est dans FigJam : https://www.figma.com/board/09EqrimCXQieArdZgb2Dof
+
+```mermaid
+flowchart LR
+  subgraph oracle["Oracle (lecture seule)"]
+    retours18["Retours 18 mois, par mois de retour"]
+    retoursProj["Retours 6 ans agrégés par fabrication x âge"]
+    ventes["Ventes BI1_F_SALES"]
+  end
+  subgraph reglages["Réglages (datasets Dataiku ou CSV)"]
+    param["alert_param_v2 : seuils"]
+    scope["alert_scope_v2 : algorithmes par périmètre"]
+    clusters["Clusters : CAI vers CLUSTER_RESULT"]
+  end
+  choix{"Algorithmes actifs sur le périmètre ?"}
+  subgraph algos["Algorithmes, maille CAI x zone x RD x vie"]
+    deltaN["DELTA_N : part du RD vs cluster sans le CAI, z 6 trimestres et dernier mois > 3"]
+    csbo["CSBO : retours Q/L/Z du dernier mois > seuil"]
+    cusum["CUSUM : part du RD vs son propre passé, à âge égal, cumul > 5"]
+    emergence["EMERGENCE : 3 derniers mois vs 12 précédents, à âge égal"]
+    cohorte["COHORTE : un trimestre de fabrication vs les autres, à âge égal"]
+    funnel["FUNNEL : taux retours / ventes 18 mois vs cluster (vies N et C)"]
+    projection["PROJECTION : 3 dernières cohortes projetées à 5 ans vs cluster (vies N et C)"]
+  end
+  filtreCharge{"Retours du RD chargés le dernier mois ?"}
+  filtreMois{"Déjà levée ce mois par cet algorithme ?"}
+  ignore["Pas d'alerte"]
+  subgraph sorties["Sorties v2 (datasets Dataiku, historisés par ALERT_DATE)"]
+    rule["alert_rule_v2 : une ligne par algorithme déclenché"]
+    board["alert_board_v2 : synthèse, tri par NB_RULES"]
+    detail["alert_delta_n_v2 : détail Delta N par âge"]
+  end
+  futur["Plus tard : BI1_F_ALERT_BOARD, table unique"]
+
+  retours18 --> choix
+  retoursProj --> choix
+  ventes --> choix
+  scope --> choix
+  clusters --> choix
+  choix --> deltaN
+  choix --> csbo
+  choix --> cusum
+  choix --> emergence
+  choix --> cohorte
+  choix --> funnel
+  choix --> projection
+  param -.->|"seuil de la ligne la plus précise"| algos
+  deltaN --> filtreCharge
+  csbo --> filtreCharge
+  cusum --> filtreCharge
+  emergence --> filtreCharge
+  cohorte --> filtreCharge
+  funnel --> filtreCharge
+  projection --> filtreCharge
+  filtreCharge -->|"non"| ignore
+  filtreCharge -->|"oui"| filtreMois
+  filtreMois -->|"oui"| ignore
+  filtreMois -->|"non"| rule
+  rule --> board
+  deltaN -.-> detail
+  rule -.->|"relu au run suivant"| filtreMois
+  board -.-> futur
+```
+
+CSBO et Delta N sont ceux de la v1, avec la référence et les seuils v2. Les seuils par défaut sont dans le tableau ci-dessous.
+
 ### Les algorithmes
 
 | Algorithme | Compare | Maille | Déclenche si (réglage par défaut) |
